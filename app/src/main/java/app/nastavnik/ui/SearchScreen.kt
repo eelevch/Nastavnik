@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.nastavnik.BuildConfig
 import app.nastavnik.R
 import app.nastavnik.app
 import app.nastavnik.data.CleanNoteEntity
@@ -81,7 +82,7 @@ fun SearchScreen(onBack: () -> Unit, onOpenNotebook: (Long) -> Unit, onHistory: 
         val list = hits
         when {
             list == null -> Text(
-                "Ищу по чистовикам, ответам наставника, названиям тетрадей и карточкам повторения.",
+                if (BuildConfig.MASS) "Ищу по чистовикам, ответам наставника и названиям тетрадей." else "Ищу по чистовикам, ответам наставника, названиям тетрадей и карточкам повторения.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -195,7 +196,7 @@ private suspend fun find(context: Context, words: List<String>): List<Hit> {
         }
     }
 
-    app.db.cards().all().forEach { c ->
+    if (!BuildConfig.MASS) app.db.cards().all().forEach { c ->
         if (Search.matches(c.front + "\n" + c.back + "\n" + c.topic, words)) {
             out += Hit.Card(c.front, c.back, Search.score(c.front, c.back, words))
         }

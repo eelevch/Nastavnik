@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity() {
         screen = savedInstanceState?.getString(KEY_SCREEN)
             ?: screenFrom(intent)
             // Первая настройка — про кнопку поверх записей; телефону она не нужна.
-            ?: if (app.settings.load().onboardingDone || !app.isTablet()) SCREEN_HOME else SCREEN_ONBOARDING
+            ?: if (BuildConfig.MASS || app.settings.load().onboardingDone || !app.isTablet()) SCREEN_HOME else SCREEN_ONBOARDING
         if (savedInstanceState == null) receiveShared(intent)
 
         setContent {
@@ -138,7 +138,7 @@ class MainActivity : ComponentActivity() {
                 val openNotebook: (Long) -> Unit = { id ->
                     notebookId = id
                     // Телефон — только просмотр: пишут стилусом на планшете.
-                    go(if (tablet) SCREEN_NOTEBOOK else SCREEN_VIEWER)
+                    go(if (tablet || BuildConfig.MASS) SCREEN_NOTEBOOK else SCREEN_VIEWER)
                 }
                 BackHandler(enabled = true) {
                     when {
@@ -182,7 +182,7 @@ class MainActivity : ComponentActivity() {
                     label = "screen",
                 ) { (target, targetNotebookId) ->
                     when (target) {
-                        SCREEN_NOTEBOOKS -> NotebooksScreen(resumeTick, onBack = home, onOpen = openNotebook, readOnly = !tablet)
+                        SCREEN_NOTEBOOKS -> NotebooksScreen(resumeTick, onBack = home, onOpen = openNotebook, readOnly = !tablet && !BuildConfig.MASS)
                         SCREEN_VIEWER -> NotebookViewer(targetNotebookId, onBack = { go(SCREEN_NOTEBOOKS) })
                         SCREEN_SCHEDULE -> ScheduleScreen(onBack = home)
                         SCREEN_GRADES -> GradesScreen(onBack = home, onSettings = { go(SCREEN_SETTINGS) }, onLks = { go(SCREEN_LKS) })
@@ -231,7 +231,8 @@ class MainActivity : ComponentActivity() {
                             onSettings = { go(SCREEN_SETTINGS) },
                             onExample = { go(SCREEN_CLEAN_TEST) },
                         )
-                        else -> if (tablet) TabletShell(
+                        else -> if (BuildConfig.MASS) MassHomeScreen(resumeTick, go, openNotebook)
+                        else if (tablet) TabletShell(
                             tab = tabletTab,
                             onTab = { tabletTab = it },
                             tabBarPosition = TabBarPosition.forTablet(st.tabletTabBar),
@@ -285,7 +286,7 @@ class MainActivity : ComponentActivity() {
             if (meta != null) {
                 fromOverlay = false
                 notebookId = meta.id
-                screen = if (app.isTablet()) SCREEN_NOTEBOOK else SCREEN_VIEWER
+                screen = if (app.isTablet() || BuildConfig.MASS) SCREEN_NOTEBOOK else SCREEN_VIEWER
             }
         }
     }
@@ -361,9 +362,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         enableHighRefreshRate()
         resumeTick++
-        app.sync.onForeground()
+        if (!BuildConfig.MASS) app.sync.onForeground()
         // Оценки, виджет и телеметрия — в фоне, чтобы первый кадр при возврате открывался плавно.
-        app.appScope.launch(Dispatchers.IO) {
+        if (!BuildConfig.MASS) app.appScope.launch(Dispatchers.IO) {
             runCatching { StudyWidget.refresh(this@MainActivity) }
             runCatching { app.grades.refresh(); app.grades.refreshLks() }
             runCatching { LessonQuiet.update(this@MainActivity) }

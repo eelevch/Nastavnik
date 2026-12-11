@@ -34,7 +34,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Юнит-тесты
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :core:test
+        run: ./gradlew --no-daemon :app:testSiriusDebugUnitTest :app:testMassDebugUnitTest :core:test
 
       - name: Отчёты тестов
         if: always()
@@ -86,8 +86,9 @@ jobs:
             "$BT/apksigner" sign $KEY --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "$2" "$1"
             echo "== $2"; "$BT/apksigner" verify -v --min-sdk-version 21 "$2" | grep -E "Verified using v[123] "
           }
-          sign app/build/outputs/apk/release/app-release.apk nastavnik-debug.apk
-          sha256sum nastavnik-debug.apk > sha256sums-debug.txt
+          sign app/build/outputs/apk/sirius/release/app-sirius-release.apk nastavnik-sirius-debug.apk
+          sign app/build/outputs/apk/mass/release/app-mass-release.apk nastavnik-mass-debug.apk
+          sha256sum nastavnik-sirius-debug.apk nastavnik-mass-debug.apk > sha256sums-debug.txt
           cat sha256sums-debug.txt
 
       - name: Артефакты для тестирования
@@ -95,7 +96,8 @@ jobs:
         with:
           name: test-apks
           path: |
-            nastavnik-debug.apk
+            nastavnik-sirius-debug.apk
+            nastavnik-mass-debug.apk
             sha256sums-debug.txt
           if-no-files-found: error
 
@@ -104,7 +106,8 @@ jobs:
         with:
           name: unsigned-apks
           path: |
-            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/sirius/release/app-sirius-release.apk
+            app/build/outputs/apk/mass/release/app-mass-release.apk
           if-no-files-found: error
 
   smoke:
@@ -227,9 +230,10 @@ jobs:
             echo "Отпечаток сертификата совпадает: $ACTUAL_CERT"
           }
 
-          sign_release app-release.apk nastavnik.apk
+          sign_release sirius/release/app-sirius-release.apk nastavnik.apk
+          sign_release mass/release/app-mass-release.apk nastavnik-mass.apk
 
-          sha256sum nastavnik.apk > sha256sums.txt
+          sha256sum nastavnik.apk nastavnik-mass.apk > sha256sums.txt
           cat sha256sums.txt
 
       - name: Публикация GitHub Release
@@ -244,7 +248,7 @@ jobs:
           fi
           SHA_BODY=$(cat sha256sums.txt)
           RELEASE_NOTES=$(printf "Релиз %s (коммит %s)\n\nХеши SHA-256:\n%s" "$TAG" "${{ github.sha }}" "$SHA_BODY")
-          gh release create "$TAG" nastavnik.apk sha256sums.txt \
+          gh release create "$TAG" nastavnik.apk nastavnik-mass.apk sha256sums.txt \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --title "Наставник $TAG" \
@@ -256,7 +260,7 @@ jobs:
               --title "Наставник $TAG" \
               --notes "$RELEASE_NOTES" \
               --latest
-            gh release upload "$TAG" nastavnik.apk sha256sums.txt \
+            gh release upload "$TAG" nastavnik.apk nastavnik-mass.apk sha256sums.txt \
               --repo "${{ github.repository }}" \
               --clobber
           }
@@ -267,5 +271,6 @@ jobs:
           name: published-release-apks
           path: |
             nastavnik.apk
+            nastavnik-mass.apk
             sha256sums.txt
           if-no-files-found: error
