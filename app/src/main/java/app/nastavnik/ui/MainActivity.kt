@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity() {
         screen = savedInstanceState?.getString(KEY_SCREEN)
             ?: screenFrom(intent)
             // Первая настройка — про кнопку поверх записей; телефону она не нужна.
-            ?: if (app.settings.load().onboardingDone || !app.isTablet()) SCREEN_HOME else SCREEN_ONBOARDING
+            ?: if (BuildConfig.MASS || app.settings.load().onboardingDone || !app.isTablet()) SCREEN_HOME else SCREEN_ONBOARDING
         if (savedInstanceState == null) receiveShared(intent)
 
         setContent {
