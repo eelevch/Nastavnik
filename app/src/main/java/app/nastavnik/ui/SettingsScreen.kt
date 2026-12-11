@@ -124,12 +124,12 @@ fun SettingsScreen(
                     SettingsSubPage.STUDY -> StudySettingsPage(tablet, s, repo)
                     SettingsSubPage.GRADES -> GradesSettingsSection(onLks)
                     SettingsSubPage.DATA -> {
-                        SyncSection()
+                        if (!BuildConfig.MASS) SyncSection()
                         BackupSection()
                     }
                     SettingsSubPage.ABOUT -> {
                         UpdateSection()
-                        DeviceRoleSection(tablet)
+                        if (!BuildConfig.MASS) DeviceRoleSection(tablet)
                         AboutSection(tablet, onOnboarding)
                     }
                 }
@@ -183,7 +183,7 @@ private fun SettingsRootHub(
         )
     }
 
-    SectionCard("Учёба") {
+    if (!BuildConfig.MASS) SectionCard("Учёба") {
         val alertText = if (s.reminderHour >= 0) " · карточки в ${s.reminderHour}:00" else ""
         val lessonMin = repo.lessonAlertMin()
         val lessonText = if (lessonMin > 0) "Напоминания за $lessonMin мин" else "Без напоминаний о парах"
@@ -206,8 +206,8 @@ private fun SettingsRootHub(
     SectionCard("Данные и система") {
         SettingsHubRow(
             icon = R.drawable.ic_cloud,
-            title = "Синхронизация и резервная копия",
-            subtitle = if (repo.syncConfigured) "Облако подключено · ZIP-экспорт" else "Только на устройстве · ZIP-архив",
+            title = if (BuildConfig.MASS) "Резервная копия" else "Синхронизация и резервная копия",
+            subtitle = if (BuildConfig.MASS) "ZIP-архив записей и настроек" else if (repo.syncConfigured) "Облако подключено · ZIP-экспорт" else "Только на устройстве · ZIP-архив",
             statusOk = if (repo.syncConfigured) true else null,
             onClick = { onNavigate(SettingsSubPage.DATA) },
         )
@@ -662,8 +662,8 @@ private fun DeviceRoleSection(tablet: Boolean) {
 @Composable
 private fun AboutSection(tablet: Boolean, onOnboarding: () -> Unit) {
     SectionCard("О приложении") {
-        if (tablet) LinkText("Пройти первую настройку заново", onClick = onOnboarding)
-        Text(
+        if (tablet || BuildConfig.MASS) LinkText("Пройти первую настройку заново", onClick = onOnboarding)
+        if (!BuildConfig.MASS) Text(
             "Приложение неофициальное и не связано с Университетом «Сириус».",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

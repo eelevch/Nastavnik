@@ -12,7 +12,7 @@ logpid=$!
 
 export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx2048m"
 
-./gradlew --no-daemon :app:connectedReleaseAndroidTest
+./gradlew --no-daemon :app:connectedSiriusReleaseAndroidTest
 code=$?
 
 sleep 2

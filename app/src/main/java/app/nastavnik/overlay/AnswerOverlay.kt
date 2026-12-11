@@ -1,5 +1,7 @@
 package app.nastavnik.overlay
 
+import app.nastavnik.BuildConfig
+
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
@@ -450,7 +452,7 @@ class AnswerOverlay(baseContext: Context, private val wm: WindowManager, private
                     alpha = 0.35f
                 }
             }
-            header.addView(card, LinearLayout.LayoutParams(dp(32f), dp(32f)))
+            if (!BuildConfig.MASS) header.addView(card, LinearLayout.LayoutParams(dp(32f), dp(32f)))
             header.addView(speak, LinearLayout.LayoutParams(dp(32f), dp(32f)))
             notHere.apply {
                 text = "Не здесь"

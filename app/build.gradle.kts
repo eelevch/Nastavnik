@@ -19,12 +19,28 @@ android {
         // Номер сборки GitHub Actions: каждая новая сборка «новее» предыдущей — по нему приложение
         // находит обновление в GitHub Releases и ставит его поверх.
         val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 182
-        versionCode = maxOf(build, 10529)
-        versionName = "1.5.29"
+        versionCode = maxOf(build, 10530)
+        versionName = "1.5.30"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testProguardFiles("proguard-rules.pro")
         buildConfigField("boolean", "STUDENT", "false")
         buildConfigField("String", "APK_NAME", "\"nastavnik.apk\"")
+    }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        create("sirius") {
+            dimension = "edition"
+            buildConfigField("boolean", "MASS", "false")
+            resValue("string", "edition_name", "Наставник · Сириус")
+        }
+        create("mass") {
+            dimension = "edition"
+            applicationIdSuffix = ".mass"
+            buildConfigField("boolean", "MASS", "true")
+            buildConfigField("String", "APK_NAME", "\"nastavnik-mass.apk\"")
+            resValue("string", "edition_name", "Наставник")
+        }
     }
 
     testBuildType = "release"

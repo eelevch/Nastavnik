@@ -28,6 +28,7 @@ object Alarms {
     private const val LESSON_REQUEST = 7700
 
     fun rescheduleAll(context: Context) {
+        if (BuildConfig.MASS) return
         val app = context.app
         app.appScope.launch(Dispatchers.IO) {
             runCatching { scheduleNextLesson(context) }

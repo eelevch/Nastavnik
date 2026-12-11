@@ -2120,7 +2120,7 @@ private fun CalmNoteCard(
                         }.padding(vertical = 2.dp),
                     )
                 }
-                when {
+                if (!BuildConfig.MASS) when {
                     carding -> Text("…", style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft, maxLines = 1, softWrap = false)
                     carded != null -> Text(carded!!, style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft, maxLines = 1, softWrap = false)
                     else -> Text(

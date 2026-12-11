@@ -179,9 +179,11 @@ class NastavnikApp : Application() {
         // Фоновая инициализация будильников, планировщика и телеметрии — первый кадр открывается сразу без рывков.
         appScope.launch(Dispatchers.IO) {
             runCatching { Alarms.cancelRemovedReminders(this@NastavnikApp) }
-            runCatching { Alarms.rescheduleAll(this@NastavnikApp) }
-            runCatching { GradesJob.schedule(this@NastavnikApp) }
-            runCatching { TelegramMetrics.reportAppOpen(this@NastavnikApp) }
+            if (!BuildConfig.MASS) {
+                runCatching { Alarms.rescheduleAll(this@NastavnikApp) }
+                runCatching { GradesJob.schedule(this@NastavnikApp) }
+                runCatching { TelegramMetrics.reportAppOpen(this@NastavnikApp) }
+            }
         }
         checkUpdateInBackground()
     }
