@@ -82,8 +82,8 @@ object ModelPresets {
             ModelPreset("gemini-flash-lite-latest", "Gemini Flash-Lite (последняя)", "самая дешёвая"),
         )
         AiProvider.GIGACHAT -> listOf(
-            ModelPreset("GigaChat-2", "GigaChat 2 (базовая)", "250 млн бесплатных токенов/год для физлиц"),
-            ModelPreset("GigaChat-2-Pro", "GigaChat 2 Pro", "40 млн бесплатных токенов/год, лучше с фото и формулами"),
+            ModelPreset("GigaChat-2", "GigaChat 2 (базовая)", "Текст — экономно; фото автоматически уходят в GigaChat 2 Pro"),
+            ModelPreset("GigaChat-2-Pro", "GigaChat 2 Pro", "40 млн бесплатных токенов/год, понимает фото и формулы"),
             ModelPreset("GigaChat-2-Max", "GigaChat 2 Max", "25 млн бесплатных токенов/год, для сложных задач"),
         )
         AiProvider.OPENAI_COMPAT -> listOf(

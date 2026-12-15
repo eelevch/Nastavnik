@@ -49,9 +49,12 @@ class GigaChatClient(
         validate(apiKey, request)
         val token = ensureAccessToken(apiKey)
         val attachmentIds = uploadImages(token, request.images)
-        return HttpCalls.withRetry {
+        val effectiveModel = modelForRequest(request.modelId, attachmentIds.isNotEmpty())
+        val canFallback = attachmentIds.isNotEmpty() && effectiveModel == VISION_MODEL
+
+        suspend fun runStream(modelOverride: String?): String? = HttpCalls.withRetry {
             var stop: String? = null
-            val httpReq = buildChatRequest(token, request, attachmentIds, stream = true)
+            val httpReq = buildChatRequest(token, request, attachmentIds, stream = true, modelOverride = modelOverride)
             HttpCalls.stream(http, httpReq, { resp ->
                 if (resp.code == 401) invalidateToken()
                 HttpCalls.errorFromResponse(resp, provider)
@@ -74,14 +77,42 @@ class GigaChatClient(
             onUpdate(StreamUpdate.Stop(stop))
             stop
         }
+
+        return if (!canFallback) {
+            runStream(null)
+        } else {
+            try {
+                runStream(effectiveModel)
+            } catch (e: AiException) {
+                if (e.kind != AiException.Kind.FORBIDDEN && e.kind != AiException.Kind.BUDGET && e.kind != AiException.Kind.NOT_FOUND) {
+                    throw e
+                }
+                try {
+                    runStream(VISION_FALLBACK_MODEL)
+                } catch (e2: AiException) {
+                    if (e2.kind == AiException.Kind.FORBIDDEN || e2.kind == AiException.Kind.BUDGET || e2.kind == AiException.Kind.NOT_FOUND) {
+                        throw AiException(
+                            AiException.Kind.FORBIDDEN,
+                            VISION_UNAVAILABLE_MESSAGE,
+                            e2.httpCode,
+                            e2,
+                        )
+                    }
+                    throw e2
+                }
+            }
+        }
     }
 
     override suspend fun complete(apiKey: String, request: ChatRequest): Completion {
         validate(apiKey, request)
         val token = ensureAccessToken(apiKey)
         val attachmentIds = uploadImages(token, request.images)
-        return HttpCalls.withRetry {
-            val httpReq = buildChatRequest(token, request, attachmentIds, stream = false)
+        val effectiveModel = modelForRequest(request.modelId, attachmentIds.isNotEmpty())
+        val canFallback = attachmentIds.isNotEmpty() && effectiveModel == VISION_MODEL
+
+        suspend fun runComplete(modelOverride: String?): Completion = HttpCalls.withRetry {
+            val httpReq = buildChatRequest(token, request, attachmentIds, stream = false, modelOverride = modelOverride)
             val body = HttpCalls.plain(http, httpReq) { resp ->
                 if (resp.code == 401) invalidateToken()
                 HttpCalls.errorFromResponse(resp, provider)
@@ -94,6 +125,31 @@ class GigaChatClient(
             if (stop == StopReasons.REFUSAL) throw AiErrors.refusal()
             val content = HttpCalls.str(choice["message"] as? JsonObject, "content").orEmpty()
             Completion(content, stop)
+        }
+
+        return if (!canFallback) {
+            runComplete(null)
+        } else {
+            try {
+                runComplete(effectiveModel)
+            } catch (e: AiException) {
+                if (e.kind != AiException.Kind.FORBIDDEN && e.kind != AiException.Kind.BUDGET && e.kind != AiException.Kind.NOT_FOUND) {
+                    throw e
+                }
+                try {
+                    runComplete(VISION_FALLBACK_MODEL)
+                } catch (e2: AiException) {
+                    if (e2.kind == AiException.Kind.FORBIDDEN || e2.kind == AiException.Kind.BUDGET || e2.kind == AiException.Kind.NOT_FOUND) {
+                        throw AiException(
+                            AiException.Kind.FORBIDDEN,
+                            VISION_UNAVAILABLE_MESSAGE,
+                            e2.httpCode,
+                            e2,
+                        )
+                    }
+                    throw e2
+                }
+            }
         }
     }
 
@@ -219,10 +275,11 @@ class GigaChatClient(
         request: ChatRequest,
         attachmentIds: List<String>,
         stream: Boolean,
+        modelOverride: String? = null,
     ): Request {
         val turns = Turns.normalize(request.turns)
         val payload = buildJsonObject {
-            put("model", request.modelId.trim())
+            put("model", modelOverride ?: modelForRequest(request.modelId, attachmentIds.isNotEmpty()))
             put("messages", buildJsonArray {
                 addJsonObject {
                     put("role", "system")
@@ -262,6 +319,19 @@ class GigaChatClient(
         const val DEFAULT_API_BASE_URL = "https://gigachat.devices.sberbank.ru/api/v1"
         const val DEFAULT_SCOPE = "GIGACHAT_API_PERS"
         const val STUDIO_URL = "https://developers.sber.ru/studio/"
+        const val VISION_MODEL = "GigaChat-2-Pro"
+        const val VISION_FALLBACK_MODEL = "GigaChat-2-Max"
+        private const val VISION_UNAVAILABLE_MESSAGE =
+            "Фото понимают только GigaChat 2 Pro и Max, а их бесплатный пакет токенов недоступен. Напиши задачу текстом или подключи другой ИИ в настройках."
+
+        /** Текстовые модели GigaChat (Lite) не принимают изображения — фото автоматически уходят в Pro/Max. */
+        internal fun supportsImages(model: String): Boolean {
+            val m = model.trim().lowercase()
+            return m.contains("pro") || m.contains("max")
+        }
+
+        internal fun modelForRequest(model: String, hasImages: Boolean): String =
+            if (hasImages && !supportsImages(model)) VISION_MODEL else model.trim()
         private val FORM_MEDIA = "application/x-www-form-urlencoded".toMediaType()
         private val BASE64_TOKEN_RE = Regex("""[A-Za-z0-9+/=_-]{44,240}""")
         private val DECODED_PAIR_RE = Regex("""^[0-9a-fA-F-]{32,40}:[A-Za-z0-9_-]{24,80}$""")
