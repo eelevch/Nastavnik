@@ -199,7 +199,7 @@ class LearningRepo(private val host: NastavnikApp) {
         days.size
     }
 
-    /** Сколько задач решено с начала сегодняшнего календарного дня. */
+    /** Сколько задач практики решено с начала сегодняшнего календарного дня (диагностика и чат не считаются). */
     suspend fun attemptsToday(now: Long = System.currentTimeMillis()): Int = withContext(Dispatchers.IO) {
         val cal = Calendar.getInstance().apply {
             timeInMillis = now
@@ -208,7 +208,7 @@ class LearningRepo(private val host: NastavnikApp) {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        db.attempts().since(cal.timeInMillis).size
+        db.attempts().since(cal.timeInMillis).count { it.source == "practice" }
     }
 
     /** Индексы дней текущей недели (0 = пн … 6 = вс), в которые были попытки. */

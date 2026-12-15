@@ -122,7 +122,7 @@ fun MassSettingsScreen(
             val currentTheme = ThemeMode.entries.firstOrNull { it.name == s.themeMode } ?: ThemeMode.SYSTEM
             Segmented(
                 options = listOf(
-                    ThemeMode.SYSTEM to ThemeMode.SYSTEM.label,
+                    ThemeMode.SYSTEM to "Система",
                     ThemeMode.LIGHT to ThemeMode.LIGHT.label,
                     ThemeMode.DARK to ThemeMode.DARK.label,
                 ),

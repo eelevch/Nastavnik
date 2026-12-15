@@ -252,13 +252,14 @@ fun TodayScreen(
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
             // 2. Главный фокус: HeroCard «Тренировка дня» с реальным прогрессом дня
+            val shownToday = attemptsToday.coerceAtMost(dailyGoal)
             HeroCard(
                 title = "Тренировка дня",
                 subtitle = heroSubtitle,
                 ctaText = heroCta,
                 ctaIcon = R.drawable.ic_arrow,
                 progress = dailyProgress,
-                ringLabel = "$attemptsToday/$dailyGoal",
+                ringLabel = "$shownToday/$dailyGoal",
                 onCta = { openPractice(PracticeMode.DailySession) },
             )
 

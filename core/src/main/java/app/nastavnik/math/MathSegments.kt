@@ -6,7 +6,7 @@ sealed interface MathSeg {
     data class Frac(val num: String, val den: String) : MathSeg
 }
 
-private val FRAC_REGEX = Regex("""(?<![\d/,.])([−-]?\d+)/(\d+)(?![\d/,.])""")
+private val FRAC_REGEX = Regex("""(?<![\d/,.])([−-]?\d+)/(\d+)(?![\d/]|[,.]\d)""")
 
 /**
  * Разбивает строку на обычный текст и обыкновенные дроби вида `3/4` или `−5/6`.

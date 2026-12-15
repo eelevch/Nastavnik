@@ -35,4 +35,20 @@ class MathSegmentsTest {
         val segs = mathSegments("0,5")
         assertEquals(listOf(MathSeg.Plain("0,5")), segs)
     }
+
+    @Test
+    fun matchesFractionBeforeSentencePeriodOrComma() {
+        val segs = mathSegments("Получаем 8/20 + 25/20.")
+        assertEquals(
+            listOf(
+                MathSeg.Plain("Получаем "),
+                MathSeg.Frac("8", "20"),
+                MathSeg.Plain(" + "),
+                MathSeg.Frac("25", "20"),
+                MathSeg.Plain("."),
+            ),
+            segs,
+        )
+        assertEquals(listOf(MathSeg.Plain("3/4,5")), mathSegments("3/4,5"))
+    }
 }
