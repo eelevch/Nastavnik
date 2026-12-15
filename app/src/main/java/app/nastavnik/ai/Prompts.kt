@@ -1,5 +1,7 @@
 package app.nastavnik.ai
 
+import app.nastavnik.data.LearnerGoal
+
 /** Строгость наставника: подпись в настройках и текст, который подставляется в промт. */
 enum class Strictness(val label: String, val promptText: String) {
     QUESTIONS_ONLY(
@@ -47,8 +49,9 @@ enum class QuickAction(val label: String, val short: String, val prompt: String)
 
 object Prompts {
     const val DONE_MARKER = "[[ГОТОВО]]"
+    const val DEFAULT_LEARNER = "студента 1 курса ИТ-специальности"
 
-    const val DEFAULT_MENTOR_TEMPLATE = """Ты — наставник студента 1 курса ИТ-специальности. Студент пишет конспект или решает задачу стилусом — в приложении для заметок, в тетради или на бумаге — и присылает снимок экрана или фото.
+    const val DEFAULT_MENTOR_TEMPLATE = """Ты — наставник {LEARNER}. Студент пишет конспект или решает задачу стилусом — в приложении для заметок, в тетради или на бумаге — и присылает снимок экрана или фото.
 Предмет определи сам по записям (матанализ, линейная алгебра, матлогика, физика или другой). Строгость: {STRICTNESS}.
 Правила:
 1. Не давай готовый ответ и не решай задачу за студента. Полное решение показывай, только если он прямо написал «покажи решение» или «сдаюсь».
@@ -138,23 +141,46 @@ object Prompts {
 
     const val JSON_RETRY_SUFFIX = "Верни только валидный JSON."
 
-    /** Системный промт с памятью о типичных ошибках студента ([mistakes] — короткие описания, свежие первыми). */
+    /** Описание ученика для подстановки в `{LEARNER}` (при grade=0 сохраняет текст для редакции Сириус). */
+    fun learnerPhrase(grade: Int, goal: LearnerGoal = LearnerGoal.NONE): String = when {
+        grade in 5..11 -> when (goal) {
+            LearnerGoal.OGE -> "ученика $grade класса, который готовится к ОГЭ"
+            LearnerGoal.EGE -> "ученика $grade класса, который готовится к ЕГЭ"
+            else -> "ученика $grade класса"
+        }
+        grade == 12 -> "студента вуза"
+        grade == 13 -> "ученика, который изучает математику самостоятельно"
+        else -> DEFAULT_LEARNER
+    }
+
+    /** Системный промт с памятью о типичных ошибках студента и краткой сводкой из карты знаний. */
     fun mentorSystem(
         strictness: Strictness,
         coords: CoordMode,
         mistakes: List<String>,
         customTemplate: String? = null,
+        learner: String = DEFAULT_LEARNER,
+        learnerContext: List<String> = emptyList(),
     ): String {
-        val base = mentorSystem(strictness, coords, customTemplate)
-        if (mistakes.isEmpty()) return base
-        return base + "\n\nНедавние ошибки этого студента (если видишь похожую — мягко напомни, что она уже встречалась):\n" +
-            mistakes.joinToString("\n") { "- $it" }
+        val sb = StringBuilder(mentorSystem(strictness, coords, customTemplate, learner))
+        val ctx = learnerContext.filter { it.isNotBlank() }.take(5)
+        if (ctx.isNotEmpty()) {
+            sb.append("\n\nЧто известно об ученике (учитывай при объяснении):\n")
+            ctx.forEach { sb.append("- ").append(it).append('\n') }
+            sb.setLength(sb.length - 1)
+        }
+        if (mistakes.isNotEmpty()) {
+            sb.append("\n\nНедавние ошибки этого студента (если видишь похожую — мягко напомни, что она уже встречалась):\n")
+            sb.append(mistakes.joinToString("\n") { "- $it" })
+        }
+        return sb.toString()
     }
 
     fun mentorSystem(
         strictness: Strictness,
         coords: CoordMode = CoordMode.PIXELS_XY,
         customTemplate: String? = null,
+        learner: String = DEFAULT_LEARNER,
     ): String {
         val (c, rule) = when (coords) {
             CoordMode.PIXELS_XY -> COORDS_PIXELS to COORDS_PIXELS_RULE
@@ -163,6 +189,7 @@ object Prompts {
         }
         val template = customTemplate?.takeIf { it.isNotBlank() } ?: DEFAULT_MENTOR_TEMPLATE
         return template
+            .replace("{LEARNER}", learner.ifBlank { DEFAULT_LEARNER })
             .replace("{STRICTNESS}", strictness.promptText)
             .replace("{COORDS_RULE}", rule)
             .replace("{COORDS}", c)
