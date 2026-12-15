@@ -85,6 +85,7 @@ private enum class SettingsSubPage(val title: String) {
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    openAiPage: Boolean = false,
     onAppearance: () -> Unit = {},
     onOnboarding: () -> Unit = {},
     onLks: () -> Unit = {},
@@ -95,7 +96,7 @@ fun SettingsScreen(
     val repo = context.app.settings
     val s by remember { repo.flow() }.collectAsStateWithLifecycle(initialValue = repo.load())
     val tablet = remember(s.deviceRole) { context.app.isTablet() }
-    var subPage by rememberSaveable { mutableStateOf(SettingsSubPage.ROOT) }
+    var subPage by rememberSaveable(openAiPage) { mutableStateOf(if (openAiPage) SettingsSubPage.AI else SettingsSubPage.ROOT) }
 
     BackHandler(enabled = subPage != SettingsSubPage.ROOT) {
         subPage = SettingsSubPage.ROOT

@@ -463,22 +463,23 @@ fun ProfileSetupScreen(
 internal fun SelectChip(
     text: String,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val bg = if (selected) Brand.Accent else Brand.Glass
     val fg = if (selected) Brand.OnAccent else MaterialTheme.colorScheme.onSurface
     val borderColor = if (selected) Brand.Accent else Brand.Line
     Box(
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .border(1.dp, borderColor, RoundedCornerShape(14.dp))
             .clickable(role = Role.RadioButton, onClick = onClick)
             .semantics { this.selected = selected }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, style = MaterialTheme.typography.labelLarge, color = fg)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1)
     }
 }

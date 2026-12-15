@@ -22,6 +22,7 @@ import app.nastavnik.theme.MascotColor
 import app.nastavnik.theme.MentorVisionStyle
 import app.nastavnik.theme.TabBarPosition
 import app.nastavnik.ui.learn.KnowledgeMapScreen
+import app.nastavnik.ui.learn.MassSettingsScreen
 import app.nastavnik.ui.learn.PracticeMode
 import app.nastavnik.ui.learn.PracticeScreen
 import app.nastavnik.ui.learn.ProfileSetupScreen
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
     private var pendingNotebookAsk by mutableStateOf<String?>(null)
     private var practiceMode by mutableStateOf<PracticeMode>(PracticeMode.DailySession)
     private var profileDirectDiagnostic by mutableStateOf(false)
+    private var advancedAi by mutableStateOf(false)
 
     /** Режим демо-сцены на экране «Оформление» (только DEBUG). */
     private var debugAppearanceDemo by mutableStateOf<String?>(null)
@@ -178,6 +180,7 @@ class MainActivity : ComponentActivity() {
                                 SCREEN_NOTEBOOK -> go(SCREEN_NOTEBOOKS)
                                 SCREEN_LKS -> go(SCREEN_GRADES)
                                 SCREEN_LOCK_SETUP -> go(SCREEN_SETTINGS)
+                                SCREEN_SETTINGS_ADVANCED -> go(SCREEN_SETTINGS)
                                 SCREEN_PROFILE -> {
                                     profileDirectDiagnostic = false
                                     if (app.settings.profileDone()) home() else finish()
@@ -266,11 +269,26 @@ class MainActivity : ComponentActivity() {
                             onSettings = { go(SCREEN_SETTINGS) },
                         )
                         SCREEN_ONBOARDING -> OnboardingScreen(resumeTick, onDone = { screen = SCREEN_HOME; moveTaskToBack(true) }, onSkip = { screen = SCREEN_HOME })
-                        SCREEN_SETTINGS -> SettingsScreen(
+                        SCREEN_SETTINGS -> if (BuildConfig.MASS) MassSettingsScreen(
+                            onBack = home,
+                            onAdvanced = { openAi ->
+                                advancedAi = openAi
+                                go(SCREEN_SETTINGS_ADVANCED)
+                            },
+                            onRunDiagnostic = startDiagnosticFromSettings,
+                        ) else SettingsScreen(
                             onBack = home,
                             onAppearance = { go(SCREEN_APPEARANCE) },
                             onOnboarding = { go(SCREEN_ONBOARDING) },
                             onLks = { go(SCREEN_LKS) },
+                            go = go,
+                            onRunDiagnostic = startDiagnosticFromSettings,
+                        )
+                        SCREEN_SETTINGS_ADVANCED -> SettingsScreen(
+                            onBack = { go(SCREEN_SETTINGS) },
+                            openAiPage = advancedAi,
+                            onAppearance = { go(SCREEN_APPEARANCE) },
+                            onOnboarding = { go(SCREEN_PROFILE) },
                             go = go,
                             onRunDiagnostic = startDiagnosticFromSettings,
                         )
@@ -588,6 +606,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_SCREEN = "screen"
         const val SCREEN_HOME = "home"
         const val SCREEN_SETTINGS = "settings"
+        const val SCREEN_SETTINGS_ADVANCED = "settings_advanced"
         const val SCREEN_HISTORY = "history"
         const val SCREEN_ONBOARDING = "onboarding"
         const val SCREEN_CLEAN_TEST = "clean_test"
