@@ -9,4 +9,4 @@
 
 | Фаза | Файл | Характер изменения | Почему безопасно для Сириуса |
 |---|---|---|---|
-| — | *(пока нет изменений)* | — | — |
+| 1A | `core/src/main/java/app/nastavnik/program/ProgramCatalog.kt` | Мемоизация `defaultTextbook` в `ConcurrentHashMap` и предкомпиляция `Regex` | Чистая оптимизация без изменения поведения |

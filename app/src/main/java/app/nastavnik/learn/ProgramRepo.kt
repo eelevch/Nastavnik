@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.charset.StandardCharsets
 import java.util.UUID
 
 /** Режим обучения по предмету: стандартный учебник из ФПУ или экспериментальная / авторская программа. */
@@ -45,6 +47,7 @@ data class SubjectProgram(
     val currentTopicText: String = "",
     val customTitle: String = "",
     val pdfBookId: String = "",
+    val pinned: Boolean = false,
 )
 
 @Serializable
@@ -76,17 +79,31 @@ class ProgramRepo(private val stateFile: File) {
 
     fun state(): ProgramState = _flow.value
 
-    private fun readFromDisk(): ProgramState = runCatching {
-        if (!stateFile.exists()) ProgramState()
-        else json.decodeFromString(ProgramState.serializer(), stateFile.readText())
-    }.getOrDefault(ProgramState())
+    private fun readFromDisk(): ProgramState {
+        if (!stateFile.exists()) return ProgramState()
+        return try {
+            json.decodeFromString(ProgramState.serializer(), stateFile.readText(StandardCharsets.UTF_8))
+        } catch (_: Exception) {
+            runCatching {
+                val backup = File(stateFile.parentFile, "${stateFile.name}.bad-${System.currentTimeMillis()}")
+                stateFile.renameTo(backup)
+            }
+            ProgramState()
+        }
+    }
 
     private fun update(transform: (ProgramState) -> ProgramState): ProgramState = synchronized(lock) {
-        val next = transform(_flow.value)
+        val cur = _flow.value
+        val next = transform(cur)
+        if (next == cur) return cur
         runCatching {
             stateFile.parentFile?.mkdirs()
             val tmp = File(stateFile.path + ".tmp")
-            tmp.writeText(json.encodeToString(ProgramState.serializer(), next))
+            val bytes = json.encodeToString(ProgramState.serializer(), next).toByteArray(StandardCharsets.UTF_8)
+            FileOutputStream(tmp).use { fos ->
+                fos.write(bytes)
+                fos.fd.sync()
+            }
             if (!tmp.renameTo(stateFile)) {
                 stateFile.delete()
                 tmp.renameTo(stateFile)
@@ -103,6 +120,7 @@ class ProgramRepo(private val stateFile: File) {
     fun ensureDefaultsForGrade(grade: Int, experimentalAll: Boolean = false): ProgramState {
         val normalizedGrade = if (grade <= 0) 9 else grade
         return update { cur ->
+            val gradeChanged = cur.shelfGrade != 0 && cur.shelfGrade != normalizedGrade
             val nextShelf = if (cur.shelf.isEmpty() || cur.shelfGrade != normalizedGrade) {
                 SchoolSubject.defaultShelf(normalizedGrade).map { it.id }
             } else {
@@ -112,9 +130,9 @@ class ProgramRepo(private val stateFile: File) {
             val subjectsToEnsure = (SchoolSubject.forGrade(normalizedGrade) + nextShelf.mapNotNull(SchoolSubject::byId)).distinct()
             for (subj in subjectsToEnsure) {
                 val existing = nextSubjects[subj.id]
-                val defaultBook = ProgramCatalog.defaultTextbook(normalizedGrade, subj)
                 when {
                     experimentalAll && existing == null -> {
+                        val defaultBook = ProgramCatalog.defaultTextbook(normalizedGrade, subj)
                         nextSubjects[subj.id] = SubjectProgram(
                             subjectId = subj.id,
                             mode = ProgramMode.EXPERIMENTAL,
@@ -125,6 +143,7 @@ class ProgramRepo(private val stateFile: File) {
                         nextSubjects[subj.id] = existing!!.copy(mode = ProgramMode.EXPERIMENTAL)
                     }
                     existing == null -> {
+                        val defaultBook = ProgramCatalog.defaultTextbook(normalizedGrade, subj)
                         nextSubjects[subj.id] = SubjectProgram(
                             subjectId = subj.id,
                             mode = ProgramMode.TEXTBOOK,
@@ -134,11 +153,16 @@ class ProgramRepo(private val stateFile: File) {
                     }
                     existing.mode == ProgramMode.TEXTBOOK -> {
                         val book = ProgramCatalog.byId(existing.catalogBookId)
-                        if (book == null || !book.matchesGrade(normalizedGrade)) {
+                        val keepPinned = existing.pinned && !gradeChanged && book != null
+                        if (!keepPinned && (book == null || !book.matchesGrade(normalizedGrade))) {
+                            val defaultBook = ProgramCatalog.defaultTextbook(normalizedGrade, subj)
                             nextSubjects[subj.id] = existing.copy(
                                 catalogBookId = defaultBook?.id.orEmpty(),
                                 currentChapter = 0,
+                                pinned = false,
                             )
+                        } else if (gradeChanged && existing.pinned) {
+                            nextSubjects[subj.id] = existing.copy(pinned = false)
                         }
                     }
                 }
@@ -203,8 +227,8 @@ class ProgramRepo(private val stateFile: File) {
     fun programFor(subject: SchoolSubject, grade: Int): SubjectProgram {
         val normalizedGrade = if (grade <= 0) 9 else grade
         val existing = _flow.value.subjects[subject.id]
-        val fallbackBook = ProgramCatalog.defaultTextbook(normalizedGrade, subject)
         if (existing == null) {
+            val fallbackBook = ProgramCatalog.defaultTextbook(normalizedGrade, subject)
             return SubjectProgram(
                 subjectId = subject.id,
                 mode = ProgramMode.TEXTBOOK,
@@ -214,10 +238,13 @@ class ProgramRepo(private val stateFile: File) {
         }
         if (existing.mode == ProgramMode.TEXTBOOK) {
             val chosen = ProgramCatalog.byId(existing.catalogBookId)
-            if (chosen == null || !chosen.matchesGrade(normalizedGrade)) {
+            val valid = chosen != null && (existing.pinned || chosen.matchesGrade(normalizedGrade))
+            if (!valid) {
+                val fallbackBook = ProgramCatalog.defaultTextbook(normalizedGrade, subject)
                 return existing.copy(
                     catalogBookId = fallbackBook?.id.orEmpty(),
                     currentChapter = 0,
+                    pinned = false,
                 )
             }
         }
@@ -240,6 +267,7 @@ class ProgramRepo(private val stateFile: File) {
                 mode = ProgramMode.TEXTBOOK,
                 catalogBookId = bookId,
                 currentChapter = if (prev.catalogBookId == bookId) prev.currentChapter.coerceIn(0, maxIdx) else 0,
+                pinned = true,
             )
             cur.copy(subjects = cur.subjects + (subject.id to next))
         }

@@ -47,6 +47,7 @@ import app.nastavnik.ui.mass.ChunkyStyle
 import app.nastavnik.ui.mass.MassColors
 import app.nastavnik.ui.mass.MassScaffold
 import app.nastavnik.ui.mass.MassTopBar
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -149,7 +150,7 @@ fun MassSettingsScreen(
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     repo.setLearnerGrade(grade)
-                                    host.programs.ensureDefaultsForGrade(grade)
+                                    scope.launch(Dispatchers.IO) { host.programs.ensureDefaultsForGrade(grade) }
                                 },
                             )
                         }

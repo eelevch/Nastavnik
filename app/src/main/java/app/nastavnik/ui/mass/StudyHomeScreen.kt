@@ -87,7 +87,9 @@ fun StudyHomeScreen(
     var showShelfEditor by remember { mutableStateOf(false) }
 
     LaunchedEffect(grade) {
-        host.programs.ensureDefaultsForGrade(grade)
+        withContext(Dispatchers.IO) {
+            host.programs.ensureDefaultsForGrade(grade)
+        }
     }
 
     LaunchedEffect(resumeTick) {
@@ -100,6 +102,13 @@ fun StudyHomeScreen(
     }
 
     val shelfSubjects = remember(progState, grade) { host.programs.shelfSubjects(grade) }
+    val shelfModels = remember(progState, grade, shelfSubjects) {
+        shelfSubjects.associateWith { subj ->
+            val prog = host.programs.programFor(subj, grade)
+            val book = host.programs.resolvedTextbook(subj, grade)
+            prog to book
+        }
+    }
 
     val quickCamera = rememberImporters(
         onImages = { uris ->
@@ -308,8 +317,8 @@ fun StudyHomeScreen(
                         ) {
                             rowItems.forEach { subj ->
                                 if (subj != null) {
-                                    val prog = host.programs.programFor(subj, grade)
-                                    val book = host.programs.resolvedTextbook(subj, grade)
+                                    val (prog, book) = shelfModels[subj]
+                                        ?: (host.programs.programFor(subj, grade) to host.programs.resolvedTextbook(subj, grade))
                                     val experimental = prog.mode == ProgramMode.EXPERIMENTAL
                                     Column(
                                         modifier = Modifier

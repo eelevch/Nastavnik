@@ -3,6 +3,7 @@ package app.nastavnik.program
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Все предметы российской школьной программы (1–11 классы + вуз/самообразование).
@@ -803,17 +804,26 @@ object ProgramCatalog {
         ),
     )
 
+    private object NoBook
+
+    private val podRedRe = Regex("(?i)^под\\s+ред(?:акцией|\\.)\\s*")
+    private val splitTokensRe = Regex("[\\s,;()]+")
+    private val nonLetterRe = Regex("[^А-Яа-яЁёA-Za-z-]")
+    private val whitespaceRe = Regex("\\s+")
+    private val authorStopWords = setOf("под", "ред", "др", "сост", "авт")
+    private val defaultBookCache = ConcurrentHashMap<Pair<Int, SchoolSubject>, Any>()
+
     internal fun normalizeText(s: String): String =
         s.lowercase().replace('ё', 'е').trim()
 
     internal fun extractAuthorSurname(authors: String): String {
         val cleaned = authors
-            .replace(Regex("(?i)^под\\s+ред(?:акцией|\\.)\\s*"), "")
+            .replace(podRedRe, "")
             .trim()
-        for (raw in cleaned.split(Regex("[\\s,;()]+"))) {
-            val tok = raw.replace(Regex("[^А-Яа-яЁёA-Za-z-]"), "")
+        for (raw in cleaned.split(splitTokensRe)) {
+            val tok = raw.replace(nonLetterRe, "")
             val low = tok.lowercase()
-            if (tok.length >= 3 && low !in setOf("под", "ред", "др", "сост", "авт")) {
+            if (tok.length >= 3 && low !in authorStopWords) {
                 return tok
             }
         }
@@ -961,8 +971,12 @@ object ProgramCatalog {
         return list.sortedWith(gradeAwareComparator)
     }
 
-    fun defaultTextbook(grade: Int, subject: SchoolSubject): CatalogTextbook? =
-        forGradeAndSubject(grade, subject).firstOrNull()
+    fun defaultTextbook(grade: Int, subject: SchoolSubject): CatalogTextbook? {
+        val cached = defaultBookCache.computeIfAbsent(grade to subject) {
+            forGradeAndSubject(grade, subject).firstOrNull() ?: NoBook
+        }
+        return cached as? CatalogTextbook
+    }
 
     fun search(
         query: String,
@@ -970,7 +984,7 @@ object ProgramCatalog {
         grade: Int? = null,
     ): List<CatalogTextbook> {
         val tokens = normalizeText(query)
-            .split(Regex("\\s+"))
+            .split(whitespaceRe)
             .filter { it.isNotBlank() }
 
         return textbooks.asSequence()

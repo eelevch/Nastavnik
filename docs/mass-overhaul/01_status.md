@@ -9,7 +9,7 @@
 - [x] Коммит Phase 0
 
 ## Фаза 1: корректность, данные, безопасность ИИ и защита
-- [ ] 1A. Целостность данных программы (`ProgramRepo`, `ProgramCatalog`, `StudyHome`) + тесты
+- [x] 1A. Целостность данных программы (`ProgramRepo`, `ProgramCatalog`, `StudyHome`) + тесты
 - [ ] 1B. Навигация массовой редакции со стеком назад (`MassNav`, `MassRoot`, `MainActivity`, `ProfileSetup`) + тесты
 - [ ] 1C. Исправления клиента GigaChat (401 retry, monotonic clock, delete files, usage/model, Semaphore(1), 429) + тесты
 - [ ] 1D. Безопасность детей, школьные промпты, устойчивый коуч и история в Room + тесты

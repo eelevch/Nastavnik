@@ -116,7 +116,9 @@ fun GuidedCoachScreen(
     val progState by host.programs.flow.collectAsStateWithLifecycle()
 
     LaunchedEffect(grade) {
-        host.programs.ensureDefaultsForGrade(grade)
+        withContext(Dispatchers.IO) {
+            host.programs.ensureDefaultsForGrade(grade)
+        }
     }
 
     val shelfSubjects = remember(progState, grade, initialSubject) {
