@@ -24,6 +24,7 @@ import app.nastavnik.data.UpdateInfo
 import app.nastavnik.network.NetworkPolicy
 import app.nastavnik.ink.Notebooks
 import app.nastavnik.learn.LearningRepo
+import app.nastavnik.learn.ProgramRepo
 import app.nastavnik.session.CleanSession
 import app.nastavnik.study.Alarms
 import app.nastavnik.ui.Palettes
@@ -82,6 +83,9 @@ class NastavnikApp : Application() {
 
     /** Карта знаний, история попыток и планировщик тренировок. */
     val learning: LearningRepo by lazy { LearningRepo(this) }
+
+    /** Выбранные школьные учебники ФПУ, текущая глава и материалы экспериментальной программы. */
+    val programs: ProgramRepo by lazy { ProgramRepo(this) }
 
     /** Статистика точности координат модели и разметка промахов. */
     val coordStats: CoordStats by lazy { CoordStats(this) }

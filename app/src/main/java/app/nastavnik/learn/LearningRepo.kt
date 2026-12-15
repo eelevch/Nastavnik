@@ -32,6 +32,7 @@ class LearningRepo(private val host: NastavnikApp) {
         source: String,
         durationMs: Long = 0L,
         recheckAttemptId: Long? = null,
+        weight: Double = 1.0,
         now: Long = System.currentTimeMillis(),
     ): TopicState = withContext(Dispatchers.IO) {
         val recheckAt = if (!correct && source != "mentor") {
@@ -62,7 +63,7 @@ class LearningRepo(private val host: NastavnikApp) {
             }
         }
         val current = db.mastery().get(topicId)?.toModel()
-        val updated = Mastery.update(current, topicId, correct, now, weight = 1.0)
+        val updated = Mastery.update(current, topicId, correct, now, weight = weight)
         db.mastery().upsert(updated.toEntity())
         updated
     }
@@ -87,7 +88,7 @@ class LearningRepo(private val host: NastavnikApp) {
                 dueAt = it.recheckAt ?: now,
             )
         }
-        SessionPlanner.plan(
+        val basePlan = SessionPlanner.plan(
             grade = grade,
             states = allStates,
             dueRechecks = due,
@@ -95,6 +96,20 @@ class LearningRepo(private val host: NastavnikApp) {
             sessionSeed = now xor 0x5A17_9E37L,
             targetSize = targetSize,
         )
+        val chapterTopic = host.programs.activeChapterPracticeTopic(grade)
+        val genId = chapterTopic?.generators?.firstOrNull()
+        if (chapterTopic == null || genId == null || basePlan.any { it.topicId == chapterTopic.id }) {
+            basePlan
+        } else {
+            val lvl = Mastery.recommendedLevel(allStates[chapterTopic.id], now)
+            val chapterItems = listOf(
+                PlannedItem(genId, chapterTopic.id, lvl, ((now xor 0x1357_2468L) and Long.MAX_VALUE).coerceAtLeast(1L), PlanReason.NEW),
+                PlannedItem(genId, chapterTopic.id, lvl, ((now xor 0x2468_1357L) and Long.MAX_VALUE).coerceAtLeast(1L), PlanReason.NEW),
+            )
+            val rechecks = basePlan.filter { it.reason == PlanReason.RECHECK }
+            val rest = basePlan.filter { it.reason != PlanReason.RECHECK }
+            (rechecks + chapterItems + rest).take(targetSize)
+        }
     }
 
     suspend fun dueRecheckCount(now: Long = System.currentTimeMillis()): Int = withContext(Dispatchers.IO) {
@@ -111,9 +126,10 @@ class LearningRepo(private val host: NastavnikApp) {
             .mapNotNull { (id, count) -> Misconceptions.get(id)?.let { it to count } }
     }
 
-    /** Короткая сводка о пробелах и частых ошибках ученика (до 5 строк) для системного промта ИИ. */
+    /** Короткая сводка о программе, пробелах и частых ошибках ученика (до 6 строк) для системного промта ИИ. */
     suspend fun learnerContextLines(now: Long = System.currentTimeMillis()): List<String> = withContext(Dispatchers.IO) {
-        val lines = ArrayList<String>(5)
+        val lines = ArrayList<String>(6)
+        lines += host.programs.promptSummaryLines(host.settings.learnerGrade())
         val allStates = db.mastery().all().map { it.toModel() }
         val gaps = allStates
             .filter { Mastery.status(it, now) == TopicStatus.GAP }
@@ -132,9 +148,9 @@ class LearningRepo(private val host: NastavnikApp) {
             .take(3)
             .mapNotNull { (id, cnt) -> Misconceptions.get(id)?.let { "${it.title} ($cnt)" } }
         for (mc in recentMc) {
-            if (lines.size < 5) lines += "Частая ошибка: $mc"
+            if (lines.size < 6) lines += "Частая ошибка: $mc"
         }
-        lines.take(5)
+        lines.take(6)
     }
 
     /**

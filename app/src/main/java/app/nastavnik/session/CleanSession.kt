@@ -1,7 +1,5 @@
 package app.nastavnik.session
 
-import app.nastavnik.BuildConfig
-
 import android.view.ViewGroup
 import app.nastavnik.NastavnikApp
 import app.nastavnik.ai.ChatTurn
@@ -200,8 +198,8 @@ class CleanSession(private val app: NastavnikApp, private val scope: CoroutineSc
                         ),
                     )
                 }
-                // Карточки из конспекта сразу попадают в «Повторение».
-                if (!BuildConfig.MASS) runCatching { app.study.addCards(noteId, s.note) }
+                // Карточки из конспекта сразу попадают в «Повторение» во всех редакциях.
+                runCatching { app.study.addCards(noteId, s.note) }
                 app.study.record(Progress.KIND_CLEAN, NoteStorage.plainTitle(s.note.title))
                 val send = NoteApps.sendPdf(app, result.pdf, NoteStorage.plainTitle(s.note.title), settings.sendTarget)
                 val sendMessage = when (send) {
@@ -212,7 +210,7 @@ class CleanSession(private val app: NastavnikApp, private val scope: CoroutineSc
                 val where = published.publicPath?.let { "Сохранено: $it" } ?: (published.error ?: "")
                 _state.value = CleanState.Saved(
                     s.shots, s.note, s.json, result.pdf, result.pngs, published.publicPath,
-                    listOf(where, if (BuildConfig.MASS) "" else cardsMessage(s.note.cards.size), sendMessage).filter { it.isNotBlank() }.joinToString("\n"),
+                    listOf(where, cardsMessage(s.note.cards.size), sendMessage).filter { it.isNotBlank() }.joinToString("\n"),
                 )
             } catch (e: TimeoutCancellationException) {
                 // Ловим раньше CancellationException: это наш таймаут вёрстки, а не отмена.
