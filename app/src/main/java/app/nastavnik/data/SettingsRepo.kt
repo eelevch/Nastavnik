@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import app.nastavnik.BuildConfig
 import app.nastavnik.ai.AiProvider
 import app.nastavnik.ai.AuthMode
 import app.nastavnik.ai.ProxyConfig
@@ -283,7 +284,7 @@ class SettingsRepo(private val context: Context) {
     fun fingerDraws(): Boolean = prefs.getBoolean(K_FINGER, false)
     fun setFingerDraws(on: Boolean) = prefs.edit { putBoolean(K_FINGER, on) }
     /** Тема: SYSTEM / LIGHT / DARK. */
-    fun themeMode(): String = prefs.getString(K_THEME, "LIGHT").orEmpty()
+    fun themeMode(): String = prefs.getString(K_THEME, if (BuildConfig.MASS) "SYSTEM" else "LIGHT").orEmpty()
     fun setThemeMode(v: String) = prefs.edit { putString(K_THEME, v) }
 
     /** Журнал расходов по дням (JSON) и дневной лимит в долларах (0 — без лимита). */

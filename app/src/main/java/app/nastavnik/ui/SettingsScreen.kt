@@ -19,6 +19,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -61,13 +63,16 @@ import app.nastavnik.ai.Strictness
 import app.nastavnik.app
 import app.nastavnik.data.AppSettings
 import app.nastavnik.data.BubbleSide
+import app.nastavnik.data.LearnerGoal
 import app.nastavnik.data.SettingsRepo
 import app.nastavnik.notes.NoteApps
+import app.nastavnik.ui.learn.SelectChip
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private enum class SettingsSubPage(val title: String) {
     ROOT("Настройки"),
+    PROFILE("Профиль ученика"),
     MENTOR("Поведение наставника"),
     AI("Нейросеть и ключ"),
     STUDY("Учёба и расписание"),
@@ -84,6 +89,7 @@ fun SettingsScreen(
     onOnboarding: () -> Unit = {},
     onLks: () -> Unit = {},
     go: (String) -> Unit = {},
+    onRunDiagnostic: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val repo = context.app.settings
@@ -119,6 +125,7 @@ fun SettingsScreen(
                         onAppearance = onAppearance,
                         onNavigate = { subPage = it },
                     )
+                    SettingsSubPage.PROFILE -> ProfileSettingsPage(s, repo, onRunDiagnostic)
                     SettingsSubPage.MENTOR -> MentorSettingsPage(tablet, s, repo)
                     SettingsSubPage.AI -> AiSettingsPage(s, repo)
                     SettingsSubPage.STUDY -> StudySettingsPage(tablet, s, repo)
@@ -153,6 +160,21 @@ private fun SettingsRootHub(
         Banner("$aiProblem — наставник ждёт подключения.", "Подключить") {
             onNavigate(SettingsSubPage.AI)
         }
+    }
+
+    if (BuildConfig.MASS) SectionCard("Учёба и профиль") {
+        val gradeText = when (s.learnerGrade) {
+            in 5..11 -> "${s.learnerGrade} класс"
+            12 -> "Студент вуза"
+            13 -> "Для себя"
+            else -> "Не указан"
+        }
+        SettingsHubRow(
+            icon = R.drawable.ic_target,
+            title = "Профиль ученика",
+            subtitle = "$gradeText · ${s.learnerGoal.label}",
+            onClick = { onNavigate(SettingsSubPage.PROFILE) },
+        )
     }
 
     SectionCard("Наставник и внешний вид") {
@@ -274,6 +296,47 @@ private fun SettingsHubRow(
             )
         }
         Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = Brand.InkSoft, modifier = Modifier.size(17.dp))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProfileSettingsPage(s: AppSettings, repo: SettingsRepo, onRunDiagnostic: () -> Unit) {
+    val gradeChoices = listOf(
+        5 to "5 кл", 6 to "6 кл", 7 to "7 кл", 8 to "8 кл",
+        9 to "9 кл", 10 to "10 кл", 11 to "11 кл", 12 to "Студент", 13 to "Для себя",
+    )
+    SectionCard("Класс или уровень") {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            gradeChoices.forEach { (g, label) ->
+                SelectChip(label, selected = s.learnerGrade == g) {
+                    repo.setLearnerGrade(g)
+                }
+            }
+        }
+    }
+    SectionCard("Цель занятий") {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LearnerGoal.entries.forEach { goal ->
+                SelectChip(goal.label, selected = s.learnerGoal == goal) {
+                    repo.setLearnerGoal(goal)
+                }
+            }
+        }
+    }
+    SectionCard("Мини-проверка знаний") {
+        Text(
+            "Обновит карту знаний за 3 минуты на основе твоих текущих ответов.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SoftButton("Пройти мини-проверку заново", Modifier.fillMaxWidth(), icon = R.drawable.ic_refresh, onClick = onRunDiagnostic)
     }
 }
 

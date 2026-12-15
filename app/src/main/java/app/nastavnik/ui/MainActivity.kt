@@ -21,6 +21,11 @@ import app.nastavnik.ink.Tool
 import app.nastavnik.theme.MascotColor
 import app.nastavnik.theme.MentorVisionStyle
 import app.nastavnik.theme.TabBarPosition
+import app.nastavnik.ui.learn.KnowledgeMapScreen
+import app.nastavnik.ui.learn.PracticeMode
+import app.nastavnik.ui.learn.PracticeScreen
+import app.nastavnik.ui.learn.ProfileSetupScreen
+import app.nastavnik.ui.learn.TodayScreen
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -68,6 +73,9 @@ class MainActivity : ComponentActivity() {
 
     /** Открытая тетрадь (для экрана [SCREEN_NOTEBOOK]). */
     private var notebookId by mutableLongStateOf(0L)
+    private var pendingNotebookAsk by mutableStateOf<String?>(null)
+    private var practiceMode by mutableStateOf<PracticeMode>(PracticeMode.DailySession)
+    private var profileDirectDiagnostic by mutableStateOf(false)
 
     /** Режим демо-сцены на экране «Оформление» (только DEBUG). */
     private var debugAppearanceDemo by mutableStateOf<String?>(null)
@@ -102,8 +110,14 @@ class MainActivity : ComponentActivity() {
         savedInstanceState?.getString(KEY_TABLET_TAB)?.let { t -> TabletTab.entries.firstOrNull { it.name == t }?.let { tabletTab = it } }
         screen = savedInstanceState?.getString(KEY_SCREEN)
             ?: screenFrom(intent)
-            // Первая настройка — про кнопку поверх записей; телефону она не нужна.
-            ?: if (BuildConfig.MASS || app.settings.load().onboardingDone || !app.isTablet()) SCREEN_HOME else SCREEN_ONBOARDING
+            // В массовой редакции первый запуск — быстрый выбор класса и мини-проверка.
+            ?: if (BuildConfig.MASS) {
+                if (app.settings.load().profileDone) SCREEN_HOME else SCREEN_PROFILE
+            } else if (app.settings.load().onboardingDone || !app.isTablet()) {
+                SCREEN_HOME
+            } else {
+                SCREEN_ONBOARDING
+            }
         if (savedInstanceState == null) receiveShared(intent)
 
         setContent {
@@ -137,8 +151,22 @@ class MainActivity : ComponentActivity() {
                 }
                 val openNotebook: (Long) -> Unit = { id ->
                     notebookId = id
+                    pendingNotebookAsk = null
                     // Телефон — только просмотр: пишут стилусом на планшете.
                     go(if (tablet || BuildConfig.MASS) SCREEN_NOTEBOOK else SCREEN_VIEWER)
+                }
+                val openNotebookWithAsk: (Long, String) -> Unit = { id, prompt ->
+                    notebookId = id
+                    pendingNotebookAsk = prompt
+                    go(if (tablet || BuildConfig.MASS) SCREEN_NOTEBOOK else SCREEN_VIEWER)
+                }
+                val openPractice: (PracticeMode) -> Unit = { mode ->
+                    practiceMode = mode
+                    go(SCREEN_PRACTICE)
+                }
+                val startDiagnosticFromSettings = {
+                    profileDirectDiagnostic = true
+                    go(SCREEN_PROFILE)
                 }
                 BackHandler(enabled = true) {
                     when {
@@ -150,6 +178,10 @@ class MainActivity : ComponentActivity() {
                                 SCREEN_NOTEBOOK -> go(SCREEN_NOTEBOOKS)
                                 SCREEN_LKS -> go(SCREEN_GRADES)
                                 SCREEN_LOCK_SETUP -> go(SCREEN_SETTINGS)
+                                SCREEN_PROFILE -> {
+                                    profileDirectDiagnostic = false
+                                    if (app.settings.profileDone()) home() else finish()
+                                }
                                 else -> home()
                             }
                         }
@@ -195,10 +227,36 @@ class MainActivity : ComponentActivity() {
                                 onSettings = { go(SCREEN_SETTINGS) },
                                 onOpenNotebook = openNotebook,
                                 debugDemoTick = debugVisionDemoTick,
+                                pendingAsk = pendingNotebookAsk,
+                                onPendingAskConsumed = { pendingNotebookAsk = null },
                             )
                         } else {
                             NotebooksScreen(resumeTick, onBack = home, onOpen = openNotebook)
                         }
+                        SCREEN_PRACTICE -> PracticeScreen(
+                            mode = practiceMode,
+                            onBack = home,
+                            onOpenMap = { go(SCREEN_MAP) },
+                        )
+                        SCREEN_MAP -> KnowledgeMapScreen(
+                            onBack = home,
+                            onPracticeTopic = { topicId -> openPractice(PracticeMode.SingleTopic(topicId)) },
+                            onAskMentor = { topic ->
+                                lifecycleScope.launch {
+                                    val book = withContext(Dispatchers.IO) {
+                                        app.notebooks.store.create(topic.title, Paper.GRID).first
+                                    }
+                                    openNotebook(book.id)
+                                }
+                            },
+                        )
+                        SCREEN_PROFILE -> ProfileSetupScreen(
+                            startDiagnosticDirectly = profileDirectDiagnostic,
+                            onDone = {
+                                profileDirectDiagnostic = false
+                                home()
+                            },
+                        )
                         SCREEN_TRAINING, SCREEN_EXAMS -> TrainingScreen(
                             initialTab = if (target == SCREEN_EXAMS) TrainTab.EXAMS else TrainTab.VARIANT,
                             onBack = home,
@@ -207,7 +265,14 @@ class MainActivity : ComponentActivity() {
                             onSettings = { go(SCREEN_SETTINGS) },
                         )
                         SCREEN_ONBOARDING -> OnboardingScreen(resumeTick, onDone = { screen = SCREEN_HOME; moveTaskToBack(true) }, onSkip = { screen = SCREEN_HOME })
-                        SCREEN_SETTINGS -> SettingsScreen(onBack = home, onAppearance = { go(SCREEN_APPEARANCE) }, onOnboarding = { go(SCREEN_ONBOARDING) }, onLks = { go(SCREEN_LKS) }, go = go)
+                        SCREEN_SETTINGS -> SettingsScreen(
+                            onBack = home,
+                            onAppearance = { go(SCREEN_APPEARANCE) },
+                            onOnboarding = { go(SCREEN_ONBOARDING) },
+                            onLks = { go(SCREEN_LKS) },
+                            go = go,
+                            onRunDiagnostic = startDiagnosticFromSettings,
+                        )
                         SCREEN_EVENING -> EveningScreen(resumeTick, onBack = home, go = go)
                         SCREEN_LOCK_SETUP -> StudyLockSetupScreen(onBack = { go(SCREEN_SETTINGS) }, onDone = { go(SCREEN_EVENING) })
                         SCREEN_REMINDERS -> RemindersScreen(onBack = home)
@@ -231,7 +296,13 @@ class MainActivity : ComponentActivity() {
                             onSettings = { go(SCREEN_SETTINGS) },
                             onExample = { go(SCREEN_CLEAN_TEST) },
                         )
-                        else -> if (BuildConfig.MASS) MassHomeScreen(resumeTick, go, openNotebook)
+                        else -> if (BuildConfig.MASS) TodayScreen(
+                            resumeTick = resumeTick,
+                            go = go,
+                            openNotebook = openNotebook,
+                            openNotebookWithAsk = openNotebookWithAsk,
+                            openPractice = openPractice,
+                        )
                         else if (tablet) TabletShell(
                             tab = tabletTab,
                             onTab = { tabletTab = it },
@@ -532,6 +603,9 @@ class MainActivity : ComponentActivity() {
         const val SCREEN_HOMEWORK = "homework"
         const val SCREEN_LOCK_SETUP = "lock_setup"
         const val SCREEN_REMINDERS = "reminders"
+        const val SCREEN_PRACTICE = "practice"
+        const val SCREEN_MAP = "map"
+        const val SCREEN_PROFILE = "profile"
         const val EXTRA_NOTEBOOK = "notebook_id"
         const val EXTRA_FROM_OVERLAY = "from_overlay"
 

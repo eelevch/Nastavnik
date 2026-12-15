@@ -159,6 +159,8 @@ fun NotebookScreen(
     onSettings: () -> Unit,
     onOpenNotebook: (Long) -> Unit = {},
     debugDemoTick: Int = 0,
+    pendingAsk: String? = null,
+    onPendingAskConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -212,6 +214,15 @@ fun NotebookScreen(
         quickProblem = null
         speechProblem = null
         ctl.ask(text, kind)
+    }
+
+    LaunchedEffect(notebookId, ctl.loaded, pendingAsk) {
+        val ask = pendingAsk
+        if (ctl.loaded && !ask.isNullOrBlank()) {
+            delay(250)
+            onPendingAskConsumed()
+            askMentor(ask, AskKind.QUICK)
+        }
     }
 
     val speech = remember(ctl) {
