@@ -2,6 +2,7 @@ package app.nastavnik.learn
 
 import android.content.Context
 import android.net.Uri
+import app.nastavnik.ai.Prompts
 import app.nastavnik.program.CatalogChapter
 import app.nastavnik.program.CatalogTextbook
 import app.nastavnik.program.ProgramCatalog
@@ -56,6 +57,7 @@ data class ProgramState(
     val materials: List<CourseMaterial> = emptyList(),
     val shelf: List<String> = emptyList(),
     val shelfGrade: Int = 0,
+    val lastCoachSubject: String = "",
 )
 
 /**
@@ -118,7 +120,7 @@ class ProgramRepo(private val stateFile: File) {
      * а также инициализирует/пересобирает «Книжную полку» при первом запуске или смене класса.
      */
     fun ensureDefaultsForGrade(grade: Int, experimentalAll: Boolean = false): ProgramState {
-        val normalizedGrade = if (grade <= 0) 9 else grade
+        val normalizedGrade = Prompts.effectiveMassGrade(grade)
         return update { cur ->
             val gradeChanged = cur.shelfGrade != 0 && cur.shelfGrade != normalizedGrade
             val nextShelf = if (cur.shelf.isEmpty() || cur.shelfGrade != normalizedGrade) {
@@ -177,7 +179,7 @@ class ProgramRepo(private val stateFile: File) {
 
     /** Предметы на «Книжной полке» ученика для класса [grade]. */
     fun shelfSubjects(grade: Int): List<SchoolSubject> {
-        val normalizedGrade = if (grade <= 0) 9 else grade
+        val normalizedGrade = Prompts.effectiveMassGrade(grade)
         val cur = _flow.value
         val resolved = if (cur.shelf.isNotEmpty() && (cur.shelfGrade == 0 || cur.shelfGrade == normalizedGrade)) {
             cur.shelf.mapNotNull(SchoolSubject::byId).distinct()
@@ -188,7 +190,7 @@ class ProgramRepo(private val stateFile: File) {
     }
 
     fun setShelf(ids: List<String>, grade: Int) {
-        val normalizedGrade = if (grade <= 0) 9 else grade
+        val normalizedGrade = Prompts.effectiveMassGrade(grade)
         val clean = ids.mapNotNull { SchoolSubject.byId(it)?.id }.distinct()
         update { cur ->
             val nextSubjects = cur.subjects.toMutableMap()
@@ -225,7 +227,7 @@ class ProgramRepo(private val stateFile: File) {
 
     /** Возвращает актуальную настройку предмета для класса [grade] с безопасным подбором учебника по умолчанию. */
     fun programFor(subject: SchoolSubject, grade: Int): SubjectProgram {
-        val normalizedGrade = if (grade <= 0) 9 else grade
+        val normalizedGrade = Prompts.effectiveMassGrade(grade)
         val existing = _flow.value.subjects[subject.id]
         if (existing == null) {
             val fallbackBook = ProgramCatalog.defaultTextbook(normalizedGrade, subject)
@@ -255,7 +257,14 @@ class ProgramRepo(private val stateFile: File) {
         val prog = programFor(subject, grade)
         if (prog.mode != ProgramMode.TEXTBOOK) return null
         return ProgramCatalog.byId(prog.catalogBookId)
-            ?: ProgramCatalog.defaultTextbook(if (grade <= 0) 9 else grade, subject)
+            ?: ProgramCatalog.defaultTextbook(Prompts.effectiveMassGrade(grade), subject)
+    }
+
+    fun lastCoachSubject(): SchoolSubject? =
+        _flow.value.lastCoachSubject.takeIf { it.isNotBlank() }?.let(SchoolSubject::byId)
+
+    fun setLastCoachSubject(subject: SchoolSubject) {
+        update { cur -> cur.copy(lastCoachSubject = subject.id) }
     }
 
     fun selectTextbook(subject: SchoolSubject, bookId: String) {
@@ -274,7 +283,7 @@ class ProgramRepo(private val stateFile: File) {
     }
 
     fun setMode(subject: SchoolSubject, mode: ProgramMode, grade: Int) {
-        val normalizedGrade = if (grade <= 0) 9 else grade
+        val normalizedGrade = Prompts.effectiveMassGrade(grade)
         update { cur ->
             val prev = cur.subjects[subject.id] ?: SubjectProgram(subjectId = subject.id)
             val bookId = prev.catalogBookId.ifBlank {
@@ -402,7 +411,7 @@ class ProgramRepo(private val stateFile: File) {
 
     /** Активный математический учебник и текущая глава (если выбран режим учебника ФПУ с главами). */
     fun activeMathFocus(grade: Int): Pair<CatalogTextbook, CatalogChapter>? {
-        val normalizedGrade = if (grade <= 0) 9 else grade
+        val normalizedGrade = Prompts.effectiveMassGrade(grade)
         val mathSubj = primaryMathSubject(normalizedGrade)
         val prog = programFor(mathSubj, normalizedGrade)
         if (prog.mode != ProgramMode.TEXTBOOK) return null
@@ -436,7 +445,7 @@ class ProgramRepo(private val stateFile: File) {
 
     /** Короткая подпись для профиля («9 кл · Макарычев · Атанасян · Перышкин»). */
     fun shortProgramSummary(grade: Int): String {
-        val normalizedGrade = if (grade <= 0) 9 else grade
+        val normalizedGrade = Prompts.effectiveMassGrade(grade)
         val gLabel = gradeShortLabel(normalizedGrade)
         val subjects = shelfSubjects(normalizedGrade)
         val expCount = subjects.count { programFor(it, normalizedGrade).mode == ProgramMode.EXPERIMENTAL }
@@ -466,7 +475,7 @@ class ProgramRepo(private val stateFile: File) {
      * сообщает точный учебник, текущую главу или тему и строго запрещает методы из ещё не пройденных глав.
      */
     fun promptContextFor(subject: SchoolSubject?, grade: Int): List<String> {
-        val normalizedGrade = if (grade <= 0) 9 else grade
+        val normalizedGrade = Prompts.effectiveMassGrade(grade)
         val target = subject ?: primaryMathSubject(normalizedGrade)
         val prog = programFor(target, normalizedGrade)
         val out = ArrayList<String>(5)
@@ -514,7 +523,7 @@ class ProgramRepo(private val stateFile: File) {
 
     /** Короткая 1–2 строчная сводка программы для общего системного промта в тетрадях. */
     fun promptSummaryLines(grade: Int): List<String> {
-        val normalizedGrade = if (grade <= 0) 9 else grade
+        val normalizedGrade = Prompts.effectiveMassGrade(grade)
         val mathSubj = primaryMathSubject(normalizedGrade)
         val prog = programFor(mathSubj, normalizedGrade)
         return if (prog.mode == ProgramMode.EXPERIMENTAL) {

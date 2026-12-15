@@ -199,12 +199,11 @@ fun MassRoot(
                             initialSubject = route.subjectId?.let(SchoolSubject::byId),
                             initialPrompt = route.prompt.takeUnless { consumed },
                             initialPhotoUri = route.photoUri.takeUnless { consumed }?.let(Uri::parse),
+                            initialConversationId = route.conversationId,
                             onInitialConsumed = { consumed = true },
                             onBack = pop,
                             onOpenProgram = { subj -> push(MassRoute.Subject(subj.id)) },
                             onOpenSettings = { push(MassRoute.Settings) },
-                            onOpenLab = { labId -> push(MassRoute.Lab(labId)) },
-                            onOpenPractice = { push(MassRoute.Practice()) },
                         )
                     }
 

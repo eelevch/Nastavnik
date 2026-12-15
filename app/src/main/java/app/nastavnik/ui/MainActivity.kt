@@ -379,11 +379,6 @@ class MainActivity : ComponentActivity() {
                                 go(SCREEN_SUBJECT)
                             },
                             onOpenSettings = { go(SCREEN_SETTINGS) },
-                            onOpenLab = { labId ->
-                                activeLabId = labId
-                                go(SCREEN_LAB)
-                            },
-                            onOpenPractice = { openPractice(PracticeMode.DailySession) },
                         )
                         SCREEN_PROFILE -> ProfileSetupScreen(
                             startDiagnosticDirectly = profileDirectDiagnostic,

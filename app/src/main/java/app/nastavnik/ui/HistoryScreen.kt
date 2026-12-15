@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.nastavnik.BuildConfig
 import app.nastavnik.R
 import app.nastavnik.app
 import app.nastavnik.data.CleanNoteEntity
@@ -109,7 +110,8 @@ private fun ConversationList(onOpen: (Long) -> Unit) {
     val context = LocalContext.current
     val items by remember { context.app.db.conversations().observeSummaries() }.collectAsStateWithLifecycle(initialValue = null)
     val active = remember { context.app.settings.load().activeConversationId }
-    val list = items ?: return
+    val rawList = items ?: return
+    val list = if (BuildConfig.MASS) rawList.filterNot { it.subject.startsWith("coach:") } else rawList
     if (list.isEmpty()) {
         Empty(R.drawable.ic_bulb, "Здесь будут твои задачи", "Попроси подсказку — кнопкой поверх приложения для записей или в тетради — задача появится в истории, и к ней можно будет вернуться.")
         return

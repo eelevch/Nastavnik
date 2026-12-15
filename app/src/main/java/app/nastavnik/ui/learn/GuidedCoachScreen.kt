@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -66,6 +67,9 @@ import app.nastavnik.ai.Prompts
 import app.nastavnik.ai.Role
 import app.nastavnik.app
 import app.nastavnik.capture.ImageUtils
+import app.nastavnik.data.Conversation
+import app.nastavnik.data.Message
+import app.nastavnik.learn.CoachPrompt
 import app.nastavnik.learn.ProgramMode
 import app.nastavnik.program.SchoolSubject
 import app.nastavnik.ui.MascotIcon
@@ -78,15 +82,23 @@ import app.nastavnik.ui.mass.TextbookCover
 import app.nastavnik.ui.rememberImporters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlin.math.max
+
+private const val COACH_RESTORE_WINDOW_MS = 48L * 60 * 60 * 1000
+private const val COACH_TIMEOUT_MS = 90_000L
 
 private data class CoachMessage(
     val role: Role,
     val text: String,
     val hadPhoto: Boolean = false,
     val solvedMilestone: Boolean = false,
+    val condition: String? = null,
+    val dbId: Long = 0L,
 )
 
 /**
@@ -98,12 +110,11 @@ fun GuidedCoachScreen(
     initialSubject: SchoolSubject? = null,
     initialPrompt: String? = null,
     initialPhotoUri: Uri? = null,
+    initialConversationId: Long? = null,
     onInitialConsumed: () -> Unit = {},
     onBack: () -> Unit,
     onOpenProgram: (SchoolSubject) -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenLab: (String) -> Unit,
-    onOpenPractice: () -> Unit,
 ) {
     val context = LocalContext.current
     val host = context.app
@@ -112,7 +123,7 @@ fun GuidedCoachScreen(
     val mc = MassColors.current
 
     val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
-    val grade = settings.learnerGrade.let { if (it <= 0) 9 else it }
+    val grade = Prompts.effectiveMassGrade(settings.learnerGrade)
     val progState by host.programs.flow.collectAsStateWithLifecycle()
 
     LaunchedEffect(grade) {
@@ -127,7 +138,7 @@ fun GuidedCoachScreen(
     }
 
     var selectedSubjectId by rememberSaveable(initialSubject?.id, grade) {
-        val def = initialSubject ?: host.programs.primaryMathSubject(grade)
+        val def = initialSubject ?: host.programs.lastCoachSubject() ?: host.programs.primaryMathSubject(grade)
         mutableStateOf(def.id)
     }
     val selectedSubject = shelfSubjects.firstOrNull { it.id == selectedSubjectId }
@@ -147,12 +158,57 @@ fun GuidedCoachScreen(
     val aiReady = host.settings.notReadyReason(settings) == null
 
     val messages = remember { mutableStateListOf<CoachMessage>() }
+    var activeConversationId by rememberSaveable { mutableStateOf(initialConversationId) }
     var inputText by rememberSaveable { mutableStateOf("") }
     var pendingPhotoBytes by remember { mutableStateOf<ByteArray?>(null) }
     var pendingPhotoLabel by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var retryText by remember { mutableStateOf<String?>(null) }
     var subjectMenuOpen by remember { mutableStateOf(false) }
+
+    suspend fun loadConversation(convId: Long) {
+        val loaded = withContext(Dispatchers.IO) {
+            val conv = host.db.conversations().get(convId) ?: return@withContext null
+            val rows = host.db.messages().forConversation(convId).filterNot { it.isError }
+            conv to rows
+        } ?: return
+        val (conv, rows) = loaded
+        conv.subject.removePrefix("coach:").let { sid ->
+            SchoolSubject.byId(sid)?.let { selectedSubjectId = it.id }
+        }
+        activeConversationId = conv.id
+        messages.clear()
+        rows.forEach { row ->
+            val role = if (row.role == Role.USER.wire) Role.USER else Role.ASSISTANT
+            if (role == Role.USER) {
+                val (vis, cond) = CoachPrompt.decodeStoredUserMessage(row.text)
+                messages += CoachMessage(role = role, text = vis, hadPhoto = row.hadImage, condition = cond, dbId = row.id)
+            } else {
+                val solved = row.text.contains(Prompts.DONE_MARKER)
+                val clean = row.text.replace(Prompts.DONE_MARKER, "").trim()
+                messages += CoachMessage(role = role, text = clean, solvedMilestone = solved, dbId = row.id)
+            }
+        }
+    }
+
+    LaunchedEffect(initialConversationId) {
+        if (initialConversationId != null) {
+            loadConversation(initialConversationId)
+        } else if (initialPrompt.isNullOrBlank() && initialPhotoUri == null && messages.isEmpty()) {
+            val subjectKey = "coach:${selectedSubject.id}"
+            val cutoff = System.currentTimeMillis() - COACH_RESTORE_WINDOW_MS
+            val recentId = withContext(Dispatchers.IO) {
+                host.db.conversations().all()
+                    .firstOrNull { it.subject == subjectKey && it.updatedAt >= cutoff }
+                    ?.id
+            }
+            if (recentId != null) {
+                loadConversation(recentId)
+            }
+        }
+    }
 
     suspend fun decodePhotoToJpeg(uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
         runCatching {
@@ -193,6 +249,7 @@ fun GuidedCoachScreen(
         if (busy) return
         val textToSend = (explicitText ?: inputText).trim()
         val photo = pendingPhotoBytes
+        val photoLabel = pendingPhotoLabel
         if (textToSend.isEmpty() && photo == null) return
         if (!aiReady) {
             errorMsg = "Сначала подключи бесплатный ИИ по Сбер ID в карточке выше."
@@ -202,29 +259,38 @@ fun GuidedCoachScreen(
         val userPrompt = textToSend.ifEmpty {
             "Посмотри на фото моего задания / черновика и подскажи первый шаг или проверь, где ошибка (не давай готовый ответ)."
         }
+        val prevInput = inputText
         if (explicitText == null) inputText = ""
         pendingPhotoBytes = null
         pendingPhotoLabel = null
         errorMsg = null
+        retryText = null
 
+        val userMsgIndex = messages.size
         messages += CoachMessage(role = Role.USER, text = userPrompt, hadPhoto = photo != null)
         busy = true
 
-        scope.launch {
+        val job = scope.launch {
             try {
                 val curSettings = host.settings.load()
                 val programLines = host.programs.promptContextFor(selectedSubject, grade)
-                val learnerLines = host.learning.learnerContextLines()
-                val systemPrompt = buildCoachSystemPrompt(
-                    learnerPhrase = Prompts.learnerPhrase(grade, curSettings.learnerGoal),
+                val learnerLines = if (selectedSubject.isMathTrack) {
+                    withContext(Dispatchers.IO) { host.learning.learnerContextLines() }
+                } else {
+                    emptyList()
+                }
+                val systemPrompt = CoachPrompt.buildSystemPrompt(
+                    learnerPhrase = Prompts.massLearnerPhrase(grade, curSettings.learnerGoal),
                     subject = selectedSubject,
+                    grade = grade,
                     programLines = programLines,
                     learnerLines = learnerLines,
+                    hasPhoto = photo != null,
                 )
                 val historyTurns = messages.takeLast(12).map { msg ->
                     ChatTurn(
                         role = msg.role,
-                        text = msg.text,
+                        text = CoachPrompt.formatTurnTextWithCondition(msg.text, msg.condition),
                         hadImage = msg.hadPhoto,
                     )
                 }
@@ -236,40 +302,118 @@ fun GuidedCoachScreen(
                     maxTokens = 900,
                     fast = curSettings.fastAnswers,
                 )
-                val completion = withContext(Dispatchers.IO) {
-                    host.ai(curSettings).complete(host.settings.apiKey(curSettings.provider), req)
+                val completion = withTimeout(COACH_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) {
+                        host.programs.setLastCoachSubject(selectedSubject)
+                        host.ai(curSettings).complete(host.settings.apiKey(curSettings.provider), req)
+                    }
                 }
-                val rawReply = completion.text.trim()
-                val solved = rawReply.contains(Prompts.DONE_MARKER)
-                val cleanReply = rawReply.replace(Prompts.DONE_MARKER, "").trim()
-                    .ifBlank { "Отлично, задача решена верно!" }
+                val parsed = CoachPrompt.parseReply(completion.text)
+                val truncated = completion.stopReason.equals("max_tokens", ignoreCase = true) ||
+                    completion.stopReason.equals("length", ignoreCase = true)
+                val finalBody = if (truncated) {
+                    "${parsed.body}\n\n(ответ обрезан — напиши «продолжи»)"
+                } else {
+                    parsed.body
+                }
 
+                if (parsed.condition != null && userMsgIndex < messages.size) {
+                    messages[userMsgIndex] = messages[userMsgIndex].copy(condition = parsed.condition)
+                }
                 messages += CoachMessage(
                     role = Role.ASSISTANT,
-                    text = cleanReply,
-                    solvedMilestone = solved,
+                    text = finalBody,
+                    solvedMilestone = parsed.solved,
                 )
-                if (solved) {
+
+                val savedConvId = withContext(Dispatchers.IO) {
+                    val now = System.currentTimeMillis()
+                    val convId = activeConversationId ?: host.db.conversations().insert(
+                        Conversation(
+                            title = userPrompt.take(60),
+                            subject = "coach:${selectedSubject.id}",
+                            createdAt = now,
+                            updatedAt = now,
+                        ),
+                    )
+                    host.db.conversations().touch(convId, now)
+                    val storedUserText = CoachPrompt.encodeStoredUserMessage(userPrompt, parsed.condition)
+                    host.db.messages().insert(
+                        Message(
+                            conversationId = convId,
+                            role = Role.USER.wire,
+                            text = storedUserText,
+                            hadImage = photo != null,
+                            createdAt = now,
+                        ),
+                    )
+                    val storedAssistantText = if (parsed.solved) "$finalBody\n${Prompts.DONE_MARKER}" else finalBody
+                    host.db.messages().insert(
+                        Message(
+                            conversationId = convId,
+                            role = Role.ASSISTANT.wire,
+                            text = storedAssistantText,
+                            createdAt = now + 1,
+                        ),
+                    )
+                    convId
+                }
+                activeConversationId = savedConvId
+
+                if (parsed.solved) {
                     val topicHint = activeTopicLabel.ifBlank { selectedSubject.title }
                     runCatching {
-                        host.learning.recordMentorEvidence(
-                            topicText = topicHint,
-                            hadError = false,
-                            solvedDone = true,
-                        )
+                        withContext(Dispatchers.IO) {
+                            host.learning.recordMentorEvidence(
+                                topicText = topicHint,
+                                hadError = false,
+                                solvedDone = true,
+                            )
+                        }
                     }
                 }
                 scrollState.animateScrollTo(scrollState.maxValue + 600)
+            } catch (e: TimeoutCancellationException) {
+                if (userMsgIndex < messages.size) messages.removeAt(userMsgIndex)
+                if (photo != null) {
+                    pendingPhotoBytes = photo
+                    pendingPhotoLabel = photoLabel
+                }
+                retryText = textToSend
+                if (explicitText == null && inputText.isEmpty()) inputText = prevInput
+                errorMsg = "ИИ долго не отвечает — попробуй ещё раз"
             } catch (e: CancellationException) {
+                if (userMsgIndex < messages.size) messages.removeAt(userMsgIndex)
+                if (photo != null) {
+                    pendingPhotoBytes = photo
+                    pendingPhotoLabel = photoLabel
+                }
+                if (explicitText == null && inputText.isEmpty()) inputText = prevInput
                 throw e
             } catch (e: AiException) {
+                if (userMsgIndex < messages.size) messages.removeAt(userMsgIndex)
+                if (photo != null) {
+                    pendingPhotoBytes = photo
+                    pendingPhotoLabel = photoLabel
+                }
+                retryText = textToSend
+                if (explicitText == null && inputText.isEmpty()) inputText = prevInput
                 errorMsg = e.userMessage
-            } catch (e: Exception) {
-                errorMsg = e.message ?: "Не удалось связаться с ИИ-наставником."
+            } catch (_: Exception) {
+                if (userMsgIndex < messages.size) messages.removeAt(userMsgIndex)
+                if (photo != null) {
+                    pendingPhotoBytes = photo
+                    pendingPhotoLabel = photoLabel
+                }
+                retryText = textToSend
+                if (explicitText == null && inputText.isEmpty()) inputText = prevInput
+                errorMsg = "Не удалось связаться с ИИ-наставником. Проверь интернет и попробуй ещё раз."
             } finally {
                 busy = false
+                activeJob = null
             }
         }
+        activeJob = job
     }
 
     LaunchedEffect(initialPrompt, initialPhotoUri) {
@@ -389,6 +533,21 @@ fun GuidedCoachScreen(
                             onClick = {
                                 selectedSubjectId = subj.id
                                 subjectMenuOpen = false
+                                activeJob?.cancel()
+                                activeConversationId = null
+                                messages.clear()
+                                errorMsg = null
+                                retryText = null
+                                scope.launch(Dispatchers.IO) {
+                                    host.programs.setLastCoachSubject(subj)
+                                    val cutoff = System.currentTimeMillis() - COACH_RESTORE_WINDOW_MS
+                                    val recentId = host.db.conversations().all()
+                                        .firstOrNull { it.subject == "coach:${subj.id}" && it.updatedAt >= cutoff }
+                                        ?.id
+                                    if (recentId != null) {
+                                        withContext(Dispatchers.Main) { loadConversation(recentId) }
+                                    }
+                                }
                             },
                         )
                     }
@@ -403,10 +562,13 @@ fun GuidedCoachScreen(
                 }
             }
 
-            if (messages.isNotEmpty()) {
+            if (messages.isNotEmpty() || busy) {
                 MassIconButton(R.drawable.ic_refresh, "Новый разбор") {
+                    activeJob?.cancel()
+                    activeConversationId = null
                     messages.clear()
                     errorMsg = null
+                    retryText = null
                 }
             }
         }
@@ -527,10 +689,34 @@ fun GuidedCoachScreen(
             }
 
             if (busy) {
-                LinearProgressIndicator(Modifier.fillMaxWidth(), color = mc.green)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    LinearProgressIndicator(Modifier.weight(1f), color = mc.green)
+                    CoachPromptChip("Остановить") {
+                        activeJob?.cancel()
+                    }
+                }
             }
-            errorMsg?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = mc.red)
+            errorMsg?.let { err ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(mc.redSoft)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = mc.red, modifier = Modifier.weight(1f))
+                    if (retryText != null || pendingPhotoBytes != null) {
+                        CoachPromptChip("Повторить") {
+                            sendToCoach(retryText?.ifEmpty { null })
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(6.dp))
         }
@@ -548,6 +734,7 @@ fun GuidedCoachScreen(
                     .widthIn(max = 840.dp)
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -662,29 +849,3 @@ private fun CoachPromptChip(text: String, onClick: () -> Unit) {
     }
 }
 
-private fun buildCoachSystemPrompt(
-    learnerPhrase: String,
-    subject: SchoolSubject,
-    programLines: List<String>,
-    learnerLines: List<String>,
-): String = buildString {
-    appendLine("Ты — честный, тёплый и умный школьный ИИ-наставник для $learnerPhrase по предмету «${subject.title}».")
-    appendLine("Мы разрешаем и поощряем использование ИИ в учёбе, НО только для настоящего понимания и САМОСТОЯТЕЛЬНОГО выполнения ДЗ — без списывания и ГДЗ.")
-    appendLine()
-    if (programLines.isNotEmpty()) {
-        appendLine("ШКОЛЬНАЯ ПРОГРАММА И УЧЕБНИК УЧЕНИКА:")
-        programLines.forEach { appendLine("- $it") }
-        appendLine()
-    }
-    if (learnerLines.isNotEmpty()) {
-        appendLine("ПРОФИЛЬ ЗНАНИЙ И ОШИБОК УЧЕНИКА:")
-        learnerLines.forEach { appendLine("- $it") }
-        appendLine()
-    }
-    appendLine("ЖЕЛЕЗНЫЕ ПРАВИЛА ВЕДЕНИЯ УЧЕНИКА:")
-    appendLine("1. НИКОГДА не выдавай готовый финальный ответ и не решай всю задачу целиком за ученика. Даже если он пишет «просто дай ответ, мне срочно» — дружелюбно скажи, что вместе вы разберётесь за пару минут, и дай самый простой первый шаг.")
-    appendLine("2. СТРОГО СОБЛЮДАЙ ПРОГРАММУ: объясняй и предлагай только те формулы, определения и методы, которые уже пройдены в учебнике ученика до текущей главы включительно (или в его материалах курса). Не используй производную, дискриминант, теоремы или приёмы из будущих глав, если их ещё не проходили!")
-    appendLine("3. ОДИН ШАГ ЗА РАЗ: пиши компактно (2–5 коротких предложений, без воды), на «ты», по-русски. Формулы оформляй в LaTeX ($...$). В конце каждого ответа задай один конкретный простой вопрос или попроси ученика сделать следующий маленький шаг.")
-    appendLine("4. ФОТО ЧЕРНОВИКА ИЛИ ТЕТРАДИ: если прислано фото рукописного решения — сначала отметь, что сделано верно, затем укажи точное место первой ошибки (не переписывая за него правильный ответ) и подскажи, как проверить этот переход.")
-    appendLine("5. ЗАВЕРШЕНИЕ ЗАДАЧИ: когда ученик сам получил верный итоговый ответ — похвали, одной фразой сформулируй главный приём задачи, поставь маркер ${Prompts.DONE_MARKER} и предложи 1 короткую похожую задачку на других числах для закрепления.")
-}

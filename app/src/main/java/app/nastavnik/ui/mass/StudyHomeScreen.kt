@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.R
+import app.nastavnik.ai.Prompts
 import app.nastavnik.app
 import app.nastavnik.learn.ProgramMode
 import app.nastavnik.learn.ProgramRepo
@@ -79,7 +80,7 @@ fun StudyHomeScreen(
 
     val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
     val progState by host.programs.flow.collectAsStateWithLifecycle()
-    val grade = settings.learnerGrade.let { if (it <= 0) 9 else it }
+    val grade = Prompts.effectiveMassGrade(settings.learnerGrade)
     val aiReady = host.settings.notReadyReason(settings) == null
 
     var activeDays by remember { mutableIntStateOf(0) }
@@ -113,7 +114,7 @@ fun StudyHomeScreen(
     val quickCamera = rememberImporters(
         onImages = { uris ->
             val first = uris.firstOrNull() ?: return@rememberImporters
-            onOpenCoach(host.programs.primaryMathSubject(grade), null, first)
+            onOpenCoach(null, null, first)
         },
         onPdf = { _ -> },
     )
@@ -172,7 +173,7 @@ fun StudyHomeScreen(
             // 2. Одна строка «Спроси или сфоткай ДЗ»
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChunkyCard(
-                    onClick = { onOpenCoach(host.programs.primaryMathSubject(grade), null, null) },
+                    onClick = { onOpenCoach(null, null, null) },
                     backgroundColor = mc.surface,
                     borderColor = mc.blue.copy(alpha = 0.5f),
                     edgeColor = mc.blueEdge.copy(alpha = 0.45f),
