@@ -10,3 +10,4 @@
 | Фаза | Файл | Характер изменения | Почему безопасно для Сириуса |
 |---|---|---|---|
 | 1A | `core/src/main/java/app/nastavnik/program/ProgramCatalog.kt` | Мемоизация `defaultTextbook` в `ConcurrentHashMap` и предкомпиляция `Regex` | Чистая оптимизация без изменения поведения |
+| 1B | `app/src/main/java/app/nastavnik/ui/MainActivity.kt` | Ветка `if (BuildConfig.MASS)` делегирует в `MassRoot` с `MassBackStack`, allowlist интентов и фильтр `content:` URI | Ветки Сириуса не затронуты, выполняются по-прежнему |

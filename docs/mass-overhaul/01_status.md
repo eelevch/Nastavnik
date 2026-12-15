@@ -10,7 +10,7 @@
 
 ## Фаза 1: корректность, данные, безопасность ИИ и защита
 - [x] 1A. Целостность данных программы (`ProgramRepo`, `ProgramCatalog`, `StudyHome`) + тесты
-- [ ] 1B. Навигация массовой редакции со стеком назад (`MassNav`, `MassRoot`, `MainActivity`, `ProfileSetup`) + тесты
+- [x] 1B. Навигация массовой редакции со стеком назад (`MassNav`, `MassRoot`, `MainActivity`, `ProfileSetup`) + тесты
 - [ ] 1C. Исправления клиента GigaChat (401 retry, monotonic clock, delete files, usage/model, Semaphore(1), 429) + тесты
 - [ ] 1D. Безопасность детей, школьные промпты, устойчивый коуч и история в Room + тесты
 - [ ] 1E. Ограничение стоимости наставника тетради в mass
@@ -25,13 +25,13 @@
 - [ ] `StudyHomeScreen` (Учёба)
 - [ ] `SubjectScreen`
 - [ ] `TextbookPickerScreen`
-- [ ] `GuidedCoachScreen` + `CoachHistoryScreen`
+- [ ] `GuidedCoachScreen` + `CoachHistoryScreen` (заменить временный placeholder в `MassRoot`)
 - [ ] `MassNotebooksScreen` (Тетради)
 - [ ] `MeScreen` (Я)
 - [ ] `MassSettingsScreen`
 - [ ] `ProfileSetupScreen`
 - [ ] `PracticeScreen`, `KnowledgeMapScreen`, `MathLabScreen`
-- [ ] Масс-правки текстов в `CleanScreen`, `HistoryScreen`, `NotebookScreen`, `ImportingScreen`
+- [ ] Масс-правки текстов в `CleanScreen`, `HistoryScreen`, `NotebookScreen` и рестайлинг `ImportingScreen` под `MassKit`
 - [ ] Проход доступности (48dp, семантика, `font_scale = 1.3`, 0 хитов `ExtraBold`/`Chunky*`/`paperBackdrop`)
 - [ ] **CHECKPOINT 2**: release APK + набор скриншотов + push + передача в plan mode
 

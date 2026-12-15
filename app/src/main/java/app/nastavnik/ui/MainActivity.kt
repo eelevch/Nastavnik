@@ -29,6 +29,9 @@ import app.nastavnik.ui.learn.MathLabScreen
 import app.nastavnik.ui.learn.PracticeMode
 import app.nastavnik.ui.learn.PracticeScreen
 import app.nastavnik.ui.learn.ProfileSetupScreen
+import app.nastavnik.ui.mass.MassBackStack
+import app.nastavnik.ui.mass.MassRoot
+import app.nastavnik.ui.mass.MassRoute
 import app.nastavnik.ui.mass.MassShell
 import app.nastavnik.ui.mass.MassTab
 import app.nastavnik.ui.mass.SubjectScreen
@@ -90,6 +93,13 @@ class MainActivity : ComponentActivity() {
     private var coachInitialPrompt by mutableStateOf<String?>(null)
     private var coachInitialPhoto by mutableStateOf<Uri?>(null)
     private var massTab by mutableStateOf(MassTab.STUDY)
+    private var massStack by mutableStateOf(MassBackStack(MassRoute.Home()))
+
+    private fun mutateMassStack(block: MassBackStack.() -> Unit) {
+        val copy = MassBackStack.fromList(massStack.toList())
+        copy.block()
+        massStack = copy
+    }
 
     /** Режим демо-сцены на экране «Оформление» (только DEBUG). */
     private var debugAppearanceDemo by mutableStateOf<String?>(null)
@@ -124,16 +134,32 @@ class MainActivity : ComponentActivity() {
         savedInstanceState?.getString(KEY_TABLET_TAB)?.let { t -> TabletTab.entries.firstOrNull { it.name == t }?.let { tabletTab = it } }
         savedInstanceState?.getString(KEY_MASS_TAB)?.let { t -> MassTab.entries.firstOrNull { it.name == t }?.let { massTab = it } }
         savedInstanceState?.getString(KEY_SUBJECT)?.let { id -> SchoolSubject.byId(id)?.let { activeSubject = it } }
-        screen = savedInstanceState?.getString(KEY_SCREEN)
-            ?: screenFrom(intent)
-            // В массовой редакции первый запуск — быстрый выбор класса и мини-проверка.
-            ?: if (BuildConfig.MASS) {
-                if (app.settings.load().profileDone) SCREEN_HOME else SCREEN_PROFILE
-            } else if (app.settings.load().onboardingDone || !app.isTablet()) {
-                SCREEN_HOME
+        if (BuildConfig.MASS) {
+            val defaultRoute = if (app.settings.load().profileDone) {
+                MassRoute.Home(MassTab.STUDY)
             } else {
-                SCREEN_ONBOARDING
+                MassRoute.Profile(direct = false)
             }
+            val savedStack = savedInstanceState?.getStringArrayList(KEY_MASS_STACK)
+            massStack = if (!savedStack.isNullOrEmpty()) {
+                MassBackStack.decodeAll(savedStack, fallback = defaultRoute)
+            } else {
+                val intentRoute = massRouteFrom(intent)
+                if (intentRoute != null && intentRoute !is MassRoute.Profile && intentRoute !is MassRoute.Home) {
+                    MassBackStack(listOf(defaultRoute, intentRoute))
+                } else {
+                    MassBackStack(intentRoute ?: defaultRoute)
+                }
+            }
+        } else {
+            screen = savedInstanceState?.getString(KEY_SCREEN)
+                ?: screenFrom(intent)
+                ?: if (app.settings.load().onboardingDone || !app.isTablet()) {
+                    SCREEN_HOME
+                } else {
+                    SCREEN_ONBOARDING
+                }
+        }
         if (savedInstanceState == null) receiveShared(intent)
 
         setContent {
@@ -149,6 +175,19 @@ class MainActivity : ComponentActivity() {
             }
             val tablet = remember(st.deviceRole) { app.isTablet() }
             NastavnikTheme(appearance) {
+                if (BuildConfig.MASS) {
+                    if (importing) {
+                        ImportingScreen()
+                        return@NastavnikTheme
+                    }
+                    MassRoot(
+                        stack = massStack,
+                        resumeTick = resumeTick,
+                        onMutateStack = { block -> mutateMassStack(block) },
+                        onFinish = { finish() },
+                    )
+                    return@NastavnikTheme
+                }
                 val go: (String) -> Unit = { target ->
                     fromOverlay = false
                     // На телефоне расписание и успеваемость — вкладки главного экрана.
@@ -452,7 +491,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        screenFrom(intent)?.let { screen = it }
+        if (BuildConfig.MASS) {
+            massRouteFrom(intent)?.let { route ->
+                mutateMassStack {
+                    if (route is MassRoute.Home) {
+                        if (!popTo { it is MassRoute.Home }) reset(route) else replaceTop(route)
+                    } else {
+                        push(route)
+                    }
+                }
+            }
+        } else {
+            screenFrom(intent)?.let { screen = it }
+        }
         receiveShared(intent)
     }
 
@@ -479,17 +530,40 @@ class MainActivity : ComponentActivity() {
             importing = false
             if (meta != null) {
                 fromOverlay = false
-                notebookId = meta.id
-                screen = if (app.isTablet() || BuildConfig.MASS) SCREEN_NOTEBOOK else SCREEN_VIEWER
+                if (BuildConfig.MASS) {
+                    mutateMassStack { push(MassRoute.Notebook(meta.id)) }
+                } else {
+                    notebookId = meta.id
+                    screen = if (app.isTablet()) SCREEN_NOTEBOOK else SCREEN_VIEWER
+                }
             }
         }
     }
 
-    private fun sharedUris(intent: Intent): List<Uri> = when (intent.action) {
-        Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
-        Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-        Intent.ACTION_VIEW -> listOfNotNull(intent.data)
-        else -> emptyList()
+    private fun sharedUris(intent: Intent): List<Uri> {
+        val raw = when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+            else -> emptyList()
+        }
+        return if (BuildConfig.MASS) {
+            raw.filter { it.scheme.equals("content", ignoreCase = true) }
+        } else {
+            raw
+        }
+    }
+
+    private fun massRouteFrom(intent: Intent): MassRoute? {
+        if (BuildConfig.DEBUG) {
+            intent.getStringExtra("debug_theme")?.let { app.settings.setThemeMode(it) }
+            intent.getStringExtra("debug_snap")?.takeIf { it.isNotBlank() }?.let { snapName ->
+                val delayMs = intent.getLongExtra("debug_snap_delay_ms", 1800L)
+                scheduleDebugWindowSnapshot(snapName, delayMs)
+            }
+        }
+        val s = intent.getStringExtra(EXTRA_SCREEN) ?: return null
+        return MassRoute.fromIntentScreen(s, profileDone = app.settings.profileDone())
     }
 
     /**
@@ -613,6 +687,9 @@ class MainActivity : ComponentActivity() {
         outState.putString(KEY_TABLET_TAB, tabletTab.name)
         outState.putString(KEY_MASS_TAB, massTab.name)
         outState.putString(KEY_SUBJECT, activeSubject.id)
+        if (BuildConfig.MASS) {
+            outState.putStringArrayList(KEY_MASS_STACK, massStack.encodeAll())
+        }
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -750,6 +827,7 @@ class MainActivity : ComponentActivity() {
         private const val KEY_TAB = "phone_tab"
         private const val KEY_TABLET_TAB = "tablet_tab"
         private const val KEY_MASS_TAB = "mass_tab"
+        private const val KEY_MASS_STACK = "mass_stack"
         private const val KEY_SUBJECT = "active_subject"
     }
 }

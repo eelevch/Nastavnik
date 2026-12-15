@@ -1,5 +1,6 @@
 package app.nastavnik.ui.learn
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -111,6 +112,15 @@ fun ProfileSetupScreen(
     var step by remember { mutableStateOf(if (startDiagnosticDirectly) SetupStep.DIAGNOSTIC else SetupStep.PROFILE) }
     var diagnosticResults by remember { mutableStateOf<List<TopicState>>(emptyList()) }
     var editingSubject by remember { mutableStateOf<SchoolSubject?>(null) }
+
+    BackHandler(enabled = step != SetupStep.PROFILE) {
+        when (step) {
+            SetupStep.SHELF -> step = SetupStep.PROFILE
+            SetupStep.DIAGNOSTIC -> if (startDiagnosticDirectly) onDone() else step = SetupStep.SHELF
+            SetupStep.RESULT -> onDone()
+            SetupStep.PROFILE -> Unit
+        }
+    }
 
     fun saveProfile(markDone: Boolean) {
         val g = if (grade <= 0) 9 else grade
