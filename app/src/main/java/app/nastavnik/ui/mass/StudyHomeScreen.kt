@@ -81,7 +81,7 @@ fun StudyHomeScreen(
     val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
     val progState by host.programs.flow.collectAsStateWithLifecycle()
     val grade = Prompts.effectiveMassGrade(settings.learnerGrade)
-    val aiReady = host.settings.notReadyReason(settings) == null
+    val aiReady by host.settings.aiReady.collectAsStateWithLifecycle()
 
     var activeDays by remember { mutableIntStateOf(0) }
     var dueCards by remember { mutableIntStateOf(0) }

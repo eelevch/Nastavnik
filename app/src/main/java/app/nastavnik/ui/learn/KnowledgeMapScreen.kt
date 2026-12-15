@@ -74,7 +74,7 @@ fun KnowledgeMapScreen(
     val context = LocalContext.current
     val host = context.app
     val grade = remember { host.settings.learnerGrade() }
-    val aiReady = remember { host.settings.notReadyReason() == null }
+    val aiReady by host.settings.aiReady.collectAsStateWithLifecycle()
     val states by remember { host.learning.observeStates() }.collectAsStateWithLifecycle(initialValue = emptyMap())
     val now = remember(states) { System.currentTimeMillis() }
 

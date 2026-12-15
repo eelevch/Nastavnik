@@ -128,7 +128,10 @@ class NastavnikApp : Application() {
         }
     }
 
+    private val gatewayBackends = java.util.concurrent.ConcurrentHashMap<String, CloudAccess.GatewayBackend>()
+
     fun checkUpdateInBackground(force: Boolean = false) {
+        if (!BuildConfig.SELF_UPDATE) return
         val now = System.currentTimeMillis()
         if (!force && now - lastUpdateCheckAt < 30 * 60_000L) return
         lastUpdateCheckAt = now
@@ -155,12 +158,14 @@ class NastavnikApp : Application() {
         val gwUrl = settings.effectiveGatewayUrl(s)
         return MeteredBackend(
             if (CloudAccess.isGatewayActive(gwUrl, BuildConfig.MASS, settings.hasOwnAiConfigured(s))) {
-                CloudAccess.GatewayBackend(
-                    http = http,
-                    gatewayUrl = gwUrl,
-                    readToken = { settings.gatewayToken() },
-                    writeToken = { settings.setGatewayToken(it) },
-                )
+                gatewayBackends.computeIfAbsent(gwUrl) { url ->
+                    CloudAccess.GatewayBackend(
+                        http = http,
+                        gatewayUrl = url,
+                        readToken = { settings.gatewayToken(url) },
+                        writeToken = { settings.setGatewayToken(it, url) },
+                    )
+                }
             } else {
                 when (s.provider) {
                     AiProvider.ANTHROPIC -> claude
@@ -203,11 +208,12 @@ class NastavnikApp : Application() {
         // WebView рисует только видимую часть страницы.
         WebView.enableSlowWholeDocumentDraw()
         createChannels()
-        settings.forgetLksPassword()
         settings.migrateToParentDesign()
         Palettes.installWallpaper(this)
-        // Фоновая инициализация будильников, планировщика и телеметрии — первый кадр открывается сразу без рывков.
+        // Фоновая инициализация хранилища ключей, каталога и планировщика — первый кадр открывается сразу без рывков.
         appScope.launch(Dispatchers.IO) {
+            runCatching { settings.warmUpVault() }
+            runCatching { settings.forgetLksPassword() }
             runCatching { ProgramCatalog.textbooks.size }
             runCatching { Alarms.cancelRemovedReminders(this@NastavnikApp) }
             if (!BuildConfig.MASS) {

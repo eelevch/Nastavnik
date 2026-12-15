@@ -83,16 +83,49 @@ object CloudAccess {
             ensureToken(http, gatewayUrl, readToken, writeToken)
         }
 
-        override suspend fun stream(apiKey: String, request: ChatRequest, onUpdate: (StreamUpdate) -> Unit): String? =
-            delegate.stream(token(), request.copy(modelId = AUTO_MODEL), onUpdate)
+        private suspend fun <T> withTokenRetry(
+            allowRetry: () -> Boolean = { true },
+            block: suspend (token: String) -> T,
+        ): T {
+            val tok = token()
+            return try {
+                block(tok)
+            } catch (e: AiException) {
+                if (e.kind == AiException.Kind.AUTH && e.httpCode == 401 && allowRetry()) {
+                    val fresh = mutex.withLock {
+                        writeToken("")
+                        ensureToken(http, gatewayUrl, readToken, writeToken)
+                    }
+                    block(fresh)
+                } else {
+                    throw e
+                }
+            }
+        }
+
+        override suspend fun stream(apiKey: String, request: ChatRequest, onUpdate: (StreamUpdate) -> Unit): String? {
+            var emittedAny = false
+            return withTokenRetry(allowRetry = { !emittedAny }) { tok ->
+                delegate.stream(tok, request.copy(modelId = AUTO_MODEL)) { u ->
+                    if (u is StreamUpdate.Text && u.delta.isNotEmpty()) emittedAny = true
+                    onUpdate(u)
+                }
+            }
+        }
 
         override suspend fun complete(apiKey: String, request: ChatRequest): Completion =
-            delegate.complete(token(), request.copy(modelId = AUTO_MODEL))
+            withTokenRetry { tok ->
+                delegate.complete(tok, request.copy(modelId = AUTO_MODEL))
+            }
 
         override suspend fun checkKey(apiKey: String, modelId: String): KeyCheck =
-            delegate.checkKey(token(), AUTO_MODEL)
+            withTokenRetry { tok ->
+                delegate.checkKey(tok, AUTO_MODEL)
+            }
 
         override suspend fun listModels(apiKey: String): List<String> =
-            delegate.listModels(token())
+            withTokenRetry { tok ->
+                delegate.listModels(tok)
+            }
     }
 }

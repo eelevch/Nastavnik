@@ -155,7 +155,7 @@ fun GuidedCoachScreen(
         host.programs.activeTopicLabel(selectedSubject, grade)
     }
 
-    val aiReady = host.settings.notReadyReason(settings) == null
+    val aiReady by host.settings.aiReady.collectAsStateWithLifecycle()
 
     val messages = remember { mutableStateListOf<CoachMessage>() }
     var activeConversationId by rememberSaveable { mutableStateOf(initialConversationId) }

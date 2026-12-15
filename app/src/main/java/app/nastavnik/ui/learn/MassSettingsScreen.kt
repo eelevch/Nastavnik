@@ -187,7 +187,7 @@ fun MassSettingsScreen(
         ChunkyCard(contentPadding = PaddingValues(16.dp)) {
             val effectiveGw = repo.effectiveGatewayUrl(s)
             val isGateway = CloudAccess.isGatewayActive(effectiveGw, true, repo.hasOwnAiConfigured(s))
-            val aiReady = repo.notReadyReason(s) == null
+            val aiReady by repo.aiReady.collectAsStateWithLifecycle()
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -216,6 +216,14 @@ fun MassSettingsScreen(
                         color = if (aiReady || isGateway) mc.greenEdge else mc.orangeEdge,
                     )
                 }
+            }
+
+            if (!repo.secureStorageOk) {
+                Text(
+                    text = "Ключ не удалось сохранить надёжно — после перезапуска войди снова.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = mc.red,
+                )
             }
 
             if (!aiReady && !isGateway) {

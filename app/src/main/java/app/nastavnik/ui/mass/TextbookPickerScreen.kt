@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +51,9 @@ import app.nastavnik.learn.ProgramMode
 import app.nastavnik.program.CatalogTextbook
 import app.nastavnik.program.ProgramCatalog
 import app.nastavnik.program.SchoolSubject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * Экран выбора учебника по предмету из полного каталога ФПУ (1 140+ учебников) с поиском,
@@ -75,9 +79,16 @@ fun TextbookPickerScreen(
     var showAdaptive by rememberSaveable { mutableStateOf(false) }
     var showCustomDialog by remember { mutableStateOf(false) }
 
-    val results = remember(subject, grade, query, filterByGrade) {
+    var results by remember(subject, grade, filterByGrade) {
         val gradeArg = if (filterByGrade && grade in 1..11) grade else null
-        ProgramCatalog.search(query = query, subject = subject, grade = gradeArg)
+        mutableStateOf(ProgramCatalog.search(query = "", subject = subject, grade = gradeArg))
+    }
+    LaunchedEffect(subject, grade, query, filterByGrade) {
+        if (query.isNotBlank()) delay(150L)
+        val gradeArg = if (filterByGrade && grade in 1..11) grade else null
+        results = withContext(Dispatchers.Default) {
+            ProgramCatalog.search(query = query, subject = subject, grade = gradeArg)
+        }
     }
 
     val currentFpu = remember(results) { results.filter { it.inCurrentFpu && !it.adaptive } }

@@ -5,8 +5,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -297,13 +299,27 @@ private const val SBER_AUTO_HOOK_JS = """
   var TOKEN_RE = /[A-Za-z0-9+\/_-]{60,240}={0,2}/g;
   var sent = Object.create(null);
 
+  function postToApp(type, value) {
+    try {
+      if (window.NastavnikSberMsg && window.NastavnikSberMsg.postMessage) {
+        window.NastavnikSberMsg.postMessage(JSON.stringify({ type: type, value: value }));
+        return true;
+      }
+      if (window.NastavnikSber) {
+        if (type === 'key' && window.NastavnikSber.onCopied) { window.NastavnikSber.onCopied(value); return true; }
+        if (type === 'stage' && window.NastavnikSber.onStage) { window.NastavnikSber.onStage(value); return true; }
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function scanText(val) {
     try {
       if (typeof val !== 'string' || val.length < 44 || val.length > 100000) return;
-      if (!window.NastavnikSber) return;
+      if (!window.NastavnikSberMsg && !window.NastavnikSber) return;
       if (val.length <= 260 && /^[A-Za-z0-9+\/_-]+={0,2}$/.test(val.trim())) {
         var t = val.trim();
-        if (!sent[t]) { sent[t] = 1; window.NastavnikSber.onCopied(t); }
+        if (!sent[t]) { sent[t] = 1; postToApp('key', t); }
         return;
       }
       var matches = val.match(TOKEN_RE);
@@ -312,7 +328,7 @@ private const val SBER_AUTO_HOOK_JS = """
         var m = matches[i];
         if (!sent[m]) {
           sent[m] = 1;
-          window.NastavnikSber.onCopied(m);
+          postToApp('key', m);
         }
       }
     } catch (e) {}
@@ -417,9 +433,9 @@ private const val SBER_AUTO_HOOK_JS = """
         stage = 'project';
       }
 
-      if (stage !== lastStage && window.NastavnikSber && window.NastavnikSber.onStage) {
+      if (stage !== lastStage && (window.NastavnikSberMsg || (window.NastavnikSber && window.NastavnikSber.onStage))) {
         lastStage = stage;
-        window.NastavnikSber.onStage(stage);
+        postToApp('stage', stage);
       }
 
       var priorities = [
@@ -495,8 +511,13 @@ fun SberStudioConnectDialog(
     var lastAutoSubmittedKey by remember { mutableStateOf("") }
     var menuOpen by remember { mutableStateOf(false) }
 
+    val clipboardManager = remember(context) {
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    }
+
     LaunchedEffect(connectedSuccess) {
         if (connectedSuccess) {
+            clearPrimaryClipSafe(clipboardManager)
             delay(1500)
             latestOnFinishedSuccess()
         }
@@ -508,11 +529,8 @@ fun SberStudioConnectDialog(
         lastAutoSubmittedKey = strict
         localHint = null
         wipeSberWebSession()
+        clearPrimaryClipSafe(clipboardManager)
         latestOnKeyDetected(strict)
-    }
-
-    val clipboardManager = remember(context) {
-        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     }
 
     DisposableEffect(clipboardManager, lifecycleOwner) {
@@ -558,7 +576,16 @@ fun SberStudioConnectDialog(
 
     DisposableEffect(webView) {
         onDispose {
-            runCatching { webView.destroy() }
+            runCatching {
+                webView.removeJavascriptInterface("NastavnikSber")
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                    WebViewCompat.removeWebMessageListener(webView, "NastavnikSberMsg")
+                }
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                webView.stopLoading()
+                webView.destroy()
+            }
+            wipeSberWebSession()
         }
     }
 
@@ -796,6 +823,15 @@ private fun readPrimaryClipText(cm: ClipboardManager?): String? = runCatching {
     clip.getItemAt(0).text?.toString()
 }.getOrNull()
 
+private fun clearPrimaryClipSafe(cm: ClipboardManager?) {
+    if (cm == null) return
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            cm.clearPrimaryClip()
+        }
+    }
+}
+
 private fun wipeSberWebSession() {
     runCatching {
         CookieManager.getInstance().removeAllCookies(null)
@@ -833,24 +869,43 @@ private fun createHardenedSberWebView(
     CookieManager.getInstance().setAcceptCookie(true)
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
-    addJavascriptInterface(
-        object {
-            @JavascriptInterface
-            fun onCopied(text: String) {
-                if (GigaChatClient.extractStrictAuthKey(text) != null) {
-                    onCopiedInJs(text)
-                }
+    val useWebMessage = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+    if (useWebMessage) {
+        WebViewCompat.addWebMessageListener(
+            this,
+            "NastavnikSberMsg",
+            setOf("https://developers.sber.ru"),
+        ) { _, message, _, isMainFrame, _ ->
+            if (!isMainFrame) return@addWebMessageListener
+            val raw = message.data ?: return@addWebMessageListener
+            val obj = runCatching { org.json.JSONObject(raw) }.getOrNull() ?: return@addWebMessageListener
+            val type = obj.optString("type")
+            val value = obj.optString("value")
+            when (type) {
+                "key" -> if (GigaChatClient.extractStrictAuthKey(value) != null) onCopiedInJs(value)
+                "stage" -> if (value == "login" || value == "project" || value == "key") onStageChange(value)
             }
+        }
+    } else {
+        addJavascriptInterface(
+            object {
+                @JavascriptInterface
+                fun onCopied(text: String) {
+                    if (GigaChatClient.extractStrictAuthKey(text) != null) {
+                        onCopiedInJs(text)
+                    }
+                }
 
-            @JavascriptInterface
-            fun onStage(stage: String) {
-                if (stage == "login" || stage == "project" || stage == "key") {
-                    onStageChange(stage)
+                @JavascriptInterface
+                fun onStage(stage: String) {
+                    if (stage == "login" || stage == "project" || stage == "key") {
+                        onStageChange(stage)
+                    }
                 }
-            }
-        },
-        "NastavnikSber",
-    )
+            },
+            "NastavnikSber",
+        )
+    }
 
     if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
         runCatching {

@@ -24,6 +24,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testProguardFiles("proguard-rules.pro")
         buildConfigField("boolean", "STUDENT", "false")
+        buildConfigField("boolean", "SELF_UPDATE", "true")
         buildConfigField("String", "APK_NAME", "\"nastavnik.apk\"")
         val gatewayUrl = (project.findProperty("nastavnikGatewayUrl") as? String)?.trim().orEmpty()
         buildConfigField("String", "GATEWAY_URL", "\"$gatewayUrl\"")

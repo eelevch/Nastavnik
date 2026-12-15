@@ -63,7 +63,7 @@ fun MeScreen(
     val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
     val progState by host.programs.flow.collectAsStateWithLifecycle()
     val grade = Prompts.effectiveMassGrade(settings.learnerGrade)
-    val aiReady = host.settings.notReadyReason(settings) == null
+    val aiReady by host.settings.aiReady.collectAsStateWithLifecycle()
     val summary = remember(progState, grade) { host.programs.shortProgramSummary(grade) }
 
     var dueCards by remember { mutableIntStateOf(0) }

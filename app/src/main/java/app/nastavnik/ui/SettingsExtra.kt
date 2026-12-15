@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.nastavnik.BuildConfig
 import app.nastavnik.R
 import app.nastavnik.ai.Pricing
 import app.nastavnik.ai.UsageLog
@@ -40,7 +41,9 @@ import app.nastavnik.data.UpdateInfo
 import app.nastavnik.data.Updater
 import app.nastavnik.study.Streaks
 import app.nastavnik.study.ruPlural
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -188,6 +191,7 @@ fun BackupSection() {
 /** Обновления: свежая сборка из GitHub ставится поверх, записи сохраняются. */
 @Composable
 fun UpdateSection() {
+    if (!BuildConfig.SELF_UPDATE) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val updater = remember { Updater(context.applicationContext) }
@@ -215,7 +219,7 @@ fun UpdateSection() {
                 scope.launch {
                     runCatching {
                         val apk = updater.download(f) { progress = it }
-                        val trust = updater.verify(apk, f.sha256)
+                        val trust = withContext(Dispatchers.IO) { updater.verify(apk, f.sha256) }
                         when (trust) {
                             is TrustResult.Valid -> {
                                 updater.install(apk)

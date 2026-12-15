@@ -19,8 +19,13 @@ import app.nastavnik.theme.MentorVisionStyle
 import app.nastavnik.theme.TabBarPosition
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import java.io.File
+import java.net.URI
 
 enum class BubbleSide { LEFT, RIGHT }
 
@@ -117,6 +122,27 @@ data class AppSettings(
 class SettingsRepo(private val context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val vault: KeyStoreVault by lazy { KeyStoreVault(context).also { migrateToVault(it) } }
+    private val _aiReady = MutableStateFlow(false)
+    /** Реактивный статус готовности ИИ (обновляется без синхронного IPC в Keystore на каждом кадре UI). */
+    val aiReady: StateFlow<Boolean> = _aiReady.asStateFlow()
+
+    /** Фоновый прогрев хранилища ключей на IO-потоке при старте приложения. */
+    fun warmUpVault() {
+        runCatching {
+            val s = load()
+            if (BuildConfig.MASS) {
+                apiKey(s.provider)
+                if (effectiveGatewayUrl(s).isNotBlank()) {
+                    gatewayToken(effectiveGatewayUrl(s))
+                }
+            }
+            refreshAiReady(s)
+        }
+    }
+
+    private fun refreshAiReady(s: AppSettings = load()) {
+        _aiReady.value = notReadyReason(s) == null
+    }
 
     fun provider(): AiProvider = AiProvider.byName(prefs.getString(K_PROVIDER, null))
 
@@ -260,11 +286,20 @@ class SettingsRepo(private val context: Context) {
         awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }.conflate()
 
-    fun setProvider(p: AiProvider) = prefs.edit { putString(K_PROVIDER, p.name) }
+    fun setProvider(p: AiProvider) {
+        prefs.edit { putString(K_PROVIDER, p.name) }
+        refreshAiReady()
+    }
     fun setModel(id: String, p: AiProvider = provider()) = prefs.edit { putString("${K_MODEL}_${p.name}", id.trim()) }
     fun setCleanModel(id: String, p: AiProvider = provider()) = prefs.edit { putString("${K_CLEAN_MODEL}_${p.name}", id.trim()) }
-    fun setOpenAiBaseUrl(url: String) = prefs.edit { putString(K_OPENAI_BASE, url.trim()) }
-    fun setAnthropicCompatBaseUrl(url: String) = prefs.edit { putString(K_ANTHROPIC_COMPAT_BASE, url.trim()) }
+    fun setOpenAiBaseUrl(url: String) {
+        prefs.edit { putString(K_OPENAI_BASE, url.trim()) }
+        refreshAiReady()
+    }
+    fun setAnthropicCompatBaseUrl(url: String) {
+        prefs.edit { putString(K_ANTHROPIC_COMPAT_BASE, url.trim()) }
+        refreshAiReady()
+    }
     fun setAuthMode(m: AuthMode) = prefs.edit { putString(K_AUTH_MODE, m.name) }
     fun setWatchPauseSec(sec: Int) = prefs.edit { putInt(K_WATCH_PAUSE, sec.coerceAtLeast(0)) }
     fun setNoteFadeAlpha(a: Float) = prefs.edit { putFloat(K_NOTE_FADE, a.coerceIn(0.15f, 0.8f)) }
@@ -327,8 +362,9 @@ class SettingsRepo(private val context: Context) {
     }
 
     fun customGatewayUrl(): String = prefs.getString(K_CUSTOM_GATEWAY_URL, "").orEmpty().trim()
-    fun setCustomGatewayUrl(url: String) = prefs.edit {
-        putString(K_CUSTOM_GATEWAY_URL, url.trim())
+    fun setCustomGatewayUrl(url: String) {
+        prefs.edit { putString(K_CUSTOM_GATEWAY_URL, url.trim()) }
+        refreshAiReady()
     }
     fun effectiveGatewayUrl(s: AppSettings = load()): String =
         s.customGatewayUrl.trim().ifBlank { BuildConfig.GATEWAY_URL.trim() }
@@ -392,39 +428,83 @@ class SettingsRepo(private val context: Context) {
     // --- API-ключ ---
 
     /** false, если зашифрованное хранилище не открылось (тогда ключ живёт только до перезапуска). */
-    val secureStorageOk: Boolean get() = vault.isAvailable()
+    val secureStorageOk: Boolean
+        get() = if (BuildConfig.MASS) vault.secureStorageOk else vault.isAvailable()
 
-    /** Ключи на случай, если аппаратное хранилище не открылось. */
+    /** Ключи в памяти (кэш в mass для избежания IPC на каждом кадре, плюс fallback). */
     private val memoryKeys = java.util.concurrent.ConcurrentHashMap<AiProvider, String>()
+    private val cachedGatewayTokens = java.util.concurrent.ConcurrentHashMap<String, String>()
     @Volatile private var memorySyncPassword: String? = null
     @Volatile private var memorySyncPassphrase: String? = null
 
     private fun keyName(p: AiProvider) = "${K_API_KEY}_${p.name}"
 
+    private fun gatewayTokenKey(gatewayUrl: String): String {
+        val host = runCatching { URI(gatewayUrl.trim()).host?.lowercase() }.getOrNull()
+            ?.replace(Regex("[^a-z0-9._-]"), "_")
+            ?.takeIf { it.isNotBlank() }
+        return if (host != null) "${K_GATEWAY_TOKEN}_$host" else K_GATEWAY_TOKEN
+    }
+
     /** Ключ провайдера [p] (по умолчанию — выбранного сейчас). */
     fun apiKey(p: AiProvider = provider()): String {
+        if (BuildConfig.MASS) {
+            memoryKeys[p]?.let { return it }
+        }
         val stored = vault.getString(keyName(p))
             // Ключ Anthropic из первой версии хранился без суффикса.
             ?: (if (p == AiProvider.ANTHROPIC) vault.getString(K_API_KEY) else null)
             ?: memoryKeys[p]
-        return stored.orEmpty().trim()
+        val clean = stored.orEmpty().trim()
+        if (BuildConfig.MASS) {
+            memoryKeys[p] = clean
+        }
+        return clean
     }
 
     fun setApiKey(key: String, p: AiProvider = provider()) {
         val clean = key.trim()
-        vault.putString(keyName(p), clean)
+        if (clean.isEmpty()) {
+            vault.remove(keyName(p))
+        } else {
+            vault.putString(keyName(p), clean)
+        }
         memoryKeys[p] = clean
         // Дёргаем обычные настройки, чтобы подписчики flow() узнали об изменении.
         prefs.edit { putLong(K_KEY_STAMP, System.currentTimeMillis()) }
+        refreshAiReady()
     }
 
     fun hasApiKey(p: AiProvider = provider()): Boolean = apiKey(p).isNotEmpty()
 
     @Volatile private var memoryGatewayToken: String? = null
-    fun gatewayToken(): String = (vault.getString(K_GATEWAY_TOKEN) ?: memoryGatewayToken).orEmpty().trim()
-    fun setGatewayToken(token: String) {
+    fun gatewayToken(gatewayUrl: String = effectiveGatewayUrl()): String {
+        if (BuildConfig.MASS && gatewayUrl.isNotBlank()) {
+            val hostKey = gatewayTokenKey(gatewayUrl)
+            cachedGatewayTokens[hostKey]?.let { return it }
+            val stored = vault.getString(hostKey)
+                ?: (if (hostKey != K_GATEWAY_TOKEN) vault.getString(K_GATEWAY_TOKEN) else null)
+            val clean = stored.orEmpty().trim()
+            cachedGatewayTokens[hostKey] = clean
+            return clean
+        }
+        return (vault.getString(K_GATEWAY_TOKEN) ?: memoryGatewayToken).orEmpty().trim()
+    }
+
+    fun setGatewayToken(token: String, gatewayUrl: String = effectiveGatewayUrl()) {
         val clean = token.trim()
-        vault.putString(K_GATEWAY_TOKEN, clean)
+        if (BuildConfig.MASS && gatewayUrl.isNotBlank()) {
+            val hostKey = gatewayTokenKey(gatewayUrl)
+            if (clean.isEmpty()) {
+                vault.remove(hostKey)
+                vault.remove(K_GATEWAY_TOKEN)
+            } else {
+                vault.putString(hostKey, clean)
+            }
+            cachedGatewayTokens[hostKey] = clean
+            return
+        }
+        if (clean.isEmpty()) vault.remove(K_GATEWAY_TOKEN) else vault.putString(K_GATEWAY_TOKEN, clean)
         memoryGatewayToken = clean
     }
 
@@ -538,19 +618,22 @@ class SettingsRepo(private val context: Context) {
     fun touchStudy() = prefs.edit { putLong(K_STUDY_STAMP, System.currentTimeMillis()) }
 
     private fun migrateToVault(vault: KeyStoreVault) {
-        runCatching {
-            val legacy = openLegacySecure()
-            if (legacy != null) {
-                val all = legacy.all
-                if (all.isNotEmpty()) {
-                    val editor = legacy.edit()
-                    for ((k, v) in all) {
-                        if (v is String && !vault.contains(k)) {
-                            vault.putString(k, v)
+        val legacyFile = context.filesDir.parentFile?.let { File(it, "shared_prefs/$SECURE_PREFS.xml") }
+        if (legacyFile != null && legacyFile.exists()) {
+            runCatching {
+                val legacy = openLegacySecure()
+                if (legacy != null) {
+                    val all = legacy.all
+                    if (all.isNotEmpty()) {
+                        val editor = legacy.edit()
+                        for ((k, v) in all) {
+                            if (v is String && !vault.contains(k)) {
+                                vault.putString(k, v)
+                            }
+                            editor.remove(k)
                         }
-                        editor.remove(k)
+                        editor.apply()
                     }
-                    editor.apply()
                 }
             }
         }
@@ -565,7 +648,9 @@ class SettingsRepo(private val context: Context) {
                 prefs.edit { remove(k) }
             }
         }
-        vault.remove(K_LKS_PASSWORD)
+        if (vault.contains(K_LKS_PASSWORD)) {
+            vault.remove(K_LKS_PASSWORD)
+        }
     }
 
     private fun openLegacySecure(): SharedPreferences? {

@@ -107,4 +107,42 @@ class CloudAccessTest {
         assertEquals(429, caught.httpCode)
         assertTrue(caught.userMessage.contains("Дневной лимит"))
     }
+
+    @Test
+    fun resetsTokenAndReRegistersOnceOn401() = runTest {
+        // 1. Old token rejected with 401
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"revoked"}}"""))
+        // 2. Re-registration returns a fresh token
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"token":"nsk_fresh_token_456"}"""))
+        // 3. Retried completion succeeds
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"message":{"content":"Снова на связи!"},"finish_reason":"stop"}]}""",
+            ),
+        )
+
+        var stored = "nsk_revoked_old"
+        val backend = CloudAccess.GatewayBackend(
+            http = OkHttpClient(),
+            gatewayUrl = server.url("/").toString().trimEnd('/'),
+            readToken = { stored },
+            writeToken = { stored = it },
+        )
+
+        val comp = backend.complete(
+            apiKey = "",
+            request = ChatRequest(
+                modelId = CloudAccess.AUTO_MODEL,
+                system = "sys",
+                turns = listOf(ChatTurn(Role.USER, "привет")),
+                maxTokens = 128,
+            ),
+        )
+        assertEquals("Снова на связи!", comp.text)
+        assertEquals("nsk_fresh_token_456", stored)
+        assertEquals(3, server.requestCount)
+        assertEquals("Bearer nsk_revoked_old", server.takeRequest().getHeader("Authorization"))
+        assertEquals("/v1/device", server.takeRequest().path)
+        assertEquals("Bearer nsk_fresh_token_456", server.takeRequest().getHeader("Authorization"))
+    }
 }

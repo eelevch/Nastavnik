@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.R
 import app.nastavnik.ai.ChatRequest
 import app.nastavnik.ai.ChatTurn
@@ -183,7 +184,7 @@ fun PracticeScreen(
     val scratchStrokes = remember { mutableStateListOf<List<Offset>>() }
     var taskStartedAt by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
 
-    val aiReady = remember { host.settings.notReadyReason() == null }
+    val aiReady by host.settings.aiReady.collectAsStateWithLifecycle()
     var aiBusy by remember { mutableStateOf(false) }
     var aiExplanation by remember { mutableStateOf<String?>(null) }
     var aiError by remember { mutableStateOf<String?>(null) }
