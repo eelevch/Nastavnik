@@ -67,9 +67,13 @@ class LearningRepo(private val host: NastavnikApp) {
         updated
     }
 
+    companion object {
+        const val DEFAULT_SESSION_SIZE = 7
+    }
+
     suspend fun planSession(
         now: Long = System.currentTimeMillis(),
-        targetSize: Int = 7,
+        targetSize: Int = DEFAULT_SESSION_SIZE,
     ): List<PlannedItem> = withContext(Dispatchers.IO) {
         val grade = host.settings.learnerGrade()
         val allStates = db.mastery().all().associate { it.topicId to it.toModel() }
@@ -193,6 +197,59 @@ class LearningRepo(private val host: NastavnikApp) {
             days += dayCal.get(Calendar.DAY_OF_YEAR)
         }
         days.size
+    }
+
+    /** Сколько задач решено с начала сегодняшнего календарного дня. */
+    suspend fun attemptsToday(now: Long = System.currentTimeMillis()): Int = withContext(Dispatchers.IO) {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        db.attempts().since(cal.timeInMillis).size
+    }
+
+    /** Индексы дней текущей недели (0 = пн … 6 = вс), в которые были попытки. */
+    suspend fun activeWeekdays(now: Long = System.currentTimeMillis()): Set<Int> = withContext(Dispatchers.IO) {
+        val cal = Calendar.getInstance().apply {
+            firstDayOfWeek = Calendar.MONDAY
+            timeInMillis = now
+            val dow = (get(Calendar.DAY_OF_WEEK) + 5) % 7
+            add(Calendar.DAY_OF_MONTH, -dow)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val weekStart = cal.timeInMillis
+        val attempts = db.attempts().since(weekStart)
+        val out = HashSet<Int>()
+        val dayCal = Calendar.getInstance()
+        for (a in attempts) {
+            dayCal.timeInMillis = a.at
+            out += (dayCal.get(Calendar.DAY_OF_WEEK) + 5) % 7
+        }
+        out
+    }
+
+    /** Последняя распознанная ошибка мышления по каждой теме. */
+    suspend fun lastMisconceptionByTopic(): Map<String, Misconception> = withContext(Dispatchers.IO) {
+        val out = LinkedHashMap<String, Misconception>()
+        for (a in db.attempts().recentMisconceptions(200)) {
+            if (a.topicId in out) continue
+            val id = a.misconception ?: continue
+            val mc = Misconceptions.get(id) ?: continue
+            out[a.topicId] = mc
+        }
+        out
+    }
+
+    /** Полный сброс локального прогресса карты знаний и истории попыток. */
+    suspend fun resetProgress() = withContext(Dispatchers.IO) {
+        db.attempts().deleteAll()
+        db.mastery().deleteAll()
     }
 
     private fun MasteryEntity.toModel() = TopicState(topicId, p, attempts, correct, lastAt)

@@ -2,6 +2,7 @@ package app.nastavnik.ui.learn
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -323,60 +324,103 @@ fun ActionTile(
 }
 
 /**
- * Карточка темы для горизонтальной ленты «Что подтянуть».
+ * Карточка темы для горизонтальной ленты «Что подтянуть» без повторяющихся процентов.
  */
 @Composable
 fun TopicFocusCard(
     title: String,
-    p: Float?,
     status: TopicStatus,
+    detail: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ringColor = topicStatusColor(status)
+    val statusColor = topicStatusColor(status)
     val source = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .width(168.dp)
-            .heightIn(min = 124.dp)
+            .width(196.dp)
+            .heightIn(min = 128.dp)
             .pressable(source)
             .glass(RoundedCornerShape(24.dp))
             .clickable(interactionSource = source, indication = ripple(), onClick = onClick)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            ProgressRing(
-                progress = p ?: 0f,
-                size = 46.dp,
-                stroke = 4.5.dp,
-                color = if (p != null) ringColor else Brand.Line,
-            ) {
-                val label = if (p != null) "${(p * 100).roundToInt()}%" else "—"
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (p != null) MaterialTheme.colorScheme.onSurface else Brand.InkSoft,
-                )
-            }
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(statusColor),
+            )
             Text(
                 status.shortLabel(),
-                style = MaterialTheme.typography.labelSmall,
-                color = ringColor,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = statusColor,
                 maxLines = 1,
             )
         }
-        Spacer(Modifier.height(10.dp))
         Text(
             title,
             style = MaterialTheme.typography.titleSmall,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (!detail.isNullOrBlank()) {
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private val WEEK_DAY_LABELS = listOf("П", "В", "С", "Ч", "П", "С", "В")
+
+/**
+ * Спокойный недельный ритм: 7 точек без цифр и навязчивых «стриков».
+ * [active] — индексы активных дней недели (0 = пн … 6 = вс), [today] — текущий день.
+ */
+@Composable
+fun WeekDots(
+    active: Set<Int>,
+    today: Int,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WEEK_DAY_LABELS.forEachIndexed { i, label ->
+            val isActive = i in active
+            val isToday = i == today
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isToday) Brand.Accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(if (isActive) Brand.Accent else Brand.Line)
+                        .then(
+                            if (isToday) Modifier.border(1.5.dp, Brand.Accent, CircleShape) else Modifier,
+                        ),
+                )
+            }
+        }
     }
 }
 

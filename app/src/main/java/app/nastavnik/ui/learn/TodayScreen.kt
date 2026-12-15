@@ -40,7 +40,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -62,18 +61,18 @@ import app.nastavnik.app
 import app.nastavnik.ink.NotebookMeta
 import app.nastavnik.ink.Paper
 import app.nastavnik.learn.Curriculum
+import app.nastavnik.learn.LearningRepo
 import app.nastavnik.learn.Mastery
 import app.nastavnik.learn.PlanReason
 import app.nastavnik.learn.PlannedItem
 import app.nastavnik.learn.TopicStatus
+import app.nastavnik.math.Misconception
 import app.nastavnik.math.TaskBank
 import app.nastavnik.study.ruPlural
 import app.nastavnik.ui.Brand
 import app.nastavnik.ui.LinkText
 import app.nastavnik.ui.MainActivity
 import app.nastavnik.ui.MascotIcon
-import app.nastavnik.ui.MentorStrip
-import app.nastavnik.ui.Permissions
 import app.nastavnik.ui.RoundIconButton
 import app.nastavnik.ui.SoftButton
 import app.nastavnik.ui.glass
@@ -85,18 +84,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 /**
  * Главный экран массовой редакции «Наставника»:
- * 1) Приветствие с маскотом и спокойным счётчиком дней в месяце;
- * 2) Акцентная HeroCard «Тренировка дня» с кольцом освоения;
- * 3) Горизонтальная лента «Что подтянуть» (или приглашение в 3-мин мини-проверку);
- * 4) Две плитки действий: «Проверить решение» и «Карта знаний»;
- * 5) Шкала прогресса MasteryBar;
- * 6) Карточки повторения (если есть);
- * 7) Горизонтальная полка тетрадей с листом-превью и меню создания.
+ * 1) Шапка с приветствием по времени суток, спокойным ритмом недели WeekDots и настройками;
+ * 2) HeroCard «Тренировка дня» с прогрессом дня (today/goal);
+ * 3) Лента «Что подтянуть» с конкретными ошибками (или приглашение в мини-проверку);
+ * 4) Две адаптивные плитки действий (с ИИ: Фото решения + Карта знаний; без ИИ: Карта знаний + Код задачи);
+ * 5) Карточки повторения (если есть);
+ * 6) Горизонтальная полка тетрадей с поиском и меню создания.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,14 +114,11 @@ fun TodayScreen(
 
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var mentorExpanded by remember { mutableStateOf(false) }
-    var mentorTick by remember { mutableIntStateOf(0) }
 
     var showCodeDialog by remember { mutableStateOf(false) }
     var codeInput by remember { mutableStateOf("") }
     var codeError by remember { mutableStateOf<String?>(null) }
 
-    var showAiNeededDialog by remember { mutableStateOf(false) }
     var showPhotoSourceSheet by remember { mutableStateOf(false) }
     var showNewNotebookSheet by remember { mutableStateOf(false) }
 
@@ -131,8 +127,14 @@ fun TodayScreen(
     val recent by produceState<List<NotebookMeta>?>(null, resumeTick) {
         value = withContext(Dispatchers.IO) { books.store.list().take(8) }
     }
-    val activeDays by produceState(0, resumeTick, states) {
-        value = host.learning.activeDaysThisMonth()
+    val attemptsToday by produceState(0, resumeTick, states) {
+        value = host.learning.attemptsToday()
+    }
+    val activeWeekdays by produceState<Set<Int>>(emptySet(), resumeTick, states) {
+        value = host.learning.activeWeekdays()
+    }
+    val lastMcByTopic by produceState<Map<String, Misconception>>(emptyMap(), resumeTick, states) {
+        value = host.learning.lastMisconceptionByTopic()
     }
     val planPreview by produceState<List<PlannedItem>>(emptyList(), resumeTick, states) {
         value = host.learning.planSession()
@@ -176,21 +178,15 @@ fun TodayScreen(
         onPdf = { uri -> openNew { books.importPdf(uri) } },
     )
 
-    val now = remember(states) { System.currentTimeMillis() }
+    val now = remember(states, resumeTick) { System.currentTimeMillis() }
+    val greeting = remember(resumeTick) { greetingForHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
+    val todayWeekday = remember(resumeTick) { (Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7 }
+
     val grade = host.settings.learnerGrade()
     val gradeTopics = remember(grade) { Curriculum.forGrade(grade) }
-
     val testedStates = remember(gradeTopics, states, now) {
         gradeTopics.mapNotNull { t -> states[t.id]?.takeIf { it.attempts > 0 }?.let { t to it } }
     }
-    val overallProgress = remember(testedStates, now) {
-        if (testedStates.isEmpty()) 0f
-        else testedStates.map { Mastery.decayed(it.second, now) }.average().toFloat()
-    }
-    val mastered = gradeTopics.count { Mastery.status(states[it.id], now) == TopicStatus.MASTERED }
-    val learning = gradeTopics.count { Mastery.status(states[it.id], now) == TopicStatus.LEARNING }
-    val gaps = gradeTopics.count { Mastery.status(states[it.id], now) == TopicStatus.GAP }
-    val unknown = (gradeTopics.size - mastered - learning - gaps).coerceAtLeast(0)
 
     val focusTopics = remember(gradeTopics, states, now) {
         gradeTopics
@@ -208,7 +204,15 @@ fun TodayScreen(
             .take(5)
     }
 
+    val dailyGoal = LearningRepo.DEFAULT_SESSION_SIZE
+    val dailyProgress = (attemptsToday.toFloat() / dailyGoal).coerceIn(0f, 1f)
     val planSummary = remember(planPreview) { buildPlanSummary(planPreview) }
+    val heroSubtitle = if (attemptsToday >= dailyGoal) "Норма на сегодня выполнена. Дальше — по желанию." else planSummary
+    val heroCta = when {
+        attemptsToday >= dailyGoal -> "Ещё 5 минут"
+        attemptsToday > 0 -> "Продолжить"
+        else -> "Начать · 5 мин"
+    }
 
     Box(
         Modifier
@@ -227,24 +231,19 @@ fun TodayScreen(
                 .padding(top = 14.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
-            // 1. Шапка с живым маскотом и одной кнопкой настроек
+            // 1. Шапка: приветствие по времени суток + спокойные точки недели + настройки
             Row(
                 Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 MascotIcon(sizeDp = 40.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Привет!",
+                        greeting,
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                     )
-                    Text(
-                        if (activeDays > 0) "Занятий в этом месяце: $activeDays ${ruPlural(activeDays, "день", "дня", "дней")}"
-                        else "Твой тренер по математике",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    WeekDots(active = activeWeekdays, today = todayWeekday)
                 }
                 RoundIconButton(R.drawable.ic_tune, "Настройки") { go(MainActivity.SCREEN_SETTINGS) }
             }
@@ -252,17 +251,18 @@ fun TodayScreen(
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
-            // 2. Главный фокус: HeroCard «Тренировка дня»
+            // 2. Главный фокус: HeroCard «Тренировка дня» с реальным прогрессом дня
             HeroCard(
                 title = "Тренировка дня",
-                subtitle = planSummary,
-                ctaText = "Начать · 5 мин",
+                subtitle = heroSubtitle,
+                ctaText = heroCta,
                 ctaIcon = R.drawable.ic_arrow,
-                progress = overallProgress,
+                progress = dailyProgress,
+                ringLabel = "$attemptsToday/$dailyGoal",
                 onCta = { openPractice(PracticeMode.DailySession) },
             )
 
-            // 3. Что подтянуть (или приглашение в мини-проверку, если карта пустая)
+            // 3. Что подтянуть (конкретные ошибки мышления) или приглашение в мини-проверку
             if (focusTopics.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader("Что подтянуть", action = "Вся карта", onAction = { go(MainActivity.SCREEN_MAP) })
@@ -270,11 +270,19 @@ fun TodayScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(end = 4.dp),
                     ) {
-                        items(focusTopics, key = { it.first.id }) { (topic, p, status) ->
+                        items(focusTopics, key = { it.first.id }) { (topic, _, status) ->
+                            val mc = lastMcByTopic[topic.id]
+                            val detail = mc?.let {
+                                "Ошибка: " + it.title.replaceFirstChar { c -> c.lowercase() }
+                            } ?: if (status == TopicStatus.GAP) {
+                                "5 задач на закрепление"
+                            } else {
+                                "Довести до уверенности"
+                            }
                             TopicFocusCard(
                                 title = topic.title,
-                                p = p,
                                 status = status,
+                                detail = detail,
                                 onClick = { openPractice(PracticeMode.SingleTopic(topic.id)) },
                             )
                         }
@@ -297,50 +305,54 @@ fun TodayScreen(
                 }
             }
 
-            // 4. Две плитки действий: проверка решения по фото и карта знаний
+            // 4. Две плитки действий без тупиков: с ИИ — Фото + Карта; без ИИ — Карта + Код задачи
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ActionTile(
-                    icon = R.drawable.ic_camera,
-                    title = "Фото решения",
-                    caption = "Сфоткай тетрадь — найду ошибку",
-                    tint = Brand.Accent,
-                    tintSoft = Brand.AccentSoft,
-                    badge = if (aiReady) null else "нужен ИИ",
-                    onClick = {
-                        if (aiReady) showPhotoSourceSheet = true
-                        else showAiNeededDialog = true
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                ActionTile(
-                    icon = R.drawable.ic_chart,
-                    title = "Карта знаний",
-                    caption = "${testedStates.size} из ${gradeTopics.size} тем проверено",
-                    tint = Brand.Ok,
-                    tintSoft = Brand.OkSoft,
-                    onClick = { go(MainActivity.SCREEN_MAP) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            // 5. Прогресс — одна шкала MasteryBar без навязчивых карточек «0 / 0 / 8»
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader("Прогресс", action = "Задача по коду", onAction = {
-                    codeInput = ""
-                    codeError = null
-                    showCodeDialog = true
-                })
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .glass(RoundedCornerShape(24.dp))
-                        .padding(18.dp),
-                ) {
-                    MasteryBar(mastered = mastered, learning = learning, gaps = gaps, unknown = unknown)
+                if (aiReady) {
+                    ActionTile(
+                        icon = R.drawable.ic_camera,
+                        title = "Фото решения",
+                        caption = "Сфоткай тетрадь — найду ошибку",
+                        tint = Brand.Accent,
+                        tintSoft = Brand.AccentSoft,
+                        onClick = { showPhotoSourceSheet = true },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ActionTile(
+                        icon = R.drawable.ic_chart,
+                        title = "Карта знаний",
+                        caption = "${testedStates.size} из ${gradeTopics.size} тем проверено",
+                        tint = Brand.Ok,
+                        tintSoft = Brand.OkSoft,
+                        onClick = { go(MainActivity.SCREEN_MAP) },
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    ActionTile(
+                        icon = R.drawable.ic_chart,
+                        title = "Карта знаний",
+                        caption = "${testedStates.size} из ${gradeTopics.size} тем проверено",
+                        tint = Brand.Ok,
+                        tintSoft = Brand.OkSoft,
+                        onClick = { go(MainActivity.SCREEN_MAP) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ActionTile(
+                        icon = R.drawable.ic_copy,
+                        title = "Код задачи",
+                        caption = "От учителя или друга",
+                        tint = Brand.Accent,
+                        tintSoft = Brand.AccentSoft,
+                        onClick = {
+                            codeInput = ""
+                            codeError = null
+                            showCodeDialog = true
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
 
-            // 6. Карточки к повторению (только если есть)
+            // 5. Карточки к повторению (только если есть)
             if (dueCards > 0) {
                 val cardSource = remember { MutableInteractionSource() }
                 Row(
@@ -372,7 +384,7 @@ fun TodayScreen(
                 }
             }
 
-            // 7. Тетради — горизонтальная полка со стилизованными страницами
+            // 6. Тетради — горизонтальная полка со стилизованными страницами
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionHeader(
                     title = "Тетради",
@@ -393,42 +405,17 @@ fun TodayScreen(
                         NotebookShelfCard(book = book, onClick = { openNotebook(book.id) })
                     }
                 }
-                LinkText("История и чистовики") { go(MainActivity.SCREEN_HISTORY) }
             }
 
-            // 8. Наставник поверх приложений (тихая ссылка внизу)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                LinkText(if (mentorExpanded) "Свернуть настройки наставника" else "Наставник поверх приложений") {
-                    mentorExpanded = !mentorExpanded
-                }
-                if (mentorExpanded) {
-                    MentorStrip(resumeTick, mentorTick, Permissions.overlay(context)) { mentorTick++ }
+            // 7. Тихая ссылка «Ввести код задачи», если основная плитка занята «Фото решения»
+            if (aiReady) {
+                LinkText("Ввести код задачи") {
+                    codeInput = ""
+                    codeError = null
+                    showCodeDialog = true
                 }
             }
         }
-    }
-
-    // Диалог, если ИИ не подключён при нажатии на «Проверить решение»
-    if (showAiNeededDialog) {
-        AlertDialog(
-            onDismissRequest = { showAiNeededDialog = false },
-            title = { Text("Нужно подключить ИИ") },
-            text = {
-                Text(
-                    "Чтобы проверять фотографии рукописных решений, подключи нейросеть в настройках. Тренировки и карта знаний работают полностью офлайн и без ключа.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showAiNeededDialog = false
-                    go(MainActivity.SCREEN_SETTINGS)
-                }) { Text("Подключить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAiNeededDialog = false }) { Text("Позже") }
-            },
-        )
     }
 
     // Выбор источника фото для проверки решения
@@ -504,14 +491,14 @@ fun TodayScreen(
             title = { Text("Задача по коду") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Введите код от учителя или друга, например LINEAR_FUNC-2-10:", style = MaterialTheme.typography.bodySmall)
+                    Text("Введите код от учителя или друга:", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = codeInput,
                         onValueChange = { codeInput = it; codeError = null },
                         singleLine = true,
                         isError = codeError != null,
                         supportingText = codeError?.let { msg -> { Text(msg) } },
-                        placeholder = { Text("QUAD_EQ-2-1A") },
+                        placeholder = { Text("Например, LIN_EQ-2-…") },
                     )
                 }
             },
@@ -533,6 +520,13 @@ fun TodayScreen(
             },
         )
     }
+}
+
+private fun greetingForHour(hour: Int): String = when (hour) {
+    in 5..11 -> "Доброе утро"
+    in 12..17 -> "Добрый день"
+    in 18..23 -> "Добрый вечер"
+    else -> "Доброй ночи"
 }
 
 @Composable
@@ -637,7 +631,7 @@ private fun SheetActionRow(icon: Int, title: String, subtitle: String, onClick: 
 }
 
 private fun buildPlanSummary(items: List<PlannedItem>): String {
-    if (items.isEmpty()) return "7 задач по твоей программе с разбором ошибок"
+    if (items.isEmpty()) return "${LearningRepo.DEFAULT_SESSION_SIZE} задач по твоей программе с разбором ошибок"
     val rechecks = items.count { it.reason == PlanReason.RECHECK }
     val mainTopic = items.firstOrNull { it.reason == PlanReason.WEAK || it.reason == PlanReason.NEW }
         ?.let { Curriculum.get(it.topicId)?.title }

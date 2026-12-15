@@ -423,8 +423,8 @@ fun ProfileSetupScreen(
                                             val title = Curriculum.get(st.topicId)?.title ?: st.topicId
                                             TopicFocusCard(
                                                 title = title,
-                                                p = st.p.toFloat(),
                                                 status = TopicStatus.GAP,
+                                                detail = "Начнём с неё",
                                                 onClick = {},
                                             )
                                         }
