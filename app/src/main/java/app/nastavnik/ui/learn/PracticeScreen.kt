@@ -654,12 +654,17 @@ private fun VerdictCard(
         }
 
         // Подсказка и пошаговое решение
+        val showHintBtn = verdict is TaskVerdict.Wrong && !verdict.gaveUp && !showHint && !showFullSteps && task.steps.isNotEmpty()
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (verdict is TaskVerdict.Wrong && !verdict.gaveUp && !showHint && !showFullSteps && task.steps.isNotEmpty()) {
+            if (showHintBtn) {
                 SoftButton("Подсказка", Modifier.weight(1f), icon = R.drawable.ic_bulb, onClick = onToggleHint)
             }
             SoftButton(
-                text = if (showFullSteps) "Скрыть решение" else "Показать решение",
+                text = when {
+                    showFullSteps -> "Скрыть решение"
+                    showHintBtn -> "Решение"
+                    else -> "Показать решение"
+                },
                 modifier = Modifier.weight(1f),
                 onClick = onToggleSteps,
             )

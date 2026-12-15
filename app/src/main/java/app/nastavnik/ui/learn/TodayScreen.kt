@@ -204,7 +204,7 @@ fun TodayScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LinkText("Открыть задачу по коду") {
+                LinkText("Задача по коду") {
                     codeInput = ""
                     codeError = null
                     showCodeDialog = true
@@ -298,10 +298,10 @@ fun TodayScreen(
 
         // 5. Тетради, импорт и история (сохранённый функционал массовой редакции)
         SectionCard("Тетради и конспекты") {
+            SoftButton("Новая тетрадь", Modifier.fillMaxWidth(), icon = R.drawable.ic_plus) {
+                openNew { withContext(Dispatchers.IO) { books.store.create(books.defaultTitle(), Paper.GRID).first } }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SoftButton("Новая", Modifier.weight(1.1f), icon = R.drawable.ic_plus) {
-                    openNew { withContext(Dispatchers.IO) { books.store.create(books.defaultTitle(), Paper.GRID).first } }
-                }
                 SoftButton("PDF", Modifier.weight(1f), icon = R.drawable.ic_pdf, onClick = notebookImporters.pdf)
                 SoftButton("Фото", Modifier.weight(1f), icon = R.drawable.ic_image, onClick = notebookImporters.gallery)
             }
