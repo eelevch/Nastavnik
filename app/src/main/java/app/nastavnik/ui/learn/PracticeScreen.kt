@@ -6,10 +6,15 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,8 +52,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -71,6 +82,7 @@ import app.nastavnik.learn.PlannedItem
 import app.nastavnik.learn.SessionPlanner
 import app.nastavnik.learn.TopicState
 import app.nastavnik.learn.TopicStatus
+import app.nastavnik.learn.TopicTheory
 import app.nastavnik.math.Answer
 import app.nastavnik.math.Diagnosis
 import app.nastavnik.math.GeneratedTask
@@ -132,6 +144,7 @@ fun PracticeScreen(
     onBack: () -> Unit,
     onOpenMap: () -> Unit = {},
     onPracticeTopic: (String) -> Unit = {},
+    onOpenLab: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val host = context.app
@@ -161,6 +174,12 @@ fun PracticeScreen(
     var attemptNo by remember { mutableIntStateOf(0) }
     var showHint by remember { mutableStateOf(false) }
     var showFullSteps by remember { mutableStateOf(false) }
+    var showTheorySheet by remember { mutableStateOf(false) }
+    var showGuidedSteps by remember { mutableStateOf(false) }
+    var guidedStepCount by remember { mutableIntStateOf(1) }
+    var usedGuidedSteps by remember { mutableStateOf(false) }
+    var showScratchpad by remember { mutableStateOf(false) }
+    val scratchStrokes = remember { mutableStateListOf<List<Offset>>() }
     var taskStartedAt by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
 
     val aiReady = remember { host.settings.notReadyReason() == null }
@@ -179,6 +198,11 @@ fun PracticeScreen(
         attemptNo = 0
         showHint = false
         showFullSteps = false
+        showTheorySheet = false
+        showGuidedSteps = false
+        guidedStepCount = 1
+        usedGuidedSteps = false
+        scratchStrokes.clear()
         aiBusy = false
         aiExplanation = null
         aiError = null
@@ -283,6 +307,7 @@ fun PracticeScreen(
             topicLevel = SessionPlanner.nextLevel(topicLevel, correct, topicStreak)
         }
         val source = if (mode is PracticeMode.DiagnosticRun) "diagnostic" else "practice"
+        val attemptWeight = if (usedGuidedSteps) 0.45 else 1.0
         scope.launch {
             val now = System.currentTimeMillis()
             val before = Mastery.status(host.learning.states()[task.topicId], now)
@@ -296,6 +321,7 @@ fun PracticeScreen(
                 source = source,
                 durationMs = duration,
                 recheckAttemptId = currentRecheckId,
+                weight = attemptWeight,
                 now = now,
             )
             val after = Mastery.status(afterState, now)
@@ -503,6 +529,15 @@ fun PracticeScreen(
             else -> {
                 val task = currentTask ?: return
                 val topicTitle = Curriculum.get(task.topicId)?.title ?: task.topicId
+                val theoryCard = remember(task.topicId) { TopicTheory.get(task.topicId) }
+
+                if (showTheorySheet && theoryCard != null) {
+                    TheoryBottomSheet(
+                        card = theoryCard,
+                        onDismiss = { showTheorySheet = false },
+                        onOpenLab = onOpenLab,
+                    )
+                }
 
                 // Центральная область: чистый воздух, крупное условие с дробями, чертёж/график
                 Column(
@@ -512,7 +547,7 @@ fun PracticeScreen(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 24.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -535,6 +570,41 @@ fun PracticeScreen(
                         }
                     }
 
+                    if (mode !is PracticeMode.DiagnosticRun) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (theoryCard != null) {
+                                HelperToggleChip(
+                                    icon = R.drawable.ic_book,
+                                    label = "Суть · 30 сек",
+                                    active = showTheorySheet,
+                                    onClick = { showTheorySheet = true },
+                                )
+                            }
+                            if (task.steps.isNotEmpty()) {
+                                HelperToggleChip(
+                                    icon = R.drawable.ic_bulb,
+                                    label = "По шагам",
+                                    active = showGuidedSteps,
+                                    onClick = {
+                                        showGuidedSteps = !showGuidedSteps
+                                        if (showGuidedSteps) usedGuidedSteps = true
+                                    },
+                                )
+                            }
+                            HelperToggleChip(
+                                icon = R.drawable.ic_pen,
+                                label = "Черновик",
+                                active = showScratchpad,
+                                onClick = { showScratchpad = !showScratchpad },
+                            )
+                        }
+                    }
+
                     MathText(
                         text = task.statement,
                         style = MaterialTheme.typography.headlineSmall.copy(
@@ -546,6 +616,29 @@ fun PracticeScreen(
 
                     task.figure?.let { fig ->
                         FigureView(fig)
+                    }
+
+                    if (showGuidedSteps && mode !is PracticeMode.DiagnosticRun) {
+                        val guidedHints = remember(task) {
+                            if (task.steps.size > 1) task.steps.dropLast(1) else task.steps.take(1)
+                        }
+                        GuidedStepsCard(
+                            hints = guidedHints,
+                            shownCount = guidedStepCount.coerceAtMost(guidedHints.size.coerceAtLeast(1)),
+                            onNextStep = {
+                                usedGuidedSteps = true
+                                guidedStepCount = (guidedStepCount + 1).coerceAtMost(guidedHints.size)
+                            },
+                        )
+                    }
+
+                    if (showScratchpad && mode !is PracticeMode.DiagnosticRun) {
+                        ScratchpadCard(
+                            strokes = scratchStrokes,
+                            onAddStroke = { stroke -> if (stroke.size >= 2) scratchStrokes += stroke },
+                            onUndo = { if (scratchStrokes.isNotEmpty()) scratchStrokes.removeAt(scratchStrokes.lastIndex) },
+                            onClear = { scratchStrokes.clear() },
+                        )
                     }
 
                     Spacer(Modifier.height(8.dp))
@@ -1152,4 +1245,190 @@ private fun levelLabel(level: Int): String = when (level) {
     1 -> "Базовый"
     2 -> "Средний"
     else -> "Повышенный"
+}
+
+@Composable
+private fun HelperToggleChip(
+    icon: Int,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg = if (active) Brand.AccentSoft else Brand.Glass
+    val border = if (active) Brand.Accent else Brand.Line
+    val fg = if (active) Brand.Accent else MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, border, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(painterResource(icon), contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium), color = fg)
+    }
+}
+
+@Composable
+private fun GuidedStepsCard(
+    hints: List<String>,
+    shownCount: Int,
+    onNextStep: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brand.TheorySoft)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                "Ведение по шагам без спойлера ответа",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = Brand.Theory,
+            )
+            Text(
+                "$shownCount/${hints.size}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Brand.Theory,
+            )
+        }
+        hints.take(shownCount).forEachIndexed { i, stepText ->
+            MathText("Шаг ${i + 1}. $stepText", style = MaterialTheme.typography.bodyMedium)
+        }
+        if (shownCount < hints.size) {
+            SoftButton(
+                text = "Следующий шаг (${shownCount + 1}/${hints.size})",
+                modifier = Modifier.fillMaxWidth(),
+                icon = R.drawable.ic_arrow,
+                onClick = onNextStep,
+            )
+        } else {
+            Text(
+                "Финальное вычисление сделай сам и введи ответ ниже.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScratchpadCard(
+    strokes: List<List<Offset>>,
+    onAddStroke: (List<Offset>) -> Unit,
+    onUndo: () -> Unit,
+    onClear: () -> Unit,
+) {
+    var activePoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    val inkColor = Brand.Accent
+    val gridColor = Brand.Line
+    val bgColor = Brand.Paper.copy(alpha = 0.85f)
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .glass(RoundedCornerShape(18.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                "Черновик (пиши пальцем или стилусом)",
+                style = MaterialTheme.typography.labelMedium,
+                color = Brand.InkSoft,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Назад",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (strokes.isNotEmpty()) Brand.Accent else Brand.InkSoft.copy(alpha = 0.4f),
+                    modifier = Modifier.clickable(enabled = strokes.isNotEmpty(), onClick = onUndo),
+                )
+                Text(
+                    "Очистить",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (strokes.isNotEmpty()) Brand.Error else Brand.InkSoft.copy(alpha = 0.4f),
+                    modifier = Modifier.clickable(enabled = strokes.isNotEmpty(), onClick = onClear),
+                )
+            }
+        }
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(190.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(bgColor)
+                .border(1.dp, gridColor, RoundedCornerShape(14.dp))
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        down.consume()
+                        val pts = ArrayList<Offset>()
+                        pts += down.position
+                        activePoints = pts.toList()
+                        do {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change != null && change.pressed) {
+                                change.consume()
+                                val pos = Offset(
+                                    change.position.x.coerceIn(0f, size.width.toFloat()),
+                                    change.position.y.coerceIn(0f, size.height.toFloat()),
+                                )
+                                pts += pos
+                                activePoints = pts.toList()
+                            }
+                        } while (event.changes.any { it.pressed })
+                        if (pts.size == 1) {
+                            pts += Offset(pts[0].x + 1f, pts[0].y + 1f)
+                        }
+                        onAddStroke(pts)
+                        activePoints = emptyList()
+                    }
+                },
+        ) {
+            val step = 22.dp.toPx()
+            var gx = step
+            while (gx < size.width) {
+                drawLine(gridColor, Offset(gx, 0f), Offset(gx, size.height), 1f)
+                gx += step
+            }
+            var gy = step
+            while (gy < size.height) {
+                drawLine(gridColor, Offset(0f, gy), Offset(size.width, gy), 1f)
+                gy += step
+            }
+
+            fun drawPoly(pts: List<Offset>) {
+                if (pts.size < 2) return
+                val path = Path().apply {
+                    moveTo(pts.first().x, pts.first().y)
+                    for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
+                }
+                drawPath(
+                    path = path,
+                    color = inkColor,
+                    style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+
+            strokes.forEach(::drawPoly)
+            drawPoly(activePoints)
+        }
+    }
 }
