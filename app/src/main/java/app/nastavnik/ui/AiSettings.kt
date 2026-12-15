@@ -53,7 +53,8 @@ import kotlinx.coroutines.launch
 private fun AiProvider.hint(): String = when (this) {
     AiProvider.ANTHROPIC -> "Claude Sonnet, Opus, Haiku. Ключ — на console.anthropic.com"
     AiProvider.GEMINI -> "Gemini Flash и Pro. Ключ — бесплатно в Google AI Studio, есть бесплатный лимит"
-    AiProvider.OPENAI_COMPAT -> "OpenAI, OpenRouter, CLIProxyAPI и другие прокси с адресом …/v1"
+    AiProvider.GIGACHAT -> "Работает в России без VPN. Физлицам по Сбер ID дают бесплатный пакет токенов на год"
+    AiProvider.OPENAI_COMPAT -> "Yandex AI Studio, ProxyAPI, AITUNNEL (в РФ без VPN), OpenAI, OpenRouter, свой прокси …/v1"
     AiProvider.ANTHROPIC_COMPAT -> "Claudex, CLIProxyAPI и свои серверы в формате Claude (ANTHROPIC_BASE_URL)"
 }
 
@@ -165,10 +166,23 @@ fun ProviderEditor(onChanged: () -> Unit) {
         )
     }
 
+    if (s.provider == AiProvider.GIGACHAT) {
+        Text(
+            "Войди по Сбер ID на developers.sber.ru/studio → создай проект GigaChat API (Для физлиц) → " +
+                "«Настройки API» → «Получить ключ». Работает в РФ напрямую без VPN (включая проверку фото).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
     ApiKeyEditor(s.provider, onSaved = onChanged)
 
     val keyUrl = when {
         s.provider == AiProvider.OPENAI_COMPAT && "openrouter" in s.openAiBaseUrl -> "https://openrouter.ai/keys"
+        s.provider == AiProvider.OPENAI_COMPAT && "yandex.net" in s.openAiBaseUrl -> "https://console.yandex.cloud"
+        s.provider == AiProvider.OPENAI_COMPAT && "proxyapi.ru" in s.openAiBaseUrl -> "https://console.proxyapi.ru"
+        s.provider == AiProvider.OPENAI_COMPAT && "aitunnel.ru" in s.openAiBaseUrl -> "https://aitunnel.ru"
+        s.provider == AiProvider.OPENAI_COMPAT && "vsegpt.ru" in s.openAiBaseUrl -> "https://vsegpt.ru"
         else -> s.provider.keyUrl
     }
     LinkText("Где взять ключ: ${Uri.parse(keyUrl).host} ↗") {

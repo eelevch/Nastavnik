@@ -11,6 +11,7 @@ import app.nastavnik.ai.AuthMode
 import app.nastavnik.ai.CloudAccess
 import app.nastavnik.ai.ProxyConfig
 import app.nastavnik.ai.ModelPresets
+import app.nastavnik.ai.OpenAiClient
 import app.nastavnik.ai.OpenAiCompatPresets
 import app.nastavnik.ai.Strictness
 import app.nastavnik.theme.MascotColor
@@ -105,6 +106,8 @@ data class AppSettings(
     val learnerGoal: LearnerGoal = LearnerGoal.NONE,
     /** Завершена ли стартовая настройка профиля ученика (для массовой редакции). */
     val profileDone: Boolean = false,
+    /** Пользовательский адрес шлюза `:gateway` (перекрывает вшитый `BuildConfig.GATEWAY_URL`). */
+    val customGatewayUrl: String = "",
 )
 
 /**
@@ -170,6 +173,7 @@ class SettingsRepo(private val context: Context) {
         learnerGrade = learnerGrade(),
         learnerGoal = learnerGoal(),
         profileDone = profileDone(),
+        customGatewayUrl = customGatewayUrl(),
     )
 
     /**
@@ -322,11 +326,18 @@ class SettingsRepo(private val context: Context) {
         }
     }
 
+    fun customGatewayUrl(): String = prefs.getString(K_CUSTOM_GATEWAY_URL, "").orEmpty().trim()
+    fun setCustomGatewayUrl(url: String) = prefs.edit {
+        putString(K_CUSTOM_GATEWAY_URL, url.trim())
+    }
+    fun effectiveGatewayUrl(s: AppSettings = load()): String =
+        s.customGatewayUrl.trim().ifBlank { BuildConfig.GATEWAY_URL.trim() }
+
     /** Настроил ли пользователь собственного провайдера ИИ (свой ключ или прокси). */
     fun hasOwnAiConfigured(s: AppSettings = load()): Boolean = when (s.provider) {
-        AiProvider.ANTHROPIC, AiProvider.GEMINI -> hasApiKey(s.provider)
+        AiProvider.ANTHROPIC, AiProvider.GEMINI, AiProvider.GIGACHAT -> hasApiKey(s.provider)
         AiProvider.OPENAI_COMPAT -> hasApiKey(s.provider) ||
-            (s.openAiBaseUrl.isNotBlank() && "api.openai.com" !in s.openAiBaseUrl && "openrouter.ai" !in s.openAiBaseUrl)
+            (s.openAiBaseUrl.isNotBlank() && !OpenAiClient.requiresApiKey(s.openAiBaseUrl))
         AiProvider.ANTHROPIC_COMPAT -> s.anthropicCompatBaseUrl.isNotBlank()
     }
 
@@ -335,16 +346,16 @@ class SettingsRepo(private val context: Context) {
      * В массовой редакции с заданным GATEWAY_URL шлюз используется автоматически, если свой ключ не задан.
      */
     fun notReadyReason(s: AppSettings = load()): String? {
-        if (CloudAccess.isGatewayActive(BuildConfig.GATEWAY_URL, BuildConfig.MASS, hasOwnAiConfigured(s))) {
+        if (CloudAccess.isGatewayActive(effectiveGatewayUrl(s), BuildConfig.MASS, hasOwnAiConfigured(s))) {
             return null
         }
         return when (s.provider) {
-            AiProvider.ANTHROPIC, AiProvider.GEMINI ->
-                if (hasApiKey(s.provider)) null else "Не задан API-ключ (${s.provider.title})"
+            AiProvider.ANTHROPIC, AiProvider.GEMINI, AiProvider.GIGACHAT ->
+                if (hasApiKey(s.provider)) null else "Не задан API-ключ (${s.provider.shortTitle})"
             AiProvider.OPENAI_COMPAT -> when {
                 s.openAiBaseUrl.isBlank() -> "Не задан адрес OpenAI-совместимого сервиса"
-                !hasApiKey(s.provider) && ("api.openai.com" in s.openAiBaseUrl || "openrouter.ai" in s.openAiBaseUrl) ->
-                    "Не задан API-ключ (${s.provider.title})"
+                !hasApiKey(s.provider) && OpenAiClient.requiresApiKey(s.openAiBaseUrl) ->
+                    "Не задан API-ключ (${s.provider.shortTitle})"
                 else -> null
             }
             AiProvider.ANTHROPIC_COMPAT ->
@@ -669,5 +680,6 @@ class SettingsRepo(private val context: Context) {
         private const val K_LEARNER_GOAL = "learner_goal"
         private const val K_PROFILE_DONE = "profile_done"
         private const val K_GATEWAY_TOKEN = "gateway_device_token"
+        private const val K_CUSTOM_GATEWAY_URL = "custom_gateway_url"
     }
 }

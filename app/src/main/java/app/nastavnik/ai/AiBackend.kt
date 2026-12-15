@@ -23,6 +23,13 @@ enum class AiProvider(
         "https://aistudio.google.com/apikey",
         "AIza…",
     ),
+    GIGACHAT(
+        "Сбер GigaChat (РФ без VPN, бесплатно по Сбер ID)",
+        "GigaChat",
+        "developers.sber.ru/studio",
+        "https://developers.sber.ru/studio/",
+        "Ключ авторизации (Base64)…",
+    ),
     OPENAI_COMPAT(
         "OpenAI-совместимый (OpenAI, OpenRouter, прокси вроде Claudex/CLIProxyAPI)",
         "OpenAI-совм.",
@@ -53,6 +60,7 @@ enum class AiProvider(
     fun coordMode(model: String): CoordMode = when (this) {
         ANTHROPIC -> CoordMode.PIXELS_XY
         GEMINI -> CoordMode.NORM_YX
+        GIGACHAT -> CoordMode.NORM_XY
         ANTHROPIC_COMPAT -> if (model.startsWith("claude")) CoordMode.PIXELS_XY else CoordMode.NORM_XY
         OPENAI_COMPAT -> if (model.startsWith("gemini")) CoordMode.NORM_YX else CoordMode.NORM_XY
     }
@@ -72,6 +80,11 @@ object ModelPresets {
             ModelPreset("gemini-flash-latest", "Gemini Flash (последняя)", "быстро и недорого, есть бесплатный лимит"),
             ModelPreset("gemini-pro-latest", "Gemini Pro (последняя)", "для сложных задач"),
             ModelPreset("gemini-flash-lite-latest", "Gemini Flash-Lite (последняя)", "самая дешёвая"),
+        )
+        AiProvider.GIGACHAT -> listOf(
+            ModelPreset("GigaChat-2", "GigaChat 2 (базовая)", "250 млн бесплатных токенов/год для физлиц"),
+            ModelPreset("GigaChat-2-Pro", "GigaChat 2 Pro", "40 млн бесплатных токенов/год, лучше с фото и формулами"),
+            ModelPreset("GigaChat-2-Max", "GigaChat 2 Max", "25 млн бесплатных токенов/год, для сложных задач"),
         )
         AiProvider.OPENAI_COMPAT -> listOf(
             ModelPreset("gpt-5-mini", "GPT-5 mini", "OpenAI, быстро и недорого"),
@@ -102,11 +115,22 @@ enum class AuthMode(val label: String) {
     }
 }
 
-/** Готовые адреса OpenAI-совместимых сервисов. */
+/** Готовые адреса OpenAI-совместимых сервисов (включая работающие в РФ без VPN). */
 object OpenAiCompatPresets {
+    const val YANDEX = "https://llm.api.cloud.yandex.net/v1"
+    const val PROXYAPI = "https://api.proxyapi.ru/openai/v1"
+    const val AITUNNEL = "https://api.aitunnel.ru/v1"
+    const val VSEGPT = "https://api.vsegpt.ru/v1"
     const val OPENAI = "https://api.openai.com/v1"
     const val OPENROUTER = "https://openrouter.ai/api/v1"
-    val all = listOf("OpenAI" to OPENAI, "OpenRouter" to OPENROUTER)
+    val all = listOf(
+        "Yandex AI Studio (РФ)" to YANDEX,
+        "ProxyAPI (РФ без VPN)" to PROXYAPI,
+        "AITUNNEL (РФ без VPN)" to AITUNNEL,
+        "VseGPT (РФ без VPN)" to VSEGPT,
+        "OpenAI" to OPENAI,
+        "OpenRouter" to OPENROUTER,
+    )
 }
 
 /** Запрос, не зависящий от провайдера. */

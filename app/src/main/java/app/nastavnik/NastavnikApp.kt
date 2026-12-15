@@ -10,6 +10,7 @@ import app.nastavnik.ai.AiProvider
 import app.nastavnik.ai.ClaudeClient
 import app.nastavnik.ai.CloudAccess
 import app.nastavnik.ai.GeminiClient
+import app.nastavnik.ai.GigaChatClient
 import app.nastavnik.ai.MeteredBackend
 import app.nastavnik.ai.OpenAiClient
 import app.nastavnik.data.AppDatabase
@@ -49,7 +50,7 @@ class NastavnikApp : Application() {
                 setOfNotNull(
                     settings.load().openAiBaseUrl.let { runCatching { java.net.URI(it).host }.getOrNull() },
                     settings.load().anthropicCompatBaseUrl.let { runCatching { java.net.URI(it).host }.getOrNull() },
-                    BuildConfig.GATEWAY_URL.takeIf { it.isNotBlank() }?.let { runCatching { java.net.URI(it).host }.getOrNull() },
+                    settings.effectiveGatewayUrl().takeIf { it.isNotBlank() }?.let { runCatching { java.net.URI(it).host }.getOrNull() },
                     if (BuildConfig.DEBUG) settings.debugBaseUrl()?.let { runCatching { java.net.URI(it).host }.getOrNull() } else null,
                     "127.0.0.1",
                     "localhost",
@@ -65,6 +66,7 @@ class NastavnikApp : Application() {
         }
     }
     private val gemini: GeminiClient by lazy { GeminiClient(http) }
+    private val gigaChat: GigaChatClient by lazy { GigaChatClient(http) }
 
     /** Живёт, пока живёт процесс: чистовик продолжает сохраняться, даже если экран закрыли. */
     val appScope: CoroutineScope = MainScope()
@@ -140,24 +142,28 @@ class NastavnikApp : Application() {
     }
 
     /** Клиент выбранного в настройках провайдера (или шлюз `:gateway` в массовой редакции). */
-    fun ai(s: AppSettings = settings.load()): AiBackend = MeteredBackend(
-        if (CloudAccess.isGatewayActive(BuildConfig.GATEWAY_URL, BuildConfig.MASS, settings.hasOwnAiConfigured(s))) {
-            CloudAccess.GatewayBackend(
-                http = http,
-                gatewayUrl = BuildConfig.GATEWAY_URL,
-                readToken = { settings.gatewayToken() },
-                writeToken = { settings.setGatewayToken(it) },
-            )
-        } else {
-            when (s.provider) {
-                AiProvider.ANTHROPIC -> claude
-                AiProvider.GEMINI -> gemini
-                AiProvider.OPENAI_COMPAT -> OpenAiClient(http, s.openAiBaseUrl)
-                AiProvider.ANTHROPIC_COMPAT -> ClaudeClient(http, s.anthropicCompatBaseUrl, AiProvider.ANTHROPIC_COMPAT, s.authMode)
-            }
-        },
-        usage,
-    )
+    fun ai(s: AppSettings = settings.load()): AiBackend {
+        val gwUrl = settings.effectiveGatewayUrl(s)
+        return MeteredBackend(
+            if (CloudAccess.isGatewayActive(gwUrl, BuildConfig.MASS, settings.hasOwnAiConfigured(s))) {
+                CloudAccess.GatewayBackend(
+                    http = http,
+                    gatewayUrl = gwUrl,
+                    readToken = { settings.gatewayToken() },
+                    writeToken = { settings.setGatewayToken(it) },
+                )
+            } else {
+                when (s.provider) {
+                    AiProvider.ANTHROPIC -> claude
+                    AiProvider.GEMINI -> gemini
+                    AiProvider.GIGACHAT -> gigaChat
+                    AiProvider.OPENAI_COMPAT -> OpenAiClient(http, s.openAiBaseUrl)
+                    AiProvider.ANTHROPIC_COMPAT -> ClaudeClient(http, s.anthropicCompatBaseUrl, AiProvider.ANTHROPIC_COMPAT, s.authMode)
+                }
+            },
+            usage,
+        )
+    }
 
     /** Расходы на нейросеть и дневной лимит. */
     val usage: AppUsage by lazy { AppUsage(settings) }
