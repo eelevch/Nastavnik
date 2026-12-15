@@ -67,7 +67,13 @@ import java.util.Locale
 /** Все тетради: новая (с выбором бумаги), из фото, из PDF, и сетка тетрадей с превью первой страницы. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NotebooksScreen(resumeTick: Int, onBack: () -> Unit, onOpen: (Long) -> Unit, readOnly: Boolean = false) {
+fun NotebooksScreen(
+    resumeTick: Int,
+    onBack: () -> Unit,
+    onOpen: (Long) -> Unit,
+    readOnly: Boolean = false,
+    showBack: Boolean = true,
+) {
     val context = LocalContext.current
     val nbs = context.app.notebooks
     val scope = rememberCoroutineScope()
@@ -96,7 +102,7 @@ fun NotebooksScreen(resumeTick: Int, onBack: () -> Unit, onOpen: (Long) -> Unit,
         },
     )
 
-    ScreenScaffold(title = if (readOnly) "Конспекты" else "Тетради", onBack = onBack) {
+    ScreenScaffold(title = if (readOnly) "Конспекты" else "Тетради", onBack = if (showBack) onBack else null) {
         if (readOnly) {
             // Телефон: тетради приходят с планшета — смотреть можно, писать стилусом — там.
             Text(
