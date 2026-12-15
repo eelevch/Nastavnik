@@ -382,8 +382,9 @@ object Curriculum {
 
     fun get(id: String): Topic? = byId[id]
 
-    /** Темы, входящие в диапазон для выбранного класса (12 = вуз, 0 или 13 = все темы). */
+    /** Темы, входящие в диапазон для выбранного класса (1–4 → базовые темы 5 кл., 12 = вуз, 0 или 13 = все темы). */
     fun forGrade(grade: Int): List<Topic> = when {
+        grade in 1..4 -> forGrade(5)
         grade in 5..11 -> topics.filter { it.grades.first <= grade && it.grades.last >= grade - 1 }
         grade == 12 -> topics.filter { 12 in it.grades || 11 in it.grades }
         else -> topics

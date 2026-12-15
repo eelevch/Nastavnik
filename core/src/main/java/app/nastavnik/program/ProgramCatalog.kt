@@ -1,7 +1,11 @@
 package app.nastavnik.program
 
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
+
 /**
- * Предметы российской школьной программы (5–11 классы + вуз/самообразование).
+ * Все предметы российской школьной программы (1–11 классы + вуз/самообразование).
  */
 enum class SchoolSubject(
     val id: String,
@@ -9,28 +13,59 @@ enum class SchoolSubject(
     val shortTitle: String,
     val grades: IntRange,
 ) {
-    MATH("math", "Математика", "Матем.", 5..6),
+    MATH("math", "Математика", "Матем.", 1..6),
     ALGEBRA("algebra", "Алгебра", "Алгебра", 7..11),
     GEOMETRY("geometry", "Геометрия", "Геом.", 7..11),
     PROBABILITY("probability", "Вероятность и статистика", "Вер. и стат.", 7..11),
-    PHYSICS("physics", "Физика", "Физика", 7..11),
-    INFORMATICS("informatics", "Информатика", "Информ.", 5..11),
-    CHEMISTRY("chemistry", "Химия", "Химия", 8..11),
-    BIOLOGY("biology", "Биология", "Биология", 5..11),
-    RUSSIAN("russian", "Русский язык", "Русский", 5..11),
+    INFORMATICS("informatics", "Информатика", "Информ.", 1..11),
+    RUSSIAN("russian", "Русский язык", "Русский", 1..11),
+    LIT_READING("lit_reading", "Литературное чтение", "Чтение", 1..4),
     LITERATURE("literature", "Литература", "Литер.", 5..11),
+    NATIVE_LANG("native_lang", "Родной язык", "Родн. яз.", 1..11),
+    NATIVE_LIT("native_lit", "Родная литература", "Родн. лит.", 1..11),
+    ENGLISH("english", "Иностранный язык", "Ин. яз.", 2..11),
+    WORLD("world", "Окружающий мир", "Окр. мир", 1..4),
+    ORKSE("orkse", "ОРКСЭ", "ОРКСЭ", 4..4),
+    ODNKNR("odnknr", "ОДНКНР", "ОДНКНР", 5..6),
     HISTORY("history", "История", "История", 5..11),
     SOCIAL("social", "Обществознание", "Обществ.", 6..11),
     GEOGRAPHY("geography", "География", "Геогр.", 5..11),
-    ENGLISH("english", "Английский язык", "Англ. яз.", 5..11),
+    BIOLOGY("biology", "Биология", "Биология", 5..11),
+    PHYSICS("physics", "Физика", "Физика", 7..11),
+    CHEMISTRY("chemistry", "Химия", "Химия", 8..11),
+    ASTRONOMY("astronomy", "Астрономия", "Астрон.", 10..11),
+    ART("art", "ИЗО", "ИЗО", 1..8),
+    MUSIC("music", "Музыка", "Музыка", 1..8),
+    TECH("tech", "Труд (технология)", "Труд", 1..9),
+    PE("pe", "Физкультура", "Физ-ра", 1..11),
+    OBZR("obzr", "ОБЗР", "ОБЗР", 8..11),
+    OTHER("other", "Другие предметы", "Другое", 1..11),
     ;
+
+    val isMathTrack: Boolean
+        get() = this == MATH || this == ALGEBRA || this == GEOMETRY || this == PROBABILITY
 
     companion object {
         fun byId(id: String?): SchoolSubject? = entries.firstOrNull { it.id == id }
 
         fun forGrade(grade: Int): List<SchoolSubject> = when (grade) {
-            in 5..11 -> entries.filter { grade in it.grades }
-            else -> listOf(ALGEBRA, GEOMETRY, PROBABILITY, PHYSICS, INFORMATICS, CHEMISTRY, RUSSIAN, ENGLISH)
+            in 1..11 -> entries.filter { grade in it.grades }
+            else -> listOf(
+                ALGEBRA, GEOMETRY, PROBABILITY, PHYSICS, INFORMATICS,
+                CHEMISTRY, BIOLOGY, RUSSIAN, LITERATURE, ENGLISH, HISTORY, SOCIAL, GEOGRAPHY, ASTRONOMY, OTHER,
+            )
+        }
+
+        /** Стартовый набор предметов на «Книжной полке» для выбранного класса. */
+        fun defaultShelf(grade: Int): List<SchoolSubject> = when (grade) {
+            1 -> listOf(MATH, RUSSIAN, LIT_READING, WORLD)
+            in 2..4 -> listOf(MATH, RUSSIAN, LIT_READING, ENGLISH, WORLD)
+            5 -> listOf(MATH, RUSSIAN, LITERATURE, ENGLISH, HISTORY, BIOLOGY, GEOGRAPHY)
+            6 -> listOf(MATH, RUSSIAN, LITERATURE, ENGLISH, HISTORY, BIOLOGY, GEOGRAPHY, SOCIAL)
+            7 -> listOf(ALGEBRA, GEOMETRY, PHYSICS, RUSSIAN, ENGLISH, HISTORY, BIOLOGY, INFORMATICS)
+            in 8..9 -> listOf(ALGEBRA, GEOMETRY, PHYSICS, CHEMISTRY, RUSSIAN, ENGLISH, HISTORY, INFORMATICS)
+            in 10..11 -> listOf(ALGEBRA, GEOMETRY, PHYSICS, CHEMISTRY, RUSSIAN, ENGLISH, HISTORY, SOCIAL, INFORMATICS)
+            else -> listOf(ALGEBRA, GEOMETRY, PHYSICS, INFORMATICS, ENGLISH, RUSSIAN)
         }
     }
 }
@@ -44,7 +79,7 @@ data class CatalogChapter(
 
 /**
  * Библиографическая карточка учебника из открытого Федерального перечня учебников (ФПУ Минпросвещения РФ).
- * Не содержит охраняемых авторским правом текстов страниц или сканов — только название, авторов и структуру глав.
+ * Не содержит охраняемых авторским правом текстов страниц или сканов — только метаданные и оглавление.
  */
 data class CatalogTextbook(
     val id: String,
@@ -54,10 +89,25 @@ data class CatalogTextbook(
     val title: String,
     val authors: String,
     val publisher: String = "Просвещение",
-    val chapters: List<CatalogChapter>,
+    val chapters: List<CatalogChapter> = emptyList(),
+    val fpuNumber: String = "",
+    val inCurrentFpu: Boolean = true,
+    val adaptive: Boolean = false,
+    val level: String = "",
+    val language: String = "",
+    val parts: Int = 1,
+    val coverUrl: String = "",
 ) {
-    fun matchesGrade(grade: Int): Boolean =
-        if (grade in 5..11) grade in gradeFrom..gradeTo else gradeTo >= 10
+    fun matchesGrade(grade: Int): Boolean = when (grade) {
+        in 1..11 -> grade in gradeFrom..gradeTo
+        else -> gradeTo >= 10
+    }
+
+    val gradeLabel: String
+        get() = if (gradeFrom == gradeTo) "$gradeFrom кл." else "$gradeFrom–$gradeTo кл."
+
+    val firstAuthorSurname: String
+        get() = ProgramCatalog.extractAuthorSurname(authors)
 }
 
 object ProgramCatalog {
@@ -65,7 +115,8 @@ object ProgramCatalog {
     private fun ch(num: String, title: String, vararg topics: String) =
         CatalogChapter(number = num, title = title, topicIds = topics.toList())
 
-    val textbooks: List<CatalogTextbook> = listOf(
+    /** 44 кураторских учебника с ручной разметкой глав и связкой с графом [Curriculum]. */
+    private val curated: List<CatalogTextbook> = listOf(
         // ==================== МАТЕМАТИКА 5–6 ====================
         CatalogTextbook(
             id = "math5_vilenkin",
@@ -74,6 +125,7 @@ object ProgramCatalog {
             gradeTo = 5,
             title = "Математика. 5 класс",
             authors = "Виленкин Н. Я., Жохов В. И., Чесноков А. С.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Натуральные числа и шкалы", "natural_numbers"),
                 ch("Гл. 2", "Сложение и вычитание натуральных чисел", "natural_numbers"),
@@ -90,6 +142,7 @@ object ProgramCatalog {
             gradeTo = 5,
             title = "Математика. 5 класс",
             authors = "Мерзляк А. Г., Полонский В. Б., Якир М. С.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Натуральные числа", "natural_numbers"),
                 ch("Гл. 2", "Сложение и вычитание натуральных чисел", "natural_numbers"),
@@ -105,6 +158,7 @@ object ProgramCatalog {
             gradeTo = 5,
             title = "Математика. 5 класс (Арифметика)",
             authors = "Никольский С. М., Потапов М. К., Решетников Н. Н.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Натуральные числа и нуль", "natural_numbers"),
                 ch("Гл. 2", "Измерение величин", "natural_numbers"),
@@ -119,6 +173,7 @@ object ProgramCatalog {
             gradeTo = 6,
             title = "Математика. 6 класс",
             authors = "Виленкин Н. Я., Жохов В. И., Чесноков А. С.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Делимость чисел. НОД и НОК", "divisibility"),
                 ch("Гл. 2", "Сложение и вычитание дробей с разными знаменателями", "fractions"),
@@ -135,6 +190,7 @@ object ProgramCatalog {
             gradeTo = 6,
             title = "Математика. 6 класс",
             authors = "Мерзляк А. Г., Полонский В. Б., Якир М. С.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Делимость натуральных чисел", "divisibility"),
                 ch("Гл. 2", "Обыкновенные дроби", "fractions"),
@@ -151,6 +207,7 @@ object ProgramCatalog {
             gradeTo = 7,
             title = "Алгебра. 7 класс",
             authors = "Макарычев Ю. Н., Миндюк Н. Г. (под ред. Теляковского С. А.)",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Выражения, тождества, уравнения", "algebraic_expressions", "linear_equations"),
                 ch("Гл. 2", "Функции. Линейная функция", "coordinate_plane", "linear_function"),
@@ -167,6 +224,7 @@ object ProgramCatalog {
             gradeTo = 7,
             title = "Алгебра. 7 класс",
             authors = "Мерзляк А. Г., Полонский В. Б., Якир М. С.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Линейное уравнение с одной переменной", "linear_equations"),
                 ch("Гл. 2", "Целые выражения. Степень и ФСУ", "algebraic_expressions", "powers", "polynomials", "factoring"),
@@ -182,6 +240,7 @@ object ProgramCatalog {
             title = "Алгебра. 7 класс",
             authors = "Мордкович А. Г., Семёнов П. В.",
             publisher = "Мнемозина / Просвещение",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Математический язык. Математическая модель", "algebraic_expressions", "linear_equations"),
                 ch("Гл. 2", "Линейная функция", "coordinate_plane", "linear_function"),
@@ -197,6 +256,7 @@ object ProgramCatalog {
             gradeTo = 8,
             title = "Алгебра. 8 класс",
             authors = "Макарычев Ю. Н., Миндюк Н. Г. (под ред. Теляковского С. А.)",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Рациональные дроби", "fractions", "algebraic_expressions"),
                 ch("Гл. 2", "Квадратные корни", "roots_radicals"),
@@ -212,6 +272,7 @@ object ProgramCatalog {
             gradeTo = 8,
             title = "Алгебра. 8 класс",
             authors = "Мерзляк А. Г., Полонский В. Б., Якир М. С.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Рациональные выражения", "fractions", "powers"),
                 ch("Гл. 2", "Квадратные корни. Действительные числа", "roots_radicals"),
@@ -226,6 +287,7 @@ object ProgramCatalog {
             title = "Алгебра. 8 класс",
             authors = "Мордкович А. Г.",
             publisher = "Мнемозина / Просвещение",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Алгебраические дроби", "fractions", "algebraic_expressions"),
                 ch("Гл. 2", "Функция √x. Свойства квадратного корня", "roots_radicals"),
@@ -241,6 +303,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Алгебра. 9 класс",
             authors = "Макарычев Ю. Н., Миндюк Н. Г. (под ред. Теляковского С. А.)",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Квадратичная функция и квадратные неравенства", "quadratic_function", "quadratic_equations", "inequalities"),
                 ch("Гл. 2", "Уравнения и неравенства с одной переменной", "quadratic_equations", "inequalities"),
@@ -256,6 +319,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Алгебра. 9 класс",
             authors = "Мерзляк А. Г., Полонский В. Б., Якир М. С.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Неравенства", "inequalities"),
                 ch("Гл. 2", "Квадратичная функция и системы уравнений", "quadratic_function", "linear_systems"),
@@ -270,6 +334,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "Алгебра и начала математического анализа. 10–11 классы",
             authors = "Алимов Ш. А., Колягин Ю. М., Ткачёва М. В.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Действительные числа и степени", "powers", "roots_radicals"),
                 ch("Гл. 2", "Показательная функция", "powers"),
@@ -287,6 +352,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "Алгебра и начала математического анализа. 10–11 классы",
             authors = "Мордкович А. Г., Семёнов П. В.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Тригонометрические функции и уравнения", "trigonometry_basic", "trig_equations"),
                 ch("Гл. 2", "Производная и её применения", "derivatives", "extrema_optimization"),
@@ -303,6 +369,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Геометрия. 7–9 классы",
             authors = "Атанасян Л. С., Бутузов В. Ф., Кадомцев С. Б.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1–2", "Начальные геометрические сведения. Треугольники", "angles_lines", "triangles_basic"),
                 ch("Гл. 3–4", "Параллельные прямые. Соотношения в треугольнике", "angles_lines", "triangles_basic"),
@@ -320,6 +387,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Геометрия. 7–9 классы",
             authors = "Мерзляк А. Г., Полонский В. Б., Якир М. С.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Раздел 1", "Простейшие геометрические фигуры и треугольники (7 кл.)", "angles_lines", "triangles_basic"),
                 ch("Раздел 2", "Четырёхугольники, подобие, теорема Пифагора, площадь (8 кл.)", "quadrilaterals", "pythagoras", "triangle_area"),
@@ -333,6 +401,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Геометрия. 7–9 классы",
             authors = "Погорелов А. В.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("7 класс", "Свойства фигур, признаки равенства треугольников, параллельность", "angles_lines", "triangles_basic"),
                 ch("8 класс", "Четырёхугольники, теорема Пифагора, декартовы координаты, векторы", "quadrilaterals", "pythagoras", "vectors_2d"),
@@ -346,6 +415,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "Геометрия. 10–11 классы (Стереометрия)",
             authors = "Атанасян Л. С., Бутузов В. Ф., Кадомцев С. Б.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1–2", "Параллельность и перпендикулярность прямых и плоскостей", "stereometry"),
                 ch("Гл. 3", "Многогранники (призма, пирамида)", "stereometry", "pythagoras", "triangle_area"),
@@ -362,6 +432,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Вероятность и статистика. 7–9 классы",
             authors = "Высоцкий И. Р., Ященко И. В. (под ред. Ященко И. В.)",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Ч. 1", "Представление данных, таблицы, диаграммы, описательная статистика", "percents"),
                 ch("Ч. 2", "Графы, случайные опыты и элементарные события", "combinatorics_prob"),
@@ -376,6 +447,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "Вероятность и статистика. 10–11 классы",
             authors = "Высоцкий И. Р., Ященко И. В.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Условная вероятность, формула Байеса и испытания Бернулли", "combinatorics_prob"),
                 ch("Гл. 2", "Случайные величины, математическое ожидание и дисперсия", "combinatorics_prob"),
@@ -391,6 +463,7 @@ object ProgramCatalog {
             gradeTo = 7,
             title = "Физика. 7 класс",
             authors = "Перышкин А. В., Иванов А. И.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Первоначальные сведения о строении вещества"),
                 ch("Гл. 2", "Взаимодействие тел: движение, масса, плотность, силы", "linear_function", "ratios_proportions"),
@@ -405,6 +478,7 @@ object ProgramCatalog {
             gradeTo = 8,
             title = "Физика. 8 класс",
             authors = "Перышкин А. В., Иванов А. И.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Тепловые явления. Количество теплоты", "linear_equations"),
                 ch("Гл. 2", "Электрические явления. Закон Ома, работа и мощность тока", "ratios_proportions", "powers"),
@@ -419,6 +493,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Физика. 9 класс",
             authors = "Перышкин А. В., Гутник Е. М.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Гл. 1", "Законы взаимодействия и движения тел (кинематика и законы Ньютона)", "quadratic_function", "vectors_2d"),
                 ch("Гл. 2", "Механические колебания и волны. Звук"),
@@ -433,6 +508,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Физика. 7–9 классы («Сферы»)",
             authors = "Белага В. В., Ломаченков И. А., Панебратцев Ю. А.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("7 кл.", "Движение, взаимодействие, давление, работа и энергия"),
                 ch("8 кл.", "Теплота, постоянный ток, магнетизм и геометрическая оптика"),
@@ -446,6 +522,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "Физика. 10–11 классы (базовый и углублённый уровни)",
             authors = "Мякишев Г. Я., Буховцев Б. Б., Сотский Н. Н., Чаругин В. М.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Раздел 1", "Механика: кинематика, динамика, законы сохранения", "derivatives", "vectors_2d"),
                 ch("Раздел 2", "Молекулярная физика и термодинамика"),
@@ -463,6 +540,7 @@ object ProgramCatalog {
             gradeTo = 6,
             title = "Информатика. 5–6 классы",
             authors = "Босова Л. Л., Босова А. Ю.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Ч. 1", "Информация вокруг нас, компьютер и кодирование данных"),
                 ch("Ч. 2", "Моделирование, объекты, таблицы и схемы"),
@@ -476,6 +554,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Информатика. 7–9 классы",
             authors = "Босова Л. Л., Босова А. Ю.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Раздел 1", "Информация, кодирование и системы счисления", "powers"),
                 ch("Раздел 2", "Математическая логика и таблицы истинности", "math_logic"),
@@ -490,6 +569,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "Информатика (базовый и углублённый курс)",
             authors = "Поляков К. Ю., Ерёмин Е. А.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Модуль 1", "Системы счисления, кодирование и теория информации", "powers", "logarithms"),
                 ch("Модуль 2", "Алгебра логики и логические выражения", "math_logic"),
@@ -506,6 +586,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Химия. 8–9 классы",
             authors = "Рудзитис Г. Е., Фельдман Ф. Г.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Ч. 1", "Первоначальные химические понятия, строение атома и Периодический закон"),
                 ch("Ч. 2", "Химическая связь. Основные классы неорганических соединений"),
@@ -520,6 +601,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "Химия. 8–11 классы",
             authors = "Габриелян О. С., Остроумов И. Г., Сладков С. А.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("8–9 кл.", "Общая и неорганическая химия, расчёты по уравнениям реакций", "percents"),
                 ch("10 кл.", "Органическая химия: углеводороды, кислород- и азотсодержащие соединения"),
@@ -535,6 +617,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Биология. 5–9 классы («Линия жизни»)",
             authors = "Пасечник В. В., Суматохин С. В., Каменский А. А.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("5–6 кл.", "Живой организм, строение клетки, ботаника и грибы"),
                 ch("7–8 кл.", "Многообразие животных и анатомия человека"),
@@ -548,6 +631,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "Биология. 10–11 классы",
             authors = "Пасечник В. В., Каменский А. А., Сивоглазов В. И.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("10 кл.", "Молекулярная биология, цитология, метаболизм, генетика и селекция"),
                 ch("11 кл.", "Эволюционное учение, антропогенез и экосистемы"),
@@ -562,6 +646,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Русский язык. 5–9 классы",
             authors = "Ладыженская Т. А., Баранов М. Т., Тростенцова Л. А., Бархударов С. Г.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Раздел 1", "Фонетика, орфоэпия, лексика и морфемика"),
                 ch("Раздел 2", "Морфология и орфография частей речи (5–7 кл.)"),
@@ -576,6 +661,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "Русский язык. 10–11 классы",
             authors = "Рыбченкова Л. М., Александрова О. М., Нарушевич А. Г.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Ч. 1", "Языковые нормы, орфография и морфология (задания тестовой части ЕГЭ)"),
                 ch("Ч. 2", "Синтаксис, пунктуация, средства выразительности и сочинение ЕГЭ"),
@@ -590,6 +676,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Литература. 5–9 классы",
             authors = "Коровина В. Я., Журавлёв В. П., Коровин В. И.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Ч. 1", "Фольклор, древнерусская литература и классика XVIII — первой половины XIX века"),
                 ch("Ч. 2", "Русская литература второй половины XIX — XX века и анализ текста"),
@@ -602,6 +689,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "Литература. 10–11 классы",
             authors = "Лебедев Ю. В., Чалмаев В. А., Зинин С. А.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("10 кл.", "Русская классика второй половины XIX века (Островский, Тургенев, Достоевский, Толстой, Чехов)"),
                 ch("11 кл.", "Серебряный век и литература XX века. Сочинение"),
@@ -616,6 +704,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "История России и Всеобщая история. 5–9 классы",
             authors = "Под ред. Мединского В. Р., Торкунова А. В., Карпова С. П.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("5 кл.", "История Древнего мира"),
                 ch("6–7 кл.", "Средние века и История России с древнейших времён до конца XVI в."),
@@ -630,6 +719,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "История России и Всеобщая история. 10–11 классы (единый учебник)",
             authors = "Мединский В. Р., Торкунов А. В.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("10 кл.", "1914–1945 гг.: Первая мировая, Революция, СССР в 1920–30-е, Великая Отечественная война"),
                 ch("11 кл.", "1945 г. — начало XXI века: СССР после войны, перестройка и современная Россия"),
@@ -644,6 +734,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "Обществознание. 6–11 классы",
             authors = "Боголюбов Л. Н., Лазебникова А. Ю., Городецкая Н. И.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Блок 1", "Человек и общество. Духовная культура"),
                 ch("Блок 2", "Экономика"),
@@ -661,6 +752,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "География. 5–9 классы («Полярная звезда»)",
             authors = "Алексеев А. И., Николина В. В., Липкина Е. К.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("5–6 кл.", "План и карта, оболочки Земли: литосфера, гидросфера, атмосфера, биосфера"),
                 ch("7 кл.", "Материки, океаны, народы и страны"),
@@ -674,13 +766,14 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "География. 10–11 классы",
             authors = "Гладкий Ю. Н., Николина В. В.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("10 кл.", "Политическая карта мира, природные ресурсы, население и мировое хозяйство"),
                 ch("11 кл.", "Регионы и страны мира. Глобальные проблемы человечества"),
             ),
         ),
 
-        // ==================== АНГЛИЙСКИЙ ЯЗЫК 5–11 ====================
+        // ==================== ИНОСТРАННЫЙ ЯЗЫК 5–11 ====================
         CatalogTextbook(
             id = "eng5_9_spotlight",
             subject = SchoolSubject.ENGLISH,
@@ -688,6 +781,7 @@ object ProgramCatalog {
             gradeTo = 9,
             title = "Английский в фокусе (Spotlight). 5–9 классы",
             authors = "Ваулина Ю. Е., Дули Д., Подоляко О. Е., Эванс В.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Mod. 1–3", "Времена группы Simple и Continuous, повседневная лексика и чтение"),
                 ch("Mod. 4–6", "Времена группы Perfect, модальные глаголы, словообразование"),
@@ -701,6 +795,7 @@ object ProgramCatalog {
             gradeTo = 11,
             title = "Английский в фокусе (Spotlight). 10–11 классы",
             authors = "Афанасьева О. В., Дули Д., Михеева И. В., Эванс В.",
+            inCurrentFpu = false,
             chapters = listOf(
                 ch("Mod. 1–4", "Грамматика и лексика формата ЕГЭ, условные предложения, герундий и инфинитив"),
                 ch("Mod. 5–8", "Словообразование, письмо, эссе по графику/таблице и устная часть"),
@@ -708,13 +803,181 @@ object ProgramCatalog {
         ),
     )
 
-    fun byId(id: String?): CatalogTextbook? = textbooks.firstOrNull { it.id == id }
+    internal fun normalizeText(s: String): String =
+        s.lowercase().replace('ё', 'е').trim()
+
+    internal fun extractAuthorSurname(authors: String): String {
+        val cleaned = authors
+            .replace(Regex("(?i)^под\\s+ред(?:акцией|\\.)\\s*"), "")
+            .trim()
+        for (raw in cleaned.split(Regex("[\\s,;()]+"))) {
+            val tok = raw.replace(Regex("[^А-Яа-яЁёA-Za-z-]"), "")
+            val low = tok.lowercase()
+            if (tok.length >= 3 && low !in setOf("под", "ред", "др", "сост", "авт")) {
+                return tok
+            }
+        }
+        return ""
+    }
+
+    private fun normalizedSurname(authors: String): String =
+        normalizeText(extractAuthorSurname(authors))
+
+    private fun loadLegacyCovers(): Map<String, String> {
+        val stream = ProgramCatalog::class.java.getResourceAsStream("/catalog/legacy_covers.tsv")
+            ?: return emptyMap()
+        val result = HashMap<String, String>()
+        BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).useLines { lines ->
+            lines.drop(1).forEach { line ->
+                val parts = line.split('\t')
+                if (parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                    result[parts[0].trim()] = parts[1].trim()
+                }
+            }
+        }
+        return result
+    }
+
+    private fun loadFpuRows(): List<CatalogTextbook> {
+        val stream = ProgramCatalog::class.java.getResourceAsStream("/catalog/fpu_textbooks.tsv")
+            ?: return emptyList()
+        val out = ArrayList<CatalogTextbook>(1200)
+        BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).useLines { lines ->
+            lines.drop(1).forEach { line ->
+                if (line.isBlank()) return@forEach
+                val cols = line.split('\t')
+                if (cols.size < 13) return@forEach
+                val id = cols[0].trim()
+                val subject = SchoolSubject.byId(cols[1].trim()) ?: SchoolSubject.OTHER
+                val gFrom = cols[2].trim().toIntOrNull() ?: return@forEach
+                val gTo = cols[3].trim().toIntOrNull() ?: return@forEach
+                val title = cols[4].trim()
+                val authors = cols[5].trim()
+                val publisher = cols[6].trim().ifBlank { "Просвещение" }
+                val fpuNum = cols[7].trim()
+                val language = cols[8].trim()
+                val adaptive = cols[9].trim() == "1"
+                val level = cols[10].trim()
+                val parts = cols[11].trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
+                val coverUrl = cols[12].trim()
+                if (id.isNotBlank() && title.isNotBlank() && gFrom in 1..11 && gTo in gFrom..11) {
+                    out += CatalogTextbook(
+                        id = id,
+                        subject = subject,
+                        gradeFrom = gFrom,
+                        gradeTo = gTo,
+                        title = title,
+                        authors = authors,
+                        publisher = publisher,
+                        chapters = emptyList(),
+                        fpuNumber = fpuNum,
+                        inCurrentFpu = true,
+                        adaptive = adaptive,
+                        level = level,
+                        language = language,
+                        parts = parts,
+                        coverUrl = coverUrl,
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    /** Полный объединённый каталог: действующий ФПУ + кураторские учебники (с дедупликацией). */
+    val textbooks: List<CatalogTextbook> by lazy {
+        val legacyCovers = loadLegacyCovers()
+        val fpuRows = loadFpuRows()
+        val consumedFpuIds = HashSet<String>()
+
+        val mergedCurated = curated.map { cur ->
+            val curSurname = normalizedSurname(cur.authors)
+            val legacyCover = legacyCovers[cur.id].orEmpty()
+            val matches = if (curSurname.isNotBlank()) {
+                fpuRows.filter { fpu ->
+                    !fpu.adaptive &&
+                        fpu.language.isBlank() &&
+                        fpu.subject == cur.subject &&
+                        cur.gradeFrom <= fpu.gradeTo &&
+                        fpu.gradeFrom <= cur.gradeTo &&
+                        normalizedSurname(fpu.authors) == curSurname
+                }
+            } else {
+                emptyList()
+            }
+
+            if (matches.isNotEmpty()) {
+                val primary = matches.firstOrNull { it.fpuNumber.startsWith("1.") } ?: matches.first()
+                // Suppress FPU duplicates that share the same grade span or single-grade match
+                matches.forEach { m ->
+                    if (cur.gradeFrom == cur.gradeTo || (m.gradeFrom == cur.gradeFrom && m.gradeTo == cur.gradeTo)) {
+                        consumedFpuIds += m.id
+                    }
+                }
+                cur.copy(
+                    inCurrentFpu = true,
+                    fpuNumber = primary.fpuNumber,
+                    level = primary.level.ifBlank { cur.level },
+                    parts = primary.parts,
+                    coverUrl = primary.coverUrl.ifBlank { legacyCover },
+                )
+            } else {
+                cur.copy(
+                    inCurrentFpu = false,
+                    coverUrl = legacyCover,
+                )
+            }
+        }
+
+        val remainingFpu = fpuRows.filter { it.id !in consumedFpuIds }
+        mergedCurated + remainingFpu
+    }
+
+    private val byIdMap: Map<String, CatalogTextbook> by lazy {
+        textbooks.associateBy { it.id }
+    }
+
+    private val catalogComparator = compareByDescending<CatalogTextbook> { it.inCurrentFpu }
+        .thenByDescending { !it.adaptive }
+        .thenByDescending { it.language.isBlank() }
+        .thenByDescending { it.chapters.isNotEmpty() }
+        .thenByDescending { it.fpuNumber.startsWith("1.") }
+        .thenBy { it.gradeFrom }
+        .thenBy { it.title }
+
+    fun byId(id: String?): CatalogTextbook? = if (id == null) null else byIdMap[id]
 
     fun forGradeAndSubject(grade: Int, subject: SchoolSubject): List<CatalogTextbook> {
         val exact = textbooks.filter { it.subject == subject && it.matchesGrade(grade) }
-        return exact.ifEmpty { textbooks.filter { it.subject == subject } }
+        val list = exact.ifEmpty { textbooks.filter { it.subject == subject } }
+        return list.sortedWith(catalogComparator)
     }
 
     fun defaultTextbook(grade: Int, subject: SchoolSubject): CatalogTextbook? =
         forGradeAndSubject(grade, subject).firstOrNull()
+
+    fun search(
+        query: String,
+        subject: SchoolSubject? = null,
+        grade: Int? = null,
+    ): List<CatalogTextbook> {
+        val tokens = normalizeText(query)
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+
+        return textbooks.asSequence()
+            .filter { book ->
+                (subject == null || book.subject == subject) &&
+                    (grade == null || grade !in 1..11 || book.matchesGrade(grade))
+            }
+            .filter { book ->
+                if (tokens.isEmpty()) return@filter true
+                val hay = normalizeText(
+                    "${book.title} ${book.authors} ${book.publisher} ${book.fpuNumber} ${book.language} ${book.subject.title} ${book.gradeLabel}"
+                )
+                tokens.all { tok -> hay.contains(tok) }
+            }
+            .sortedWith(catalogComparator)
+            .toList()
+    }
 }
