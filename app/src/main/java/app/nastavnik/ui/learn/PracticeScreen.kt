@@ -179,6 +179,7 @@ fun PracticeScreen(
     var guidedStepCount by remember { mutableIntStateOf(1) }
     var usedGuidedSteps by remember { mutableStateOf(false) }
     var showScratchpad by remember { mutableStateOf(false) }
+    var keypadOpenWithScratchpad by remember { mutableStateOf(false) }
     val scratchStrokes = remember { mutableStateListOf<List<Offset>>() }
     var taskStartedAt by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
 
@@ -202,6 +203,8 @@ fun PracticeScreen(
         showGuidedSteps = false
         guidedStepCount = 1
         usedGuidedSteps = false
+        showScratchpad = false
+        keypadOpenWithScratchpad = false
         scratchStrokes.clear()
         aiBusy = false
         aiExplanation = null
@@ -600,7 +603,10 @@ fun PracticeScreen(
                                 icon = R.drawable.ic_pen,
                                 label = "Черновик",
                                 active = showScratchpad,
-                                onClick = { showScratchpad = !showScratchpad },
+                                onClick = {
+                                    showScratchpad = !showScratchpad
+                                    if (showScratchpad) keypadOpenWithScratchpad = false
+                                },
                             )
                         }
                     }
@@ -646,47 +652,56 @@ fun PracticeScreen(
 
                 // Нижняя закреплённая панель ввода со своей математической клавиатурой (до вердикта)
                 if (verdict == null) {
+                    val showKeypadGrid = !showScratchpad || keypadOpenWithScratchpad
                     BottomBar {
-                        AnswerDisplay(
-                            value = answerInput,
-                            placeholder = task.inputHint,
-                            error = unparsedError,
-                        )
-
-                        MathKeypad(
-                            answer = task.answer,
-                            onKey = { key ->
-                                unparsedError = null
-                                answerInput = when (key) {
-                                    "⌫" -> answerInput.dropLast(1)
-                                    "C" -> ""
-                                    ";" -> if (answerInput == "∅") "; " else "$answerInput; "
-                                    "∅" -> "∅"
-                                    else -> if (answerInput == "∅") key else answerInput + key
-                                }
-                            },
-                            onClear = {
-                                unparsedError = null
-                                answerInput = ""
-                            },
-                        )
-
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !showKeypadGrid) { keypadOpenWithScratchpad = true },
                         ) {
-                            SoftButton(
-                                text = "Не знаю",
-                                modifier = Modifier.weight(1f),
-                                onClick = { submitAnswer(gaveUp = true) },
+                            AnswerDisplay(
+                                value = answerInput,
+                                placeholder = if (showKeypadGrid) task.inputHint else "Нажми сюда, чтобы открыть клавиатуру и ввести ответ",
+                                error = unparsedError,
                             )
-                            InkButton(
-                                text = "Проверить",
-                                modifier = Modifier.weight(2f),
-                                enabled = answerInput.isNotBlank(),
-                                icon = R.drawable.ic_check,
-                                onClick = { submitAnswer(gaveUp = false) },
+                        }
+
+                        if (showKeypadGrid) {
+                            MathKeypad(
+                                answer = task.answer,
+                                onKey = { key ->
+                                    unparsedError = null
+                                    answerInput = when (key) {
+                                        "⌫" -> answerInput.dropLast(1)
+                                        "C" -> ""
+                                        ";" -> if (answerInput == "∅") "; " else "$answerInput; "
+                                        "∅" -> "∅"
+                                        else -> if (answerInput == "∅") key else answerInput + key
+                                    }
+                                },
+                                onClear = {
+                                    unparsedError = null
+                                    answerInput = ""
+                                },
                             )
+
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                SoftButton(
+                                    text = "Не знаю",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { submitAnswer(gaveUp = true) },
+                                )
+                                InkButton(
+                                    text = "Проверить",
+                                    modifier = Modifier.weight(2f),
+                                    enabled = answerInput.isNotBlank(),
+                                    icon = R.drawable.ic_check,
+                                    onClick = { submitAnswer(gaveUp = false) },
+                                )
+                            }
                         }
                     }
                 }
@@ -1344,27 +1359,31 @@ private fun ScratchpadCard(
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "Черновик (пиши пальцем или стилусом)",
+                "Черновик · пиши пальцем",
+                modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.labelMedium,
                 color = Brand.InkSoft,
+                maxLines = 1,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "Назад",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (strokes.isNotEmpty()) Brand.Accent else Brand.InkSoft.copy(alpha = 0.4f),
-                    modifier = Modifier.clickable(enabled = strokes.isNotEmpty(), onClick = onUndo),
-                )
-                Text(
-                    "Очистить",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (strokes.isNotEmpty()) Brand.Error else Brand.InkSoft.copy(alpha = 0.4f),
-                    modifier = Modifier.clickable(enabled = strokes.isNotEmpty(), onClick = onClear),
-                )
-            }
+            Text(
+                "Назад",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (strokes.isNotEmpty()) Brand.Accent else Brand.InkSoft.copy(alpha = 0.4f),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.clickable(enabled = strokes.isNotEmpty(), onClick = onUndo),
+            )
+            Text(
+                "Очистить",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (strokes.isNotEmpty()) Brand.Error else Brand.InkSoft.copy(alpha = 0.4f),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.clickable(enabled = strokes.isNotEmpty(), onClick = onClear),
+            )
         }
 
         Canvas(
