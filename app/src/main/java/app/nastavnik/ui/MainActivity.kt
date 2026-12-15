@@ -18,15 +18,20 @@ import app.nastavnik.ink.Paper
 import app.nastavnik.ink.Stroke
 import app.nastavnik.ink.TextBox
 import app.nastavnik.ink.Tool
+import app.nastavnik.program.SchoolSubject
 import app.nastavnik.theme.MascotColor
 import app.nastavnik.theme.MentorVisionStyle
 import app.nastavnik.theme.TabBarPosition
+import app.nastavnik.ui.learn.GuidedCoachScreen
 import app.nastavnik.ui.learn.KnowledgeMapScreen
+import app.nastavnik.ui.learn.MassPhoneHomeScreen
 import app.nastavnik.ui.learn.MassSettingsScreen
+import app.nastavnik.ui.learn.MassTabletHomeScreen
+import app.nastavnik.ui.learn.MathLabScreen
 import app.nastavnik.ui.learn.PracticeMode
 import app.nastavnik.ui.learn.PracticeScreen
 import app.nastavnik.ui.learn.ProfileSetupScreen
-import app.nastavnik.ui.learn.TodayScreen
+import app.nastavnik.ui.learn.ProgramScreen
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,6 +83,11 @@ class MainActivity : ComponentActivity() {
     private var practiceMode by mutableStateOf<PracticeMode>(PracticeMode.DailySession)
     private var profileDirectDiagnostic by mutableStateOf(false)
     private var advancedAi by mutableStateOf(false)
+    private var programInitialSubject by mutableStateOf<SchoolSubject?>(null)
+    private var activeLabId by mutableStateOf("parabola")
+    private var coachSubject by mutableStateOf<SchoolSubject?>(null)
+    private var coachInitialPrompt by mutableStateOf<String?>(null)
+    private var coachInitialPhoto by mutableStateOf<Uri?>(null)
 
     /** Режим демо-сцены на экране «Оформление» (только DEBUG). */
     private var debugAppearanceDemo by mutableStateOf<String?>(null)
@@ -241,21 +251,74 @@ class MainActivity : ComponentActivity() {
                             onBack = home,
                             onOpenMap = { go(SCREEN_MAP) },
                             onPracticeTopic = { topicId -> openPractice(PracticeMode.SingleTopic(topicId)) },
+                            onOpenLab = { labId ->
+                                activeLabId = labId
+                                go(SCREEN_LAB)
+                            },
                         )
                         SCREEN_MAP -> KnowledgeMapScreen(
                             onBack = home,
                             onPracticeTopic = { topicId -> openPractice(PracticeMode.SingleTopic(topicId)) },
                             onAskMentor = { topic ->
-                                lifecycleScope.launch {
-                                    val book = withContext(Dispatchers.IO) {
-                                        app.notebooks.store.create(topic.title, Paper.GRID).first
+                                if (BuildConfig.MASS) {
+                                    coachSubject = app.programs.primaryMathSubject(st.learnerGrade)
+                                    coachInitialPrompt = "Объясни тему «${topic.title}» простыми словами по нашей программе: главная идея, один разобранный пример и типичная ошибка. Потом дай мне одну похожую задачу без ответа."
+                                    coachInitialPhoto = null
+                                    go(SCREEN_COACH)
+                                } else {
+                                    lifecycleScope.launch {
+                                        val book = withContext(Dispatchers.IO) {
+                                            app.notebooks.store.create(topic.title, Paper.GRID).first
+                                        }
+                                        openNotebookWithAsk(
+                                            book.id,
+                                            "Объясни тему «${topic.title}» простыми словами: главная идея, один разобранный пример и типичная ошибка. Потом дай мне одну похожую задачу без ответа.",
+                                        )
                                     }
-                                    openNotebookWithAsk(
-                                        book.id,
-                                        "Объясни тему «${topic.title}» простыми словами: главная идея, один разобранный пример и типичная ошибка. Потом дай мне одну похожую задачу без ответа.",
-                                    )
                                 }
                             },
+                        )
+                        SCREEN_PROGRAM -> ProgramScreen(
+                            initialSubject = programInitialSubject,
+                            onBack = home,
+                            onOpenNotebook = openNotebook,
+                            onOpenHomework = { go(SCREEN_HOMEWORK) },
+                            onPracticeTopic = { topicId -> openPractice(PracticeMode.SingleTopic(topicId)) },
+                            onOpenLab = { labId ->
+                                activeLabId = labId
+                                go(SCREEN_LAB)
+                            },
+                            onOpenCoach = { subj, prompt ->
+                                coachSubject = subj
+                                coachInitialPrompt = prompt
+                                coachInitialPhoto = null
+                                go(SCREEN_COACH)
+                            },
+                        )
+                        SCREEN_LAB -> MathLabScreen(
+                            initialLabId = activeLabId,
+                            onBack = home,
+                            onPracticeTopic = { topicId -> openPractice(PracticeMode.SingleTopic(topicId)) },
+                        )
+                        SCREEN_COACH -> GuidedCoachScreen(
+                            initialSubject = coachSubject,
+                            initialPrompt = coachInitialPrompt,
+                            initialPhotoUri = coachInitialPhoto,
+                            onInitialConsumed = {
+                                coachInitialPrompt = null
+                                coachInitialPhoto = null
+                            },
+                            onBack = home,
+                            onOpenProgram = { subj ->
+                                programInitialSubject = subj
+                                go(SCREEN_PROGRAM)
+                            },
+                            onOpenSettings = { go(SCREEN_SETTINGS) },
+                            onOpenLab = { labId ->
+                                activeLabId = labId
+                                go(SCREEN_LAB)
+                            },
+                            onOpenPractice = { openPractice(PracticeMode.DailySession) },
                         )
                         SCREEN_PROFILE -> ProfileSetupScreen(
                             startDiagnosticDirectly = profileDirectDiagnostic,
@@ -279,6 +342,10 @@ class MainActivity : ComponentActivity() {
                                 go(SCREEN_SETTINGS_ADVANCED)
                             },
                             onRunDiagnostic = startDiagnosticFromSettings,
+                            onOpenProgram = {
+                                programInitialSubject = null
+                                go(SCREEN_PROGRAM)
+                            },
                         ) else SettingsScreen(
                             onBack = home,
                             onAppearance = { go(SCREEN_APPEARANCE) },
@@ -318,14 +385,44 @@ class MainActivity : ComponentActivity() {
                             onSettings = { go(SCREEN_SETTINGS) },
                             onExample = { go(SCREEN_CLEAN_TEST) },
                         )
-                        else -> if (BuildConfig.MASS) TodayScreen(
-                            resumeTick = resumeTick,
-                            go = go,
-                            openNotebook = openNotebook,
-                            openNotebookWithAsk = openNotebookWithAsk,
-                            openPractice = openPractice,
-                            onRunDiagnostic = startDiagnosticFromSettings,
-                        )
+                        else -> if (BuildConfig.MASS) {
+                            val openProgramFromHome: (SchoolSubject?) -> Unit = { subj ->
+                                programInitialSubject = subj
+                                go(SCREEN_PROGRAM)
+                            }
+                            val openLabFromHome: (String) -> Unit = { labId ->
+                                activeLabId = labId
+                                go(SCREEN_LAB)
+                            }
+                            val openCoachFromHome: (SchoolSubject?, String?, Uri?) -> Unit = { subj, prompt, photoUri ->
+                                coachSubject = subj
+                                coachInitialPrompt = prompt
+                                coachInitialPhoto = photoUri
+                                go(SCREEN_COACH)
+                            }
+                            if (tablet) {
+                                MassTabletHomeScreen(
+                                    resumeTick = resumeTick,
+                                    go = go,
+                                    openNotebook = openNotebook,
+                                    openPractice = openPractice,
+                                    openProgram = openProgramFromHome,
+                                    openLab = openLabFromHome,
+                                    openCoach = openCoachFromHome,
+                                )
+                            } else {
+                                MassPhoneHomeScreen(
+                                    resumeTick = resumeTick,
+                                    go = go,
+                                    openNotebook = openNotebook,
+                                    openPractice = openPractice,
+                                    openProgram = openProgramFromHome,
+                                    openLab = openLabFromHome,
+                                    openCoach = openCoachFromHome,
+                                    onRunDiagnostic = startDiagnosticFromSettings,
+                                )
+                            }
+                        }
                         else if (tablet) TabletShell(
                             tab = tabletTab,
                             onTab = { tabletTab = it },
@@ -633,6 +730,9 @@ class MainActivity : ComponentActivity() {
         const val SCREEN_PRACTICE = "practice"
         const val SCREEN_MAP = "map"
         const val SCREEN_PROFILE = "profile"
+        const val SCREEN_PROGRAM = "program"
+        const val SCREEN_LAB = "lab"
+        const val SCREEN_COACH = "coach"
         const val EXTRA_NOTEBOOK = "notebook_id"
         const val EXTRA_FROM_OVERLAY = "from_overlay"
 
