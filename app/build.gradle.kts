@@ -37,8 +37,8 @@ android {
         create("mass") {
             dimension = "edition"
             applicationIdSuffix = ".mass"
-            versionName = "1.5.31"
-            versionCode = 10531
+            versionName = "1.6.0-dev"
+            versionCode = 10600
             buildConfigField("boolean", "MASS", "true")
             buildConfigField("String", "APK_NAME", "\"nastavnik-mass.apk\"")
             resValue("string", "edition_name", "Наставник")
