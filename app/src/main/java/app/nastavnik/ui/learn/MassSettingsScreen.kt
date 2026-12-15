@@ -1,7 +1,5 @@
 package app.nastavnik.ui.learn
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,10 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.BuildConfig
 import app.nastavnik.R
-import app.nastavnik.ai.AiException
-import app.nastavnik.ai.AiProvider
 import app.nastavnik.ai.CloudAccess
-import app.nastavnik.ai.ModelPresets
 import app.nastavnik.app
 import app.nastavnik.data.LearnerGoal
 import app.nastavnik.ui.BackupSection
@@ -43,9 +38,7 @@ import app.nastavnik.ui.SoftButton
 import app.nastavnik.ui.StatusPill
 import app.nastavnik.ui.ThemeMode
 import app.nastavnik.ui.UpdateSection
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 private val GRADE_ROWS = listOf(
@@ -86,10 +79,6 @@ fun MassSettingsScreen(
 
     var showResetDialog by remember { mutableStateOf(false) }
     var resetNotice by remember { mutableStateOf(false) }
-
-    var gigaKeyInput by rememberSaveable { mutableStateOf("") }
-    var gigaConnecting by remember { mutableStateOf(false) }
-    var gigaError by remember { mutableStateOf<String?>(null) }
     var gigaSuccess by remember { mutableStateOf(false) }
 
     var showGatewayEditor by rememberSaveable { mutableStateOf(s.customGatewayUrl.isNotBlank()) }
@@ -230,44 +219,7 @@ fun MassSettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     GigaChatQuickSetupCard(
-                        keyValue = gigaKeyInput,
-                        onKeyChange = { gigaKeyInput = it; gigaError = null },
-                        connecting = gigaConnecting,
-                        errorText = gigaError,
-                        onOpenStudio = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developers.sber.ru/studio")))
-                            }
-                        },
-                        onConnect = {
-                            val trimmed = gigaKeyInput.trim()
-                            if (trimmed.isEmpty()) {
-                                gigaError = "Вставь Authorization Key из Sber Studio"
-                                return@GigaChatQuickSetupCard
-                            }
-                            gigaConnecting = true
-                            gigaError = null
-                            gigaSuccess = false
-                            scope.launch {
-                                try {
-                                    repo.setProvider(AiProvider.GIGACHAT)
-                                    repo.setModel(ModelPresets.defaultMentor(AiProvider.GIGACHAT), AiProvider.GIGACHAT)
-                                    repo.setCleanModel(ModelPresets.defaultClean(AiProvider.GIGACHAT), AiProvider.GIGACHAT)
-                                    repo.setApiKey(trimmed, AiProvider.GIGACHAT)
-                                    withContext(Dispatchers.IO) {
-                                        host.ai().checkKey(trimmed, ModelPresets.defaultMentor(AiProvider.GIGACHAT))
-                                    }
-                                    gigaKeyInput = ""
-                                    gigaSuccess = true
-                                } catch (e: AiException) {
-                                    gigaError = e.userMessage
-                                } catch (e: Exception) {
-                                    gigaError = e.message ?: "Не удалось проверить ключ GigaChat"
-                                } finally {
-                                    gigaConnecting = false
-                                }
-                            }
-                        },
+                        onConnected = { gigaSuccess = true },
                         onMoreProviders = { onAdvanced(true) },
                     )
                 }

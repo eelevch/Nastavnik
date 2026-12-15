@@ -67,7 +67,7 @@ class NastavnikApp : Application() {
         }
     }
     private val gemini: GeminiClient by lazy { GeminiClient(http) }
-    private val gigaChat: GigaChatClient by lazy { GigaChatClient(http) }
+    internal val gigaChat: GigaChatClient by lazy { GigaChatClient(http) }
 
     /** Живёт, пока живёт процесс: чистовик продолжает сохраняться, даже если экран закрыли. */
     val appScope: CoroutineScope = MainScope()

@@ -1,6 +1,5 @@
 package app.nastavnik.ui.learn
 
-import android.content.Intent
 import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -50,17 +49,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.R
 import app.nastavnik.ai.AiException
-import app.nastavnik.ai.AiProvider
 import app.nastavnik.ai.ChatRequest
 import app.nastavnik.ai.ChatTurn
 import app.nastavnik.ai.ImagePart
-import app.nastavnik.ai.ModelPresets
 import app.nastavnik.ai.Prompts
 import app.nastavnik.ai.Role
 import app.nastavnik.app
@@ -69,12 +65,9 @@ import app.nastavnik.learn.ProgramMode
 import app.nastavnik.learn.ProgramRepo
 import app.nastavnik.program.SchoolSubject
 import app.nastavnik.ui.Brand
-import app.nastavnik.ui.InkButton
-import app.nastavnik.ui.LinkText
 import app.nastavnik.ui.MascotIcon
 import app.nastavnik.ui.RichText
 import app.nastavnik.ui.RoundIconButton
-import app.nastavnik.ui.SoftButton
 import app.nastavnik.ui.glass
 import app.nastavnik.ui.paperBackdrop
 import app.nastavnik.ui.rememberImporters
@@ -150,11 +143,6 @@ fun GuidedCoachScreen(
     var pendingPhotoLabel by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    // Быстрое подключение бесплатного GigaChat (РФ без VPN) прямо на экране коуча
-    var gigaKeyInput by rememberSaveable { mutableStateOf("") }
-    var gigaConnecting by remember { mutableStateOf(false) }
-    var gigaError by remember { mutableStateOf<String?>(null) }
 
     suspend fun decodePhotoToJpeg(uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
         runCatching {
@@ -388,42 +376,6 @@ fun GuidedCoachScreen(
         ) {
             if (!aiReady) {
                 GigaChatQuickSetupCard(
-                    keyValue = gigaKeyInput,
-                    onKeyChange = { gigaKeyInput = it; gigaError = null },
-                    connecting = gigaConnecting,
-                    errorText = gigaError,
-                    onOpenStudio = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developers.sber.ru/studio")))
-                        }
-                    },
-                    onConnect = {
-                        val trimmed = gigaKeyInput.trim()
-                        if (trimmed.isEmpty()) {
-                            gigaError = "Вставь Authorization Key из Sber Studio"
-                            return@GigaChatQuickSetupCard
-                        }
-                        gigaConnecting = true
-                        gigaError = null
-                        scope.launch {
-                            try {
-                                host.settings.setProvider(AiProvider.GIGACHAT)
-                                host.settings.setModel(ModelPresets.defaultMentor(AiProvider.GIGACHAT), AiProvider.GIGACHAT)
-                                host.settings.setCleanModel(ModelPresets.defaultClean(AiProvider.GIGACHAT), AiProvider.GIGACHAT)
-                                host.settings.setApiKey(trimmed, AiProvider.GIGACHAT)
-                                withContext(Dispatchers.IO) {
-                                    host.ai().checkKey(trimmed, ModelPresets.defaultMentor(AiProvider.GIGACHAT))
-                                }
-                                gigaKeyInput = ""
-                            } catch (e: AiException) {
-                                gigaError = e.userMessage
-                            } catch (e: Exception) {
-                                gigaError = e.message ?: "Не удалось проверить ключ GigaChat"
-                            } finally {
-                                gigaConnecting = false
-                            }
-                        }
-                    },
                     onMoreProviders = onOpenSettings,
                     onOpenOfflinePractice = onOpenPractice,
                     onOpenOfflineLab = { onOpenLab("parabola") },
@@ -655,95 +607,6 @@ private fun CoachPromptChip(text: String, onClick: () -> Unit) {
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Text(text, style = MaterialTheme.typography.labelMedium, color = Brand.Accent)
-    }
-}
-
-@Composable
-internal fun GigaChatQuickSetupCard(
-    keyValue: String,
-    onKeyChange: (String) -> Unit,
-    connecting: Boolean,
-    errorText: String?,
-    onOpenStudio: () -> Unit,
-    onConnect: () -> Unit,
-    onMoreProviders: () -> Unit,
-    onOpenOfflinePractice: (() -> Unit)? = null,
-    onOpenOfflineLab: (() -> Unit)? = null,
-) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .glass(RoundedCornerShape(24.dp))
-            .border(1.dp, Brand.Accent.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(
-                Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(Brand.OkSoft),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(painterResource(R.drawable.ic_sparkle), contentDescription = null, tint = Brand.Ok, modifier = Modifier.size(20.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text("Бесплатный ИИ в России без VPN", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
-                Text("Сбер GigaChat · 365 млн токенов физлицам по Сбер ID (с поддержкой фото тетрадей)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-
-        Text(
-            "1. Открой developers.sber.ru/studio и войди по Сбер ID.\n" +
-                "2. Нажми «Создать проект» → «GigaChat API» → «Получить ключ».\n" +
-                "3. Вставь Authorization Key сюда — сертификат Минцифры уже встроен в приложение!",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        SoftButton(
-            text = "Открыть Sber Studio за бесплатным ключом ↗",
-            modifier = Modifier.fillMaxWidth(),
-            icon = R.drawable.ic_open,
-            onClick = onOpenStudio,
-        )
-
-        OutlinedTextField(
-            value = keyValue,
-            onValueChange = onKeyChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            label = { Text("Authorization Key (GigaChat)") },
-            placeholder = { Text("Вставь ключ Base64 из Sber Studio") },
-        )
-
-        if (connecting) LinearProgressIndicator(Modifier.fillMaxWidth())
-        errorText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Brand.Error) }
-
-        InkButton(
-            text = if (connecting) "Проверяю подключение…" else "Подключить GigaChat без VPN",
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !connecting && keyValue.isNotBlank(),
-            icon = R.drawable.ic_check,
-            onClick = onConnect,
-        )
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LinkText("Yandex AI / ProxyAPI / свой шлюз", onClick = onMoreProviders)
-        }
-
-        if (onOpenOfflinePractice != null && onOpenOfflineLab != null) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SoftButton("Офлайн-урок", Modifier.weight(1f), icon = R.drawable.ic_target, onClick = onOpenOfflinePractice)
-                SoftButton("Живые графики", Modifier.weight(1f), icon = R.drawable.ic_axes, onClick = onOpenOfflineLab)
-            }
-        }
     }
 }
 

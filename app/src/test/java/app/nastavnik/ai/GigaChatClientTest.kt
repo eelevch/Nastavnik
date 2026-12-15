@@ -105,4 +105,25 @@ class GigaChatClientTest {
         val chat2 = server.takeRequest()
         assertEquals("/api/v1/chat/completions", chat2.path)
     }
+
+    @Test
+    fun strictAuthKeyDetectorRecognizesSberStudioKeysWithoutFalsePositives() {
+        val pair = "0195a1b2-c3d4-7e8f-9a0b-1c2d3e4f5a6b:fedcba98-7654-3210-fedc-ba9876543210"
+        val b64 = java.util.Base64.getEncoder().encodeToString(pair.toByteArray(Charsets.UTF_8))
+
+        assertEquals(b64, GigaChatClient.extractStrictAuthKey(b64))
+        assertEquals(b64, GigaChatClient.extractStrictAuthKey("  Basic $b64 \n"))
+        assertEquals(b64, GigaChatClient.extractStrictAuthKey("Authorization: Basic $b64"))
+        assertEquals(b64, GigaChatClient.extractStrictAuthKey(pair))
+        assertEquals(b64, GigaChatClient.normalizeBasicKey(pair))
+
+        // Must NOT trigger on unrelated clipboard text, URLs, passwords, or non-UUID Base64
+        assertEquals(null, GigaChatClient.extractStrictAuthKey(""))
+        assertEquals(null, GigaChatClient.extractStrictAuthKey("https://developers.sber.ru/studio/projects"))
+        assertEquals(null, GigaChatClient.extractStrictAuthKey("Просто обычный русский текст в буфере обмена"))
+        val randomB64 = java.util.Base64.getEncoder().encodeToString(
+            "just-some-random-long-string-without-valid-uuid-pair-inside".toByteArray(Charsets.UTF_8),
+        )
+        assertEquals(null, GigaChatClient.extractStrictAuthKey(randomB64))
+    }
 }

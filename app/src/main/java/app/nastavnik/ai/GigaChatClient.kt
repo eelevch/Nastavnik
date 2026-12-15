@@ -261,9 +261,54 @@ class GigaChatClient(
         const val DEFAULT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
         const val DEFAULT_API_BASE_URL = "https://gigachat.devices.sberbank.ru/api/v1"
         const val DEFAULT_SCOPE = "GIGACHAT_API_PERS"
+        const val STUDIO_URL = "https://developers.sber.ru/studio/"
         private val FORM_MEDIA = "application/x-www-form-urlencoded".toMediaType()
+        private val BASE64_TOKEN_RE = Regex("""[A-Za-z0-9+/=_-]{44,240}""")
+        private val DECODED_PAIR_RE = Regex("""^[0-9a-fA-F-]{32,40}:[A-Za-z0-9_-]{24,80}$""")
 
-        internal fun normalizeBasicKey(raw: String): String =
-            raw.trim().removePrefix("Basic ").removePrefix("basic ").trim()
+        /**
+         * Приводит введённый пользователем ключ GigaChat к чистому Base64 для заголовка `Authorization: Basic …`.
+         * Поддерживает также сырую пару `client_id:client_secret` (автоматически кодирует в Base64).
+         */
+        internal fun normalizeBasicKey(raw: String): String {
+            val clean = raw.trim()
+                .trim('"', '\'', '`')
+                .removePrefix("Basic ")
+                .removePrefix("basic ")
+                .trim()
+            if (clean.isEmpty()) return ""
+            if (DECODED_PAIR_RE.matches(clean)) {
+                return java.util.Base64.getEncoder().encodeToString(clean.toByteArray(Charsets.UTF_8))
+            }
+            return clean.replace("\n", "").replace("\r", "").replace(" ", "")
+        }
+
+        /**
+         * Строгий детектор ключа авторизации GigaChat (`Base64("<client_id>:<client_secret>")`) для
+         * автоматического подхвата из буфера обмена при копировании в Sber Studio без ложных срабатываний.
+         */
+        fun extractStrictAuthKey(raw: String?): String? {
+            if (raw.isNullOrBlank() || raw.length > 4096) return null
+            val stripped = raw.trim().trim('"', '\'', '`').removePrefix("Basic ").removePrefix("basic ").trim()
+            if (DECODED_PAIR_RE.matches(stripped)) {
+                return java.util.Base64.getEncoder().encodeToString(stripped.toByteArray(Charsets.UTF_8))
+            }
+            for (m in BASE64_TOKEN_RE.findAll(stripped)) {
+                val candidate = m.value.replace('-', '+').replace('_', '/')
+                val padded = when (candidate.length % 4) {
+                    2 -> "$candidate=="
+                    3 -> "$candidate="
+                    0 -> candidate
+                    else -> continue
+                }
+                val decoded = runCatching {
+                    String(java.util.Base64.getDecoder().decode(padded), Charsets.UTF_8)
+                }.getOrNull() ?: continue
+                if (DECODED_PAIR_RE.matches(decoded)) {
+                    return padded
+                }
+            }
+            return null
+        }
     }
 }

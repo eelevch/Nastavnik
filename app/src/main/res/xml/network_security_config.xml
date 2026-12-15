@@ -7,9 +7,13 @@
         </trust-anchors>
     </base-config>
 
-    <!-- Сертификат НУЦ Минцифры РФ строго для доменов Сбер GigaChat API (работает в РФ без VPN) -->
+    <!-- Сертификат НУЦ Минцифры РФ строго для официальных доменов Сбера / Сбер ID / GigaChat (работает в РФ без VPN) -->
     <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="true">devices.sberbank.ru</domain>
+        <domain includeSubdomains="true">sberbank.ru</domain>
+        <domain includeSubdomains="true">sber.ru</domain>
+        <domain includeSubdomains="true">sberid.ru</domain>
+        <domain includeSubdomains="true">sberdevices.ru</domain>
         <domain includeSubdomains="true">giga.chat</domain>
         <trust-anchors>
             <certificates src="system" />

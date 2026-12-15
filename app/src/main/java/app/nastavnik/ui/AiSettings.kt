@@ -48,6 +48,8 @@ import app.nastavnik.ai.KeyCheck
 import app.nastavnik.ai.ModelPreset
 import app.nastavnik.ai.OpenAiCompatPresets
 import app.nastavnik.app
+import app.nastavnik.ui.learn.SberStudioConnectDialog
+import app.nastavnik.ui.learn.connectAndVerifyGigaChatKey
 import kotlinx.coroutines.launch
 
 private fun AiProvider.hint(): String = when (this) {
@@ -167,11 +169,44 @@ fun ProviderEditor(onChanged: () -> Unit) {
     }
 
     if (s.provider == AiProvider.GIGACHAT) {
+        var showSberWeb by remember { mutableStateOf(false) }
+        var sberConnecting by remember { mutableStateOf(false) }
+        var sberErr by remember { mutableStateOf<String?>(null) }
+        val gigaScope = rememberCoroutineScope()
+        if (showSberWeb) {
+            SberStudioConnectDialog(
+                connecting = sberConnecting,
+                errorText = sberErr,
+                onKeyDetected = { detected ->
+                    if (!sberConnecting) {
+                        sberConnecting = true
+                        sberErr = null
+                        gigaScope.launch {
+                            val res = connectAndVerifyGigaChatKey(context.app, detected)
+                            sberConnecting = false
+                            res.onSuccess {
+                                showSberWeb = false
+                                onChanged()
+                            }.onFailure { e ->
+                                sberErr = e.message
+                            }
+                        }
+                    }
+                },
+                onDismiss = { showSberWeb = false },
+            )
+        }
         Text(
-            "Войди по Сбер ID на developers.sber.ru/studio → создай проект GigaChat API (Для физлиц) → " +
-                "«Настройки API» → «Получить ключ». Работает в РФ напрямую без VPN (включая проверку фото).",
+            "Войди по Сбер ID прямо в приложении → создай проект GigaChat API (Для физлиц) → " +
+                "«Настройки API» → «Получить ключ» и нажми «Скопировать» — ключ подхватится автоматически! Работает в РФ без VPN.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        InkButton(
+            text = "Войти по Сбер ID в приложении",
+            modifier = Modifier.fillMaxWidth(),
+            icon = R.drawable.ic_sparkle,
+            onClick = { sberErr = null; showSberWeb = true },
         )
     }
 
