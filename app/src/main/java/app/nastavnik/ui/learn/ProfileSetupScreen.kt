@@ -1,22 +1,43 @@
 package app.nastavnik.ui.learn
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,8 +53,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.nastavnik.R
 import app.nastavnik.app
@@ -44,30 +65,53 @@ import app.nastavnik.learn.TopicState
 import app.nastavnik.learn.TopicStatus
 import app.nastavnik.ui.Brand
 import app.nastavnik.ui.InkButton
-import app.nastavnik.ui.ScreenScaffold
-import app.nastavnik.ui.SectionCard
-import app.nastavnik.ui.SoftButton
+import app.nastavnik.ui.LinkText
+import app.nastavnik.ui.MascotIcon
+import app.nastavnik.ui.RoundIconButton
+import app.nastavnik.ui.glass
+import app.nastavnik.ui.paperBackdrop
+import app.nastavnik.ui.pressable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
-private enum class SetupStep { PROFILE, CHOICE, DIAGNOSTIC, RESULT }
+private enum class SetupStep { PROFILE, GOAL, CHOICE, DIAGNOSTIC, RESULT }
 
-private val GRADE_OPTIONS = listOf(
-    5 to "5 класс",
-    6 to "6 класс",
-    7 to "7 класс",
-    8 to "8 класс",
-    9 to "9 класс",
-    10 to "10 класс",
-    11 to "11 класс",
-    12 to "Студент",
-    13 to "Для себя",
+private data class GradeTileSpec(val grade: Int, val primary: String, val secondary: String)
+
+private val GRADE_TILES = listOf(
+    GradeTileSpec(5, "5", "класс"),
+    GradeTileSpec(6, "6", "класс"),
+    GradeTileSpec(7, "7", "класс"),
+    GradeTileSpec(8, "8", "класс"),
+    GradeTileSpec(9, "9", "класс"),
+    GradeTileSpec(10, "10", "класс"),
+    GradeTileSpec(11, "11", "класс"),
+    GradeTileSpec(12, "Вуз", "студент"),
+    GradeTileSpec(13, "Сам", "для себя"),
+)
+
+private data class GoalOptionSpec(
+    val goal: LearnerGoal,
+    val icon: Int,
+    val title: String,
+    val caption: String,
+)
+
+private val GOAL_OPTIONS = listOf(
+    GoalOptionSpec(LearnerGoal.OGE, R.drawable.ic_target, "Подготовка к ОГЭ", "Задания и пробелы по программе 9 класса"),
+    GoalOptionSpec(LearnerGoal.EGE, R.drawable.ic_chart, "Подготовка к ЕГЭ", "Профильные темы и типовые ошибки 10–11 класса"),
+    GoalOptionSpec(LearnerGoal.NONE, R.drawable.ic_book, "Для школы и понимания", "Разобраться в темах и перестать ошибаться"),
+    GoalOptionSpec(LearnerGoal.UNI, R.drawable.ic_sparkle, "Учёба в вузе", "Анализ, линейная алгебра и быстрые тренировки"),
 )
 
 /**
- * Быстрый старт массовой версии без запросов разрешений и без обязательного ключа ИИ:
- * 1) «Кто ты?» (класс и цель) → 2) «Мини-проверка 3 минуты» / «Пропустить» → 3) Карта знаний → Начать.
+ * Пошаговый мастер знакомства для массовой редакции:
+ * 1) «В каком ты классе?» (сетка квадратных плиток 3×3 с автопереходом);
+ * 2) «Зачем занимаешься?» (строки целей с описанием);
+ * 3) Приглашение в 3-минутную мини-проверку (или «Пропустить»);
+ * 4) Карта результатов с кольцом прогресса и фокусом старта.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileSetupScreen(
     startDiagnosticDirectly: Boolean = false,
@@ -77,7 +121,7 @@ fun ProfileSetupScreen(
     val host = context.app
     val scope = rememberCoroutineScope()
 
-    val savedGrade = remember { host.settings.learnerGrade().let { if (it == 0) 9 else it } }
+    val savedGrade = remember { host.settings.learnerGrade() }
     val savedGoal = remember { host.settings.learnerGoal() }
 
     var grade by remember { mutableIntStateOf(savedGrade) }
@@ -86,7 +130,8 @@ fun ProfileSetupScreen(
     var diagnosticResults by remember { mutableStateOf<List<TopicState>>(emptyList()) }
 
     fun saveProfile(markDone: Boolean) {
-        host.settings.setLearnerGrade(grade)
+        val g = if (grade == 0) 9 else grade
+        host.settings.setLearnerGrade(g)
         host.settings.setLearnerGoal(goal)
         if (markDone) host.settings.setProfileDone(true)
     }
@@ -94,7 +139,7 @@ fun ProfileSetupScreen(
     if (step == SetupStep.DIAGNOSTIC) {
         PracticeScreen(
             mode = PracticeMode.DiagnosticRun(
-                grade = grade,
+                grade = if (grade == 0) 9 else grade,
                 onFinished = { states ->
                     diagnosticResults = states
                     scope.launch {
@@ -111,161 +156,309 @@ fun ProfileSetupScreen(
         return
     }
 
-    ScreenScaffold(
-        title = when (step) {
-            SetupStep.PROFILE -> "Добро пожаловать"
-            SetupStep.CHOICE -> "Мини-проверка"
-            SetupStep.RESULT -> "Вот твоя карта"
-            SetupStep.DIAGNOSTIC -> ""
-        },
-        onBack = if (step == SetupStep.CHOICE) { { step = SetupStep.PROFILE } } else null,
-    ) {
-        when (step) {
-            SetupStep.PROFILE -> {
-                Text(
-                    "Наставник находит точные причины ошибок в математике и подбирает короткие тренировки — работает сразу, даже без интернета.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    val wizardIndex = when (step) {
+        SetupStep.PROFILE -> 0
+        SetupStep.GOAL -> 1
+        SetupStep.CHOICE -> 2
+        else -> 2
+    }
 
-                SectionCard("Кто ты?") {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        GRADE_OPTIONS.forEach { (g, label) ->
-                            SelectChip(
-                                text = label,
-                                selected = grade == g,
-                                onClick = {
-                                    grade = g
-                                    goal = when (g) {
-                                        9 -> LearnerGoal.OGE
-                                        10, 11 -> LearnerGoal.EGE
-                                        12 -> LearnerGoal.UNI
-                                        else -> LearnerGoal.NONE
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-
-                SectionCard("Твоя цель") {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        LearnerGoal.entries.forEach { item ->
-                            SelectChip(
-                                text = item.label,
-                                selected = goal == item,
-                                onClick = { goal = item },
-                            )
-                        }
-                    }
-                }
-
-                InkButton(
-                    text = "Продолжить",
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = R.drawable.ic_arrow,
-                    onClick = {
-                        saveProfile(markDone = false)
-                        step = SetupStep.CHOICE
-                    },
-                )
-            }
-
-            SetupStep.CHOICE -> {
-                SectionCard("Узнаем твой уровень за 3 минуты") {
-                    Text(
-                        "Реши до 8 коротких задач по твоей программе. Наставник построит персональную карту знаний и сразу покажет, какие темы стоит укрепить.",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        "Без оценок, таймера и регистрации. Можно пропустить и начать с «Тренировки дня».",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                InkButton(
-                    text = "Пройти мини-проверку · 3 мин",
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = R.drawable.ic_target,
-                    onClick = { step = SetupStep.DIAGNOSTIC },
-                )
-                SoftButton(
-                    text = "Пропустить",
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        saveProfile(markDone = true)
-                        onDone()
-                    },
-                )
-            }
-
-            SetupStep.RESULT -> {
-                val now = System.currentTimeMillis()
-                val mastered = diagnosticResults.count { Mastery.status(it, now) == TopicStatus.MASTERED }
-                val learning = diagnosticResults.count { Mastery.status(it, now) == TopicStatus.LEARNING }
-                val gaps = diagnosticResults
-                    .filter { Mastery.status(it, now) == TopicStatus.GAP }
-                    .sortedBy { it.p }
-
-                SectionCard("Результат мини-проверки") {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ResultStatChip("Освоено", mastered, Brand.Ok, Brand.OkSoft, Modifier.weight(1f))
-                        ResultStatChip("В процессе", learning, Brand.Theory, Brand.TheorySoft, Modifier.weight(1f))
-                        ResultStatChip("Пробелы", gaps.size, Brand.Error, Brand.ErrorSoft, Modifier.weight(1f))
-                    }
-                }
-
-                SectionCard("С чего начнём") {
-                    if (gaps.isEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = Brand.Ok, modifier = Modifier.size(22.dp))
-                            Text(
-                                "Отличная база! Пробелов на старте не нашли — будем постепенно переходить к более сложным задачам.",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
+    Box(Modifier.fillMaxSize().paperBackdrop(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            // Верхняя полоса с кнопкой «Назад» и 3 точками прогресса мастера
+            if (step != SetupStep.RESULT) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (step == SetupStep.GOAL || step == SetupStep.CHOICE) {
+                        RoundIconButton(R.drawable.ic_arrow_back, "Назад") {
+                            step = if (step == SetupStep.CHOICE) SetupStep.GOAL else SetupStep.PROFILE
                         }
                     } else {
-                        Text(
-                            "Главные темы для закрепления:",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        gaps.take(3).forEach { st ->
-                            val title = Curriculum.get(st.topicId)?.title ?: st.topicId
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Icon(painterResource(R.drawable.ic_target), contentDescription = null, tint = Brand.Error, modifier = Modifier.size(18.dp))
-                                Text(title, style = MaterialTheme.typography.titleSmall)
-                            }
+                        Spacer(Modifier.size(44.dp))
+                    }
+                    Row(
+                        Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    ) {
+                        for (i in 0..2) {
+                            val active = i <= wizardIndex
+                            Box(
+                                Modifier
+                                    .width(if (i == wizardIndex) 28.dp else 12.dp)
+                                    .height(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (active) Brand.Accent else Brand.Line),
+                            )
                         }
                     }
+                    Spacer(Modifier.size(44.dp))
                 }
 
-                InkButton(
-                    text = "Начать",
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = R.drawable.ic_arrow,
-                    onClick = {
-                        saveProfile(markDone = true)
-                        onDone()
-                    },
-                )
+                // Маскот + речевое облако с вопросом шага
+                val bubbleText = when (step) {
+                    SetupStep.PROFILE -> "Привет! В каком ты классе? Подстрою программу и задачи под твой уровень."
+                    SetupStep.GOAL -> "Зачем занимаешься математикой? Так я расставлю акценты в тренировках."
+                    SetupStep.CHOICE -> "Хочешь за 3 минуты узнать свои точные пробелы и построить карту знаний?"
+                    else -> ""
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    MascotIcon(sizeDp = 56.dp)
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .glass(RoundedCornerShape(topStart = 8.dp, topEnd = 22.dp, bottomEnd = 22.dp, bottomStart = 22.dp))
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        Text(bubbleText, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
             }
 
-            SetupStep.DIAGNOSTIC -> Unit
+            AnimatedContent(
+                targetState = step,
+                transitionSpec = {
+                    (fadeIn(tween(200)) + slideInHorizontally(tween(220)) { it / 10 })
+                        .togetherWith(fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { -it / 10 })
+                },
+                label = "profileWizard",
+            ) { currentStep ->
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    when (currentStep) {
+                        SetupStep.PROFILE -> {
+                            // Сетка 3×3 квадратных плиток классов
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                GRADE_TILES.chunked(3).forEach { rowItems ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        rowItems.forEach { spec ->
+                                            val isSelected = grade == spec.grade
+                                            val source = remember { MutableInteractionSource() }
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .aspectRatio(1f)
+                                                    .pressable(source)
+                                                    .clip(RoundedCornerShape(22.dp))
+                                                    .background(if (isSelected) Brand.Accent else Brand.Glass)
+                                                    .clickable(
+                                                        interactionSource = source,
+                                                        indication = ripple(),
+                                                        role = Role.RadioButton,
+                                                    ) {
+                                                        grade = spec.grade
+                                                        goal = when (spec.grade) {
+                                                            9 -> LearnerGoal.OGE
+                                                            10, 11 -> LearnerGoal.EGE
+                                                            12 -> LearnerGoal.UNI
+                                                            else -> LearnerGoal.NONE
+                                                        }
+                                                        saveProfile(markDone = false)
+                                                        scope.launch {
+                                                            delay(150)
+                                                            step = SetupStep.GOAL
+                                                        }
+                                                    }
+                                                    .semantics { selected = isSelected },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    Text(
+                                                        spec.primary,
+                                                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                                        color = if (isSelected) Brand.OnAccent else MaterialTheme.colorScheme.onSurface,
+                                                    )
+                                                    Text(
+                                                        spec.secondary,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = if (isSelected) Brand.OnAccent.copy(alpha = 0.85f) else Brand.InkSoft,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SetupStep.GOAL -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                GOAL_OPTIONS.forEach { opt ->
+                                    val isSelected = goal == opt.goal
+                                    val source = remember { MutableInteractionSource() }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 68.dp)
+                                            .pressable(source)
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(if (isSelected) Brand.AccentSoft else Brand.Glass)
+                                            .border(
+                                                width = if (isSelected) 1.5.dp else 0.dp,
+                                                color = if (isSelected) Brand.Accent else Brand.Glass,
+                                                shape = RoundedCornerShape(22.dp),
+                                            )
+                                            .clickable(
+                                                interactionSource = source,
+                                                indication = ripple(),
+                                                role = Role.RadioButton,
+                                            ) {
+                                                goal = opt.goal
+                                                saveProfile(markDone = false)
+                                                scope.launch {
+                                                    delay(150)
+                                                    step = SetupStep.CHOICE
+                                                }
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(42.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isSelected) Brand.Accent else Brand.AccentSoft),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                painterResource(opt.icon),
+                                                contentDescription = null,
+                                                tint = if (isSelected) Brand.OnAccent else Brand.Accent,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(opt.title, style = MaterialTheme.typography.titleMedium)
+                                            Text(opt.caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = Brand.InkSoft, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        SetupStep.CHOICE -> {
+                            HeroCard(
+                                title = "Мини-проверка · 3 минуты",
+                                subtitle = "До 8 коротких задач без оценок и таймера — работает полностью офлайн",
+                                ctaText = "Начать проверку",
+                                ctaIcon = R.drawable.ic_target,
+                                onCta = { step = SetupStep.DIAGNOSTIC },
+                            )
+                            Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                                LinkText("Пропустить — начну сразу") {
+                                    saveProfile(markDone = true)
+                                    onDone()
+                                }
+                            }
+                        }
+
+                        SetupStep.RESULT -> {
+                            val now = System.currentTimeMillis()
+                            val mastered = diagnosticResults.count { Mastery.status(it, now) == TopicStatus.MASTERED }
+                            val learning = diagnosticResults.count { Mastery.status(it, now) == TopicStatus.LEARNING }
+                            val gaps = diagnosticResults
+                                .filter { Mastery.status(it, now) == TopicStatus.GAP }
+                                .sortedBy { it.p }
+                            val avgP = if (diagnosticResults.isEmpty()) 0f
+                            else diagnosticResults.map { it.p }.average().toFloat()
+                            val pct = (avgP * 100).roundToInt()
+
+                            Column(
+                                Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(18.dp),
+                            ) {
+                                Text(
+                                    "Вот твоя карта",
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
+                                )
+                                ProgressRing(
+                                    progress = avgP,
+                                    size = 136.dp,
+                                    stroke = 11.dp,
+                                    color = if (avgP >= 0.7f) Brand.Ok else Brand.Accent,
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("$pct%", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold))
+                                        Text("база", style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft)
+                                    }
+                                }
+
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .glass(RoundedCornerShape(24.dp))
+                                        .padding(18.dp),
+                                ) {
+                                    MasteryBar(mastered = mastered, learning = learning, gaps = gaps.size, unknown = 0)
+                                }
+
+                                if (gaps.isNotEmpty()) {
+                                    SectionHeader("С чего начнём")
+                                    LazyRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        contentPadding = PaddingValues(end = 4.dp),
+                                    ) {
+                                        items(gaps.take(5), key = { it.topicId }) { st ->
+                                            val title = Curriculum.get(st.topicId)?.title ?: st.topicId
+                                            TopicFocusCard(
+                                                title = title,
+                                                p = st.p.toFloat(),
+                                                status = TopicStatus.GAP,
+                                                onClick = {},
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        "Отличная база! Пробелов на старте не нашли — будем постепенно переходить к более сложным задачам.",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+
+                                InkButton(
+                                    text = "Начать заниматься",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    icon = R.drawable.ic_arrow,
+                                    onClick = {
+                                        saveProfile(markDone = true)
+                                        onDone()
+                                    },
+                                )
+                            }
+                        }
+
+                        SetupStep.DIAGNOSTIC -> Unit
+                    }
+                }
+            }
         }
     }
 }
 
+/** Компактный чип выбора (используется в SettingsScreen для редактирования профиля). */
 @Composable
 internal fun SelectChip(
     text: String,
@@ -287,34 +480,5 @@ internal fun SelectChip(
         contentAlignment = Alignment.Center,
     ) {
         Text(text, style = MaterialTheme.typography.labelLarge, color = fg)
-    }
-}
-
-@Composable
-internal fun ResultStatChip(
-    label: String,
-    count: Int,
-    accent: androidx.compose.ui.graphics.Color,
-    bg: androidx.compose.ui.graphics.Color,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .heightIn(min = 76.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(bg)
-            .padding(horizontal = 8.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-    ) {
-        Text(count.toString(), style = MaterialTheme.typography.headlineSmall, color = accent)
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
     }
 }

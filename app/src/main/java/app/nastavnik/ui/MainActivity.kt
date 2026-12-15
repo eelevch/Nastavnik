@@ -302,6 +302,7 @@ class MainActivity : ComponentActivity() {
                             openNotebook = openNotebook,
                             openNotebookWithAsk = openNotebookWithAsk,
                             openPractice = openPractice,
+                            onRunDiagnostic = startDiagnosticFromSettings,
                         )
                         else if (tablet) TabletShell(
                             tab = tabletTab,
