@@ -237,6 +237,7 @@ class MainActivity : ComponentActivity() {
                             mode = practiceMode,
                             onBack = home,
                             onOpenMap = { go(SCREEN_MAP) },
+                            onPracticeTopic = { topicId -> openPractice(PracticeMode.SingleTopic(topicId)) },
                         )
                         SCREEN_MAP -> KnowledgeMapScreen(
                             onBack = home,

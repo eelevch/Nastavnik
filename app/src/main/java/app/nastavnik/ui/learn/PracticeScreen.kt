@@ -1,17 +1,15 @@
 package app.nastavnik.ui.learn
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,19 +23,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -59,8 +55,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -77,6 +71,7 @@ import app.nastavnik.learn.PlannedItem
 import app.nastavnik.learn.SessionPlanner
 import app.nastavnik.learn.TopicState
 import app.nastavnik.learn.TopicStatus
+import app.nastavnik.math.Answer
 import app.nastavnik.math.Diagnosis
 import app.nastavnik.math.GeneratedTask
 import app.nastavnik.math.Misconception
@@ -113,23 +108,30 @@ private data class SessionRecord(
 
 private sealed interface TaskVerdict {
     data object Correct : TaskVerdict
+    data class TryAgain(val mc: Misconception?) : TaskVerdict
     data class MisconceptionFound(val mc: Misconception) : TaskVerdict
     data class Wrong(val gaveUp: Boolean) : TaskVerdict
 }
 
-private val MATH_KEY_CHIPS = listOf("−", "/", "^", "√", ";", "(", ")", "x", "π")
+/** Нижний ряд встроенной математической клавиатуры под тип ответа задачи. */
+internal fun keypadLastRow(answer: Answer): List<String> = when (answer) {
+    is Answer.Num, is Answer.Approx -> listOf(",", "0", "C")
+    is Answer.NumSet -> listOf(",", "0", ";", "∅")
+    is Answer.Point, is Answer.ExprAns -> listOf(",", "0", ";", "C")
+}
 
 /**
  * Экран решения задач:
- * - Верхняя панель: закрыть, сегментированный прогресс без лишних точек, счётчик «3/7»;
- * - Центр: чистый воздух и крупное условие + чертёж/график (без лишних рамок);
- * - Низ: закреплённая панель ввода с математическими клавишами (imePadding) или выезжающий VerdictPanel.
+ * - Верхняя панель: закрыть, сегментированный прогресс, счётчик «3/7» и кнопка «Поделиться»;
+ * - Центр: чистый воздух, крупное условие с настоящими дробями и чертёж/график;
+ * - Низ: встроенная математическая клавиатура (без системной QWERTY) или выезжающий VerdictPanel с правом второй попытки.
  */
 @Composable
 fun PracticeScreen(
     mode: PracticeMode,
     onBack: () -> Unit,
     onOpenMap: () -> Unit = {},
+    onPracticeTopic: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val host = context.app
@@ -156,9 +158,9 @@ fun PracticeScreen(
     var answerInput by remember { mutableStateOf("") }
     var unparsedError by remember { mutableStateOf<String?>(null) }
     var verdict by remember { mutableStateOf<TaskVerdict?>(null) }
+    var attemptNo by remember { mutableIntStateOf(0) }
     var showHint by remember { mutableStateOf(false) }
     var showFullSteps by remember { mutableStateOf(false) }
-    var copiedNotice by remember { mutableStateOf(false) }
     var taskStartedAt by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
 
     val aiReady = remember { host.settings.notReadyReason() == null }
@@ -174,9 +176,9 @@ fun PracticeScreen(
         answerInput = ""
         unparsedError = null
         verdict = null
+        attemptNo = 0
         showHint = false
         showFullSteps = false
-        copiedNotice = false
         aiBusy = false
         aiExplanation = null
         aiError = null
@@ -275,35 +277,11 @@ fun PracticeScreen(
         }
     }
 
-    fun submitAnswer(gaveUp: Boolean) {
-        val task = currentTask ?: return
-        if (verdict != null) return
-        val duration = (SystemClock.elapsedRealtime() - taskStartedAt).coerceAtLeast(0L)
-
-        val result: Diagnosis = if (gaveUp) Diagnosis.Wrong else TaskDiagnoser.evaluate(task, answerInput)
-        if (result is Diagnosis.Unparsed) {
-            unparsedError = result.reason
-            return
-        }
-        unparsedError = null
-
-        val correct = result is Diagnosis.Correct
-        val matchedMc = (result as? Diagnosis.MatchedMisconception)?.misconception
-        verdict = when {
-            correct -> TaskVerdict.Correct
-            matchedMc != null -> TaskVerdict.MisconceptionFound(matchedMc)
-            else -> TaskVerdict.Wrong(gaveUp)
-        }
-        if (gaveUp) showFullSteps = true
-        if (!correct) {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        }
-
+    fun recordFirstAttempt(task: GeneratedTask, correct: Boolean, matchedMc: Misconception?, duration: Long) {
         if (mode is PracticeMode.SingleTopic) {
             topicStreak = if (correct) topicStreak + 1 else 0
             topicLevel = SessionPlanner.nextLevel(topicLevel, correct, topicStreak)
         }
-
         val source = if (mode is PracticeMode.DiagnosticRun) "diagnostic" else "practice"
         scope.launch {
             val now = System.currentTimeMillis()
@@ -322,6 +300,55 @@ fun PracticeScreen(
             )
             val after = Mastery.status(afterState, now)
             records += SessionRecord(task.topicId, correct, matchedMc, before, after)
+        }
+    }
+
+    fun submitAnswer(gaveUp: Boolean) {
+        val task = currentTask ?: return
+        if (verdict != null) return
+        val duration = (SystemClock.elapsedRealtime() - taskStartedAt).coerceAtLeast(0L)
+
+        if (gaveUp) {
+            unparsedError = null
+            verdict = TaskVerdict.Wrong(gaveUp = true)
+            showFullSteps = true
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            if (attemptNo == 0) {
+                recordFirstAttempt(task, correct = false, matchedMc = null, duration = duration)
+            }
+            return
+        }
+
+        val result: Diagnosis = TaskDiagnoser.evaluate(task, answerInput)
+        if (result is Diagnosis.Unparsed) {
+            unparsedError = result.reason
+            return
+        }
+        unparsedError = null
+
+        val correct = result is Diagnosis.Correct
+        val matchedMc = (result as? Diagnosis.MatchedMisconception)?.misconception
+        val isDiagnostic = mode is PracticeMode.DiagnosticRun
+
+        when {
+            correct -> {
+                verdict = TaskVerdict.Correct
+                if (attemptNo == 0) {
+                    recordFirstAttempt(task, correct = true, matchedMc = null, duration = duration)
+                }
+            }
+            attemptNo == 0 && !isDiagnostic -> {
+                verdict = TaskVerdict.TryAgain(matchedMc)
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                recordFirstAttempt(task, correct = false, matchedMc = matchedMc, duration = duration)
+            }
+            else -> {
+                verdict = if (matchedMc != null) TaskVerdict.MisconceptionFound(matchedMc) else TaskVerdict.Wrong(gaveUp = false)
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (attemptNo == 0) {
+                    recordFirstAttempt(task, correct = false, matchedMc = matchedMc, duration = duration)
+                }
+            }
         }
     }
 
@@ -391,6 +418,7 @@ fun PracticeScreen(
             records = records,
             onHome = onBack,
             onMap = onOpenMap,
+            onPracticeTopic = onPracticeTopic,
             onAgain = { sessionReloadTick++ },
         )
         return
@@ -407,38 +435,49 @@ fun PracticeScreen(
             .statusBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Верхняя панель: закрыть, сегментированный прогресс, счётчик «3/7»
-        Column(
+        // Верхняя панель: закрыть, сегментированный прогресс (с подписью диагностики внутри колонки), счётчик, «Поделиться»
+        Row(
             Modifier
                 .widthIn(max = 760.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (mode is PracticeMode.DiagnosticRun) {
-                Text(
-                    "Мини-проверка",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Brand.InkSoft,
-                    modifier = Modifier.padding(start = 58.dp),
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            RoundIconButton(R.drawable.ic_close, "Закрыть", onBack)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                RoundIconButton(R.drawable.ic_close, "Закрыть", onBack)
+                if (mode is PracticeMode.DiagnosticRun) {
+                    Text(
+                        "Мини-проверка",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Brand.InkSoft,
+                    )
+                }
                 SegmentedStepBar(
                     total = totalSteps,
                     currentIndex = currentZeroBased,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                Text(
-                    "$currentStepNum/$totalSteps",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            }
+            Text(
+                "$currentStepNum/$totalSteps",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val taskForShare = currentTask
+            if (mode !is PracticeMode.DiagnosticRun && taskForShare != null) {
+                RoundIconButton(R.drawable.ic_share, "Поделиться задачей") {
+                    val code = TaskBank.code(taskForShare)
+                    val text = "Задача из «Наставника»:\n${taskForShare.statement}\n\nКод: $code\nВ приложении: главная → «Ввести код задачи»."
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    context.startActivity(Intent.createChooser(sendIntent, "Поделиться задачей"))
+                }
             }
         }
 
@@ -464,9 +503,8 @@ fun PracticeScreen(
             else -> {
                 val task = currentTask ?: return
                 val topicTitle = Curriculum.get(task.topicId)?.title ?: task.topicId
-                val taskCode = remember(task) { TaskBank.code(task) }
 
-                // Центральная область: чистый воздух, крупное условие без рамок, чертёж, код внизу
+                // Центральная область: чистый воздух, крупное условие с дробями, чертёж/график
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -497,11 +535,11 @@ fun PracticeScreen(
                         }
                     }
 
-                    Text(
+                    MathText(
                         text = task.statement,
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontSize = 22.sp,
-                            lineHeight = 30.sp,
+                            lineHeight = 32.sp,
                             fontWeight = FontWeight.Medium,
                         ),
                     )
@@ -511,86 +549,33 @@ fun PracticeScreen(
                     }
 
                     Spacer(Modifier.height(8.dp))
-
-                    // Незаметный код задачи внизу области прокрутки (копируется по нажатию)
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("Код задачи", taskCode))
-                                copiedNotice = true
-                            }
-                            .padding(vertical = 4.dp)
-                            .semantics { contentDescription = "Скопировать код задачи $taskCode" },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(painterResource(R.drawable.ic_copy), contentDescription = null, modifier = Modifier.size(13.dp), tint = Brand.InkSoft)
-                        Text(
-                            if (copiedNotice) "Код скопирован: $taskCode" else "Код задачи: $taskCode",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Brand.InkSoft,
-                        )
-                    }
                 }
 
-                // Нижняя закреплённая панель ввода (до вердикта)
+                // Нижняя закреплённая панель ввода со своей математической клавиатурой (до вердикта)
                 if (verdict == null) {
                     BottomBar {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            MATH_KEY_CHIPS.forEach { sym ->
-                                Box(
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .widthIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Brand.Glass)
-                                        .border(1.dp, Brand.Line, RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            answerInput += sym
-                                            unparsedError = null
-                                        }
-                                        .padding(horizontal = 12.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        sym,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                        }
-
-                        OutlinedTextField(
+                        AnswerDisplay(
                             value = answerInput,
-                            onValueChange = {
-                                answerInput = it
+                            placeholder = task.inputHint,
+                            error = unparsedError,
+                        )
+
+                        MathKeypad(
+                            answer = task.answer,
+                            onKey = { key ->
                                 unparsedError = null
+                                answerInput = when (key) {
+                                    "⌫" -> answerInput.dropLast(1)
+                                    "C" -> ""
+                                    ";" -> if (answerInput == "∅") "; " else "$answerInput; "
+                                    "∅" -> "∅"
+                                    else -> if (answerInput == "∅") key else answerInput + key
+                                }
                             },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text(task.inputHint) },
-                            isError = unparsedError != null,
-                            supportingText = unparsedError?.let { msg -> { Text(msg) } },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Text,
-                                imeAction = ImeAction.Done,
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { submitAnswer(gaveUp = false) }),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Brand.Accent,
-                                unfocusedBorderColor = Brand.Line,
-                                focusedContainerColor = Brand.Glass,
-                                unfocusedContainerColor = Brand.Glass,
-                            ),
+                            onClear = {
+                                unparsedError = null
+                                answerInput = ""
+                            },
                         )
 
                         Row(
@@ -613,7 +598,7 @@ fun PracticeScreen(
                     }
                 }
 
-                // Выезжающая снизу панель вердикта (Duolingo-стиль)
+                // Выезжающая снизу панель вердикта (вторая попытка или финальный разбор)
                 AnimatedVisibility(
                     visible = verdict != null,
                     enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
@@ -622,11 +607,22 @@ fun PracticeScreen(
                     verdict?.let { v ->
                         VerdictPanel(
                             verdict = v,
+                            attemptNo = attemptNo,
                             task = task,
                             showHint = showHint,
                             showFullSteps = showFullSteps,
                             onToggleHint = { showHint = true },
                             onToggleSteps = { showFullSteps = !showFullSteps },
+                            onRetry = {
+                                verdict = null
+                                attemptNo = 1
+                                showHint = false
+                            },
+                            onRevealSolution = {
+                                val mc = (v as? TaskVerdict.TryAgain)?.mc
+                                verdict = if (mc != null) TaskVerdict.MisconceptionFound(mc) else TaskVerdict.Wrong(gaveUp = false)
+                                showFullSteps = true
+                            },
                             aiReady = aiReady,
                             aiBusy = aiBusy,
                             aiExplanation = aiExplanation,
@@ -640,6 +636,152 @@ fun PracticeScreen(
             }
         }
     }
+}
+
+@Composable
+private fun AnswerDisplay(
+    value: String,
+    placeholder: String,
+    error: String?,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    val borderColor = if (error != null) Brand.Error else Brand.Line
+    val borderWidth = if (error != null) 1.5.dp else 1.dp
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 58.dp)
+                .clip(shape)
+                .background(Brand.Glass)
+                .border(borderWidth, borderColor, shape)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (value.isEmpty()) {
+                Box(
+                    Modifier
+                        .width(2.dp)
+                        .height(22.dp)
+                        .clip(CircleShape)
+                        .background(Brand.Accent),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    placeholder,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Brand.InkSoft,
+                    maxLines = 1,
+                )
+            } else {
+                MathText(
+                    text = value,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+                )
+                Spacer(Modifier.width(3.dp))
+                Box(
+                    Modifier
+                        .width(2.dp)
+                        .height(24.dp)
+                        .clip(CircleShape)
+                        .background(Brand.Accent),
+                )
+            }
+        }
+        if (error != null) {
+            Text(
+                error,
+                style = MaterialTheme.typography.bodySmall,
+                color = Brand.Error,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MathKeypad(
+    answer: Answer,
+    onKey: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val rows = remember(answer) {
+        listOf(
+            listOf("7", "8", "9", "⌫"),
+            listOf("4", "5", "6", "/"),
+            listOf("1", "2", "3", "−"),
+            keypadLastRow(answer),
+        )
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        rows.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                row.forEach { key ->
+                    val weight = if (row.size == 3 && key == "0") 2f else 1f
+                    val desc = keyContentDescription(key)
+                    val shape = RoundedCornerShape(16.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(weight)
+                            .height(52.dp)
+                            .clip(shape)
+                            .background(Brand.Glass)
+                            .border(1.dp, Brand.Line, shape)
+                            .semantics { contentDescription = desc }
+                            .combinedClickable(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onKey(key)
+                                },
+                                onLongClick = if (key == "⌫") {
+                                    {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onClear()
+                                    }
+                                } else null,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (key == "⌫") {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_backspace),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        } else {
+                            Text(
+                                text = key,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun keyContentDescription(key: String): String = when (key) {
+    "⌫" -> "стереть"
+    "/" -> "дробь"
+    "−" -> "минус"
+    "," -> "запятая"
+    ";" -> "разделитель"
+    "∅" -> "нет корней"
+    "C" -> "очистить"
+    else -> key
 }
 
 @Composable
@@ -669,11 +811,14 @@ private fun SegmentedStepBar(total: Int, currentIndex: Int, modifier: Modifier =
 @Composable
 private fun VerdictPanel(
     verdict: TaskVerdict,
+    attemptNo: Int,
     task: GeneratedTask,
     showHint: Boolean,
     showFullSteps: Boolean,
     onToggleHint: () -> Unit,
     onToggleSteps: () -> Unit,
+    onRetry: () -> Unit,
+    onRevealSolution: () -> Unit,
     aiReady: Boolean,
     aiBusy: Boolean,
     aiExplanation: String?,
@@ -684,11 +829,13 @@ private fun VerdictPanel(
 ) {
     val bg = when (verdict) {
         TaskVerdict.Correct -> Brand.OkSoft
+        is TaskVerdict.TryAgain -> if (verdict.mc != null) Brand.ErrorSoft else Brand.TheorySoft
         is TaskVerdict.MisconceptionFound -> Brand.ErrorSoft
         is TaskVerdict.Wrong -> Brand.TheorySoft
     }
     val meaningColor = when (verdict) {
         TaskVerdict.Correct -> Brand.Ok
+        is TaskVerdict.TryAgain -> if (verdict.mc != null) Brand.Error else Brand.Theory
         is TaskVerdict.MisconceptionFound -> Brand.Error
         is TaskVerdict.Wrong -> Brand.Theory
     }
@@ -697,10 +844,13 @@ private fun VerdictPanel(
         else -> R.drawable.ic_bulb
     }
     val title = when (verdict) {
-        TaskVerdict.Correct -> "Верно!"
+        TaskVerdict.Correct -> if (attemptNo == 1) "Верно со второй попытки" else "Верно!"
+        is TaskVerdict.TryAgain -> verdict.mc?.title ?: "Пока неверно"
         is TaskVerdict.MisconceptionFound -> verdict.mc.title
         is TaskVerdict.Wrong -> if (verdict.gaveUp) "Разберём решение" else "Неверно"
     }
+    val showFoundLabel = verdict is TaskVerdict.MisconceptionFound ||
+        (verdict is TaskVerdict.TryAgain && verdict.mc != null)
 
     Column(
         modifier = Modifier
@@ -724,10 +874,10 @@ private fun VerdictPanel(
                     .background(meaningColor),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(painterResource(iconRes), contentDescription = null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(20.dp))
+                Icon(painterResource(iconRes), contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (verdict is TaskVerdict.MisconceptionFound) {
+                if (showFoundLabel) {
                     Text("Нашли причину ошибки", style = MaterialTheme.typography.labelSmall, color = meaningColor)
                 }
                 Text(
@@ -738,7 +888,7 @@ private fun VerdictPanel(
             }
         }
 
-        // Прокручиваемая часть объяснения и шагов (не выше ~55% экрана)
+        // Прокручиваемая часть объяснения и шагов
         Column(
             Modifier
                 .fillMaxWidth()
@@ -746,74 +896,104 @@ private fun VerdictPanel(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (verdict is TaskVerdict.MisconceptionFound) {
-                Text(verdict.mc.explanation, style = MaterialTheme.typography.bodyMedium)
-            }
-            if (verdict !is TaskVerdict.Correct) {
-                Text(
-                    "Правильный ответ: ${task.answer.canonicalText()}",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                )
-            }
-
-            val showHintBtn = verdict is TaskVerdict.Wrong && !verdict.gaveUp && !showHint && !showFullSteps && task.steps.isNotEmpty()
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (showHintBtn) {
-                    SoftButton("Подсказка", Modifier.weight(1f), icon = R.drawable.ic_bulb, onClick = onToggleHint)
-                }
-                SoftButton(
-                    text = when {
-                        showFullSteps -> "Скрыть решение"
-                        showHintBtn -> "Решение"
-                        else -> "Показать решение"
-                    },
-                    modifier = Modifier.weight(1f),
-                    onClick = onToggleSteps,
-                )
-            }
-
-            AnimatedVisibility(visible = showHint && !showFullSteps && task.steps.isNotEmpty()) {
-                Text("Подсказка: ${task.steps.first()}", style = MaterialTheme.typography.bodyMedium)
-            }
-
-            AnimatedVisibility(visible = showFullSteps) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HorizontalDivider(color = meaningColor.copy(alpha = 0.2f))
-                    task.steps.forEachIndexed { idx, step ->
-                        Text("${idx + 1}. $step", style = MaterialTheme.typography.bodyMedium)
+            when (verdict) {
+                is TaskVerdict.TryAgain -> {
+                    Text(
+                        verdict.mc?.explanation ?: "Проверь знаки и порядок действий — ошибка где-то в вычислениях.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (!showHint && task.steps.isNotEmpty()) {
+                        SoftButton("Подсказка", Modifier.fillMaxWidth(), icon = R.drawable.ic_bulb, onClick = onToggleHint)
+                    }
+                    AnimatedVisibility(visible = showHint && task.steps.isNotEmpty()) {
+                        MathText("Подсказка: ${task.steps.first()}", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-            }
+                else -> {
+                    if (verdict is TaskVerdict.MisconceptionFound) {
+                        Text(verdict.mc.explanation, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (verdict !is TaskVerdict.Correct) {
+                        MathText(
+                            "Правильный ответ: ${task.answer.canonicalText()}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    }
 
-            if (aiReady && verdict !is TaskVerdict.Correct) {
-                if (aiExplanation == null && !aiBusy) {
-                    SoftButton("Объяснить подробнее (ИИ)", Modifier.fillMaxWidth(), icon = R.drawable.ic_sparkle, onClick = onAskAi)
-                }
-                if (aiBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                aiError?.let { Text(it, color = Brand.Error, style = MaterialTheme.typography.bodySmall) }
-                aiExplanation?.let { exp ->
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Brand.Glass)
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text("Объяснение наставника", style = MaterialTheme.typography.labelLarge, color = Brand.Accent)
-                        Text(exp, style = MaterialTheme.typography.bodyMedium)
+                    val showHintBtn = verdict is TaskVerdict.Wrong && !verdict.gaveUp && !showHint && !showFullSteps && task.steps.isNotEmpty()
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (showHintBtn) {
+                            SoftButton("Подсказка", Modifier.weight(1f), icon = R.drawable.ic_bulb, onClick = onToggleHint)
+                        }
+                        SoftButton(
+                            text = when {
+                                showFullSteps -> "Скрыть решение"
+                                showHintBtn -> "Решение"
+                                else -> "Показать решение"
+                            },
+                            modifier = Modifier.weight(1f),
+                            onClick = onToggleSteps,
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showHint && !showFullSteps && task.steps.isNotEmpty()) {
+                        MathText("Подсказка: ${task.steps.first()}", style = MaterialTheme.typography.bodyMedium)
+                    }
+
+                    AnimatedVisibility(visible = showFullSteps) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            HorizontalDivider(color = meaningColor.copy(alpha = 0.2f))
+                            task.steps.forEachIndexed { idx, step ->
+                                MathText("${idx + 1}. $step", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+
+                    if (aiReady && verdict !is TaskVerdict.Correct) {
+                        if (aiExplanation == null && !aiBusy) {
+                            SoftButton("Объяснить подробнее (ИИ)", Modifier.fillMaxWidth(), icon = R.drawable.ic_sparkle, onClick = onAskAi)
+                        }
+                        if (aiBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        aiError?.let { Text(it, color = Brand.Error, style = MaterialTheme.typography.bodySmall) }
+                        aiExplanation?.let { exp ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Brand.Glass)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text("Объяснение наставника", style = MaterialTheme.typography.labelLarge, color = Brand.Accent)
+                                Text(exp, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
                     }
                 }
             }
         }
 
-        InkButton(
-            text = if (isLast) "Завершить" else "Дальше",
-            modifier = Modifier.fillMaxWidth(),
-            icon = R.drawable.ic_arrow,
-            color = meaningColor,
-            onClick = onNext,
-        )
+        if (verdict is TaskVerdict.TryAgain) {
+            InkButton(
+                text = "Исправить ответ",
+                modifier = Modifier.fillMaxWidth(),
+                color = Brand.Accent,
+                onClick = onRetry,
+            )
+            SoftButton(
+                text = "Показать ответ и решение",
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onRevealSolution,
+            )
+        } else {
+            InkButton(
+                text = if (isLast) "Завершить" else "Дальше",
+                modifier = Modifier.fillMaxWidth(),
+                icon = R.drawable.ic_arrow,
+                color = meaningColor,
+                onClick = onNext,
+            )
+        }
     }
 }
 
@@ -822,6 +1002,7 @@ private fun SessionSummaryScreen(
     records: List<SessionRecord>,
     onHome: () -> Unit,
     onMap: () -> Unit,
+    onPracticeTopic: (String) -> Unit,
     onAgain: () -> Unit,
 ) {
     val total = records.size
@@ -838,6 +1019,14 @@ private fun SessionSummaryScreen(
         .associateBy { it.topicId }
         .values
         .toList()
+    val weakestErrorTopic = records
+        .filter { !it.correct }
+        .groupingBy { it.topicId }
+        .eachCount()
+        .entries
+        .sortedByDescending { it.value }
+        .mapNotNull { Curriculum.get(it.key) }
+        .firstOrNull { it.generators.isNotEmpty() }
 
     Box(Modifier.fillMaxSize().paperBackdrop(), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -942,6 +1131,14 @@ private fun SessionSummaryScreen(
 
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 InkButton("На главную", Modifier.fillMaxWidth(), icon = R.drawable.ic_home, onClick = onHome)
+                if (weakestErrorTopic != null) {
+                    SoftButton(
+                        text = "Закрепить: ${weakestErrorTopic.title}",
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = R.drawable.ic_target,
+                        onClick = { onPracticeTopic(weakestErrorTopic.id) },
+                    )
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SoftButton("Карта знаний", Modifier.weight(1f), icon = R.drawable.ic_chart, onClick = onMap)
                     SoftButton("Ещё раз", Modifier.weight(1f), icon = R.drawable.ic_refresh, onClick = onAgain)
