@@ -1,8 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
-    <shortcut android:shortcutId="start" android:enabled="true" android:icon="@drawable/shortcut_start" android:shortcutShortLabel="@string/shortcut_start">
-        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.nastavnik.mass" android:targetClass="app.nastavnik.ui.MainActivity">
-            <extra android:name="screen" android:value="start" />
+    <shortcut
+        android:shortcutId="practice"
+        android:enabled="true"
+        android:icon="@drawable/shortcut_review"
+        android:shortcutShortLabel="@string/shortcut_practice">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.nastavnik.mass"
+            android:targetClass="app.nastavnik.ui.MainActivity">
+            <extra android:name="screen" android:value="practice" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="map"
+        android:enabled="true"
+        android:icon="@drawable/shortcut_progress"
+        android:shortcutShortLabel="@string/shortcut_map">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.nastavnik.mass"
+            android:targetClass="app.nastavnik.ui.MainActivity">
+            <extra android:name="screen" android:value="map" />
         </intent>
     </shortcut>
 </shortcuts>

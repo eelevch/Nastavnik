@@ -420,8 +420,11 @@ class MainActivity : ComponentActivity() {
             SCREEN_SCHEDULE -> { tabletTab = TabletTab.SCHEDULE; return SCREEN_HOME }
         }
         intent.getLongExtra(EXTRA_NOTEBOOK, 0L).takeIf { it != 0L }?.let { notebookId = it }
+        if (BuildConfig.MASS && !app.settings.profileDone() && (s == SCREEN_PRACTICE || s == SCREEN_MAP)) {
+            return SCREEN_PROFILE
+        }
         if (s == ACTION_START_MENTOR) {
-            if (Permissions.overlay(this)) {
+            if (!BuildConfig.MASS && Permissions.overlay(this)) {
                 BubbleService.start(this)
                 moveTaskToBack(true)
             }
