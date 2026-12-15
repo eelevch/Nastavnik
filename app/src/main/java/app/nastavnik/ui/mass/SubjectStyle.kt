@@ -70,4 +70,16 @@ object SubjectStyle {
         SchoolSubject.OBZR -> "ОБЗР"
         SchoolSubject.OTHER -> "№"
     }
+
+    /** Полное, но лаконичное название предмета для книжной полки (без рваных сокращений с точкой). */
+    fun shelfTitle(subject: SchoolSubject): String = when (subject) {
+        SchoolSubject.PROBABILITY -> "Вероятность"
+        SchoolSubject.RUSSIAN -> "Русский язык"
+        SchoolSubject.LIT_READING -> "Чтение"
+        SchoolSubject.ENGLISH -> "Английский"
+        SchoolSubject.WORLD -> "Окружающий мир"
+        SchoolSubject.TECH -> "Технология"
+        SchoolSubject.OTHER -> "Другое"
+        else -> subject.title
+    }
 }

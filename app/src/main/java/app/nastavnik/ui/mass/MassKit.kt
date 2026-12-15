@@ -1,10 +1,14 @@
 package app.nastavnik.ui.mass
 
+import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,45 +17,86 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.nastavnik.R
 import app.nastavnik.ui.Brand
 
-/** Вкладки нижней навигации массовой редакции. */
 enum class MassTab(val label: String, val icon: Int) {
     STUDY("Учёба", R.drawable.ic_book),
     NOTEBOOKS("Тетради", R.drawable.ic_notebook),
@@ -59,8 +104,8 @@ enum class MassTab(val label: String, val icon: Int) {
 }
 
 /**
- * Изолированная цветовая система массовой редакции (не изменяет общие `Brand` / `Palettes` Сириуса).
- * Чистый белый фон (или глубокий `#131F24` в тёмной теме), сочные акценты и тактильные 3D-границы.
+ * Изолированная семантическая цветовая палитра массовой редакции v2 — «Тихая полка».
+ * Не изменяет общие `Brand` / `Palettes` Сириуса. Все текстовые пары проходят WCAG AA ≥ 4.5:1.
  */
 @Immutable
 data class MassPalette(
@@ -68,253 +113,495 @@ data class MassPalette(
     val bg: Color,
     val surface: Color,
     val surfaceAlt: Color,
-    val border: Color,
-    val borderEdge: Color,
+    val line: Color,
+    val lineStrong: Color,
     val ink: Color,
     val inkSoft: Color,
-    val green: Color,
-    val greenEdge: Color,
-    val greenSoft: Color,
-    val blue: Color,
-    val blueEdge: Color,
-    val blueSoft: Color,
-    val orange: Color,
-    val orangeEdge: Color,
-    val orangeSoft: Color,
-    val purple: Color,
-    val purpleEdge: Color,
-    val red: Color,
-    val redEdge: Color,
-    val redSoft: Color,
-    val teal: Color,
-    val tealEdge: Color,
-) {
-    val greenText: Color get() = if (dark) green else greenEdge
-    val blueText: Color get() = if (dark) blue else blueEdge
-    val orangeText: Color get() = if (dark) orange else orangeEdge
-}
+    val inkMuted: Color,
+    val accent: Color,
+    val onAccent: Color,
+    val accentSoft: Color,
+    val accentText: Color,
+    val success: Color,
+    val successSoft: Color,
+    val warning: Color,
+    val warningSoft: Color,
+    val danger: Color,
+    val dangerSoft: Color,
+    val focus: Color,
+)
 
-private val LightMassPalette = MassPalette(
+internal val LightMassPalette = MassPalette(
     dark = false,
-    bg = Color(0xFFFFFFFF),
-    surface = Color(0xFFFFFFFF),
-    surfaceAlt = Color(0xFFF6F7F9),
-    border = Color(0xFFE5E7EB),
-    borderEdge = Color(0xFFD1D5DB),
-    ink = Color(0xFF1F2937),
-    inkSoft = Color(0xFF6B7280),
-    green = Color(0xFF58CC02),
-    greenEdge = Color(0xFF46A302),
-    greenSoft = Color(0xFFEAF9DE),
-    blue = Color(0xFF1CB0F6),
-    blueEdge = Color(0xFF1899D6),
-    blueSoft = Color(0xFFE4F6FF),
-    orange = Color(0xFFFF9600),
-    orangeEdge = Color(0xFFD97D00),
-    orangeSoft = Color(0xFFFFF3DF),
-    purple = Color(0xFFCE82FF),
-    purpleEdge = Color(0xFFA560D4),
-    red = Color(0xFFFF4B4B),
-    redEdge = Color(0xFFD93636),
-    redSoft = Color(0xFFFFEAEA),
-    teal = Color(0xFF00CD9C),
-    tealEdge = Color(0xFF00A880),
+    bg = Color(MassTokens.Light.bg),
+    surface = Color(MassTokens.Light.surface),
+    surfaceAlt = Color(MassTokens.Light.surfaceAlt),
+    line = Color(MassTokens.Light.line),
+    lineStrong = Color(MassTokens.Light.lineStrong),
+    ink = Color(MassTokens.Light.ink),
+    inkSoft = Color(MassTokens.Light.inkSoft),
+    inkMuted = Color(MassTokens.Light.inkMuted),
+    accent = Color(MassTokens.Light.accent),
+    onAccent = Color(MassTokens.Light.onAccent),
+    accentSoft = Color(MassTokens.Light.accentSoft),
+    accentText = Color(MassTokens.Light.accentText),
+    success = Color(MassTokens.Light.success),
+    successSoft = Color(MassTokens.Light.successSoft),
+    warning = Color(MassTokens.Light.warning),
+    warningSoft = Color(MassTokens.Light.warningSoft),
+    danger = Color(MassTokens.Light.danger),
+    dangerSoft = Color(MassTokens.Light.dangerSoft),
+    focus = Color(MassTokens.Light.focus),
 )
 
-private val DarkMassPalette = MassPalette(
+internal val DarkMassPalette = MassPalette(
     dark = true,
-    bg = Color(0xFF131F24),
-    surface = Color(0xFF1C2D35),
-    surfaceAlt = Color(0xFF17262D),
-    border = Color(0xFF2D4550),
-    borderEdge = Color(0xFF0C1519),
-    ink = Color(0xFFF3F6F8),
-    inkSoft = Color(0xFF9FB4BF),
-    green = Color(0xFF58CC02),
-    greenEdge = Color(0xFF3E8E02),
-    greenSoft = Color(0xFF1D3620),
-    blue = Color(0xFF1CB0F6),
-    blueEdge = Color(0xFF127FB5),
-    blueSoft = Color(0xFF143345),
-    orange = Color(0xFFFFA51F),
-    orangeEdge = Color(0xFFC97300),
-    orangeSoft = Color(0xFF382A14),
-    purple = Color(0xFFCE82FF),
-    purpleEdge = Color(0xFF924CC4),
-    red = Color(0xFFFF5C5C),
-    redEdge = Color(0xFFC93232),
-    redSoft = Color(0xFF3C1E22),
-    teal = Color(0xFF00CD9C),
-    tealEdge = Color(0xFF008F6D),
+    bg = Color(MassTokens.Dark.bg),
+    surface = Color(MassTokens.Dark.surface),
+    surfaceAlt = Color(MassTokens.Dark.surfaceAlt),
+    line = Color(MassTokens.Dark.line),
+    lineStrong = Color(MassTokens.Dark.lineStrong),
+    ink = Color(MassTokens.Dark.ink),
+    inkSoft = Color(MassTokens.Dark.inkSoft),
+    inkMuted = Color(MassTokens.Dark.inkMuted),
+    accent = Color(MassTokens.Dark.accent),
+    onAccent = Color(MassTokens.Dark.onAccent),
+    accentSoft = Color(MassTokens.Dark.accentSoft),
+    accentText = Color(MassTokens.Dark.accentText),
+    success = Color(MassTokens.Dark.success),
+    successSoft = Color(MassTokens.Dark.successSoft),
+    warning = Color(MassTokens.Dark.warning),
+    warningSoft = Color(MassTokens.Dark.warningSoft),
+    danger = Color(MassTokens.Dark.danger),
+    dangerSoft = Color(MassTokens.Dark.dangerSoft),
+    focus = Color(MassTokens.Dark.focus),
 )
+
+val LocalMassPalette = staticCompositionLocalOf<MassPalette?> { null }
 
 object MassColors {
     val current: MassPalette
-        @Composable get() = if (Brand.dark) DarkMassPalette else LightMassPalette
+        @Composable get() = LocalMassPalette.current ?: if (Brand.dark) DarkMassPalette else LightMassPalette
 }
 
-/** Затемнение цвета на ~22% для нижней тактильной грани 3D-кнопок и обложек. */
-fun darkenEdge(color: Color, factor: Float = 0.78f): Color = Color(
+val MassFontFamily = FontFamily(
+    Font(R.font.onest_regular, FontWeight.Normal),
+    Font(R.font.onest_medium, FontWeight.Medium),
+    Font(R.font.onest_semibold, FontWeight.SemiBold),
+    Font(R.font.onest_bold, FontWeight.Bold),
+)
+
+fun massTypography(scale: Float = 1f): Typography {
+    val k = scale.coerceIn(0.85f, 1.25f)
+    return Typography(
+        displaySmall = TextStyle(
+            fontFamily = MassFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (30f * k).sp,
+            lineHeight = (36f * k).sp,
+            letterSpacing = (-0.3f).sp,
+        ),
+        headlineMedium = TextStyle(
+            fontFamily = MassFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (26f * k).sp,
+            lineHeight = (32f * k).sp,
+            letterSpacing = (-0.2f).sp,
+        ),
+        headlineSmall = TextStyle(
+            fontFamily = MassFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (22f * k).sp,
+            lineHeight = (28f * k).sp,
+        ),
+        titleLarge = TextStyle(
+            fontFamily = MassFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (22f * k).sp,
+            lineHeight = (28f * k).sp,
+        ),
+        titleMedium = TextStyle(
+            fontFamily = MassFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (17f * k).sp,
+            lineHeight = (24f * k).sp,
+        ),
+        titleSmall = TextStyle(
+            fontFamily = MassFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (15f * k).sp,
+            lineHeight = (20f * k).sp,
+        ),
+        bodyLarge = TextStyle(
+            fontFamily = MassFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = (16f * k).sp,
+            lineHeight = (24f * k).sp,
+        ),
+        bodyMedium = TextStyle(
+            fontFamily = MassFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = (15f * k).sp,
+            lineHeight = (22f * k).sp,
+        ),
+        bodySmall = TextStyle(
+            fontFamily = MassFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = (13f * k).sp,
+            lineHeight = (18f * k).sp,
+        ),
+        labelLarge = TextStyle(
+            fontFamily = MassFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (15f * k).sp,
+            lineHeight = (20f * k).sp,
+        ),
+        labelMedium = TextStyle(
+            fontFamily = MassFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = (13f * k).sp,
+            lineHeight = (18f * k).sp,
+        ),
+        labelSmall = TextStyle(
+            fontFamily = MassFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = (12f * k).sp,
+            lineHeight = (16f * k).sp,
+        ),
+    )
+}
+
+private val MassShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(24.dp),
+)
+
+private fun massColorScheme(p: MassPalette) = if (p.dark) {
+    darkColorScheme(
+        primary = p.accent,
+        onPrimary = p.onAccent,
+        primaryContainer = p.accentSoft,
+        onPrimaryContainer = p.accentText,
+        secondary = p.accentText,
+        onSecondary = p.onAccent,
+        secondaryContainer = p.surfaceAlt,
+        onSecondaryContainer = p.ink,
+        background = p.bg,
+        onBackground = p.ink,
+        surface = p.surface,
+        onSurface = p.ink,
+        surfaceVariant = p.surfaceAlt,
+        onSurfaceVariant = p.inkSoft,
+        surfaceContainer = p.surface,
+        surfaceContainerHigh = p.surface,
+        surfaceContainerLow = p.surfaceAlt,
+        outline = p.lineStrong,
+        outlineVariant = p.line,
+        error = p.danger,
+        onError = p.onAccent,
+        errorContainer = p.dangerSoft,
+        onErrorContainer = p.danger,
+    )
+} else {
+    lightColorScheme(
+        primary = p.accent,
+        onPrimary = p.onAccent,
+        primaryContainer = p.accentSoft,
+        onPrimaryContainer = p.accentText,
+        secondary = p.accentText,
+        onSecondary = p.onAccent,
+        secondaryContainer = p.surfaceAlt,
+        onSecondaryContainer = p.ink,
+        background = p.bg,
+        onBackground = p.ink,
+        surface = p.surface,
+        onSurface = p.ink,
+        surfaceVariant = p.surfaceAlt,
+        onSurfaceVariant = p.inkSoft,
+        surfaceContainer = p.surface,
+        surfaceContainerHigh = p.surface,
+        surfaceContainerLow = p.surfaceAlt,
+        outline = p.lineStrong,
+        outlineVariant = p.line,
+        error = p.danger,
+        onError = p.onAccent,
+        errorContainer = p.dangerSoft,
+        onErrorContainer = p.danger,
+    )
+}
+
+/**
+ * Обёртка темы массовой редакции: применяет семантическую палитру «Тихая полка» и типографику Onest
+ * ко всем экранам, диалогам, меню, полям ввода и шитам Material 3 внутри `MassRoot`.
+ */
+@Composable
+fun MassTheme(
+    dark: Boolean = Brand.dark,
+    textScale: Float = 1f,
+    content: @Composable () -> Unit,
+) {
+    val palette = if (dark) DarkMassPalette else LightMassPalette
+    val scheme = remember(palette) { massColorScheme(palette) }
+    val typography = remember(textScale) { massTypography(textScale) }
+    CompositionLocalProvider(LocalMassPalette provides palette) {
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = typography,
+            shapes = MassShapes,
+            content = content,
+        )
+    }
+}
+
+fun darkenEdge(color: Color, factor: Float = 0.82f): Color = Color(
     red = (color.red * factor).coerceIn(0f, 1f),
     green = (color.green * factor).coerceIn(0f, 1f),
     blue = (color.blue * factor).coerceIn(0f, 1f),
     alpha = color.alpha,
 )
 
-enum class ChunkyStyle { Filled, Outline }
+enum class MassButtonKind { Primary, Secondary, Outline, Text, Danger }
+enum class MassButtonSize { Large, Medium }
 
 /**
- * Тактильная кнопка в ярком игровом стиле: скругление 16.dp и нижняя грань 4.dp,
- * которая ощутимо «прожимается» вниз при нажатии.
+ * Кнопка дизайн-системы «Тихая полка»: скругление 14.dp, ripple, зона нажатия ≥ 48.dp, до 2 строк без обрезки.
  */
 @Composable
-fun ChunkyButton(
+fun MassButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    style: ChunkyStyle = ChunkyStyle.Filled,
-    color: Color? = null,
-    edgeColor: Color? = null,
-    textColor: Color? = null,
+    kind: MassButtonKind = MassButtonKind.Primary,
+    size: MassButtonSize = MassButtonSize.Large,
     icon: Int? = null,
     enabled: Boolean = true,
-    minHeight: Dp = 54.dp,
 ) {
     val mc = MassColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-
-    val faceColor = when (style) {
-        ChunkyStyle.Filled -> color ?: mc.green
-        ChunkyStyle.Outline -> mc.surface
-    }
-    val lipColor = when (style) {
-        ChunkyStyle.Filled -> edgeColor ?: color?.let { darkenEdge(it) } ?: mc.greenEdge
-        ChunkyStyle.Outline -> edgeColor ?: mc.borderEdge
-    }
-    val strokeColor = when (style) {
-        ChunkyStyle.Filled -> Color.Transparent
-        ChunkyStyle.Outline -> color ?: mc.border
-    }
-    val labelColor = when (style) {
-        ChunkyStyle.Filled -> textColor ?: Color.White
-        ChunkyStyle.Outline -> textColor ?: color ?: mc.ink
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(14.dp)
+    val minHeight = when (size) {
+        MassButtonSize.Large -> 52.dp
+        MassButtonSize.Medium -> 44.dp
     }
 
-    val shape = RoundedCornerShape(16.dp)
-    val lipHeight = if (pressed && enabled) 1.dp else 4.dp
-    val topShift = if (pressed && enabled) 3.dp else 0.dp
+    val bg = when (kind) {
+        MassButtonKind.Primary -> mc.accent
+        MassButtonKind.Secondary -> mc.accentSoft
+        MassButtonKind.Outline -> mc.surface
+        MassButtonKind.Text -> Color.Transparent
+        MassButtonKind.Danger -> mc.dangerSoft
+    }
+    val fg = when (kind) {
+        MassButtonKind.Primary -> mc.onAccent
+        MassButtonKind.Secondary -> mc.accentText
+        MassButtonKind.Outline -> mc.ink
+        MassButtonKind.Text -> mc.accentText
+        MassButtonKind.Danger -> mc.danger
+    }
+    val borderColor = when (kind) {
+        MassButtonKind.Outline -> mc.lineStrong
+        MassButtonKind.Danger -> mc.danger.copy(alpha = 0.35f)
+        else -> Color.Transparent
+    }
 
-    Box(
+    Row(
         modifier = modifier
-            .alpha(if (enabled) 1f else 0.48f)
-            .padding(top = topShift)
+            .minimumInteractiveComponentSize()
+            .heightIn(min = minHeight)
+            .alpha(if (enabled) 1f else 0.45f)
             .clip(shape)
-            .background(lipColor)
+            .background(bg)
+            .then(if (borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, shape) else Modifier)
             .clickable(
                 enabled = enabled,
-                interactionSource = interactionSource,
-                indication = null,
+                interactionSource = interaction,
+                indication = ripple(),
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(bottom = lipHeight),
+            .padding(
+                horizontal = if (kind == MassButtonKind.Text) 12.dp else 16.dp,
+                vertical = 10.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = minHeight - 4.dp)
-                .clip(shape)
-                .background(faceColor)
-                .then(
-                    if (style == ChunkyStyle.Outline) Modifier.border(2.dp, strokeColor, shape)
-                    else Modifier,
-                )
-                .padding(horizontal = if (minHeight <= 48.dp) 12.dp else 18.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-        ) {
-            if (icon != null) {
-                Icon(
-                    painter = painterResource(icon),
-                    contentDescription = null,
-                    tint = labelColor,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = labelColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        if (icon != null) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(18.dp),
             )
         }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = fg,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
 /**
- * Тактильная карточка с обводкой 2.dp и мягкой 3D-гранью снизу (4.dp).
+ * Спокойная бумажная карточка без тени: скругление 16.dp, тонкая линия `1.dp` и ripple при нажатии.
  */
 @Composable
-fun ChunkyCard(
+fun MassCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     backgroundColor: Color? = null,
     borderColor: Color? = null,
-    edgeColor: Color? = null,
-    cornerRadius: Dp = 20.dp,
+    cornerRadius: Dp = 16.dp,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val mc = MassColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val interactive = onClick != null
-
-    val face = backgroundColor ?: mc.surface
-    val border = borderColor ?: mc.border
-    val lip = edgeColor ?: mc.borderEdge
     val shape = RoundedCornerShape(cornerRadius)
-    val lipHeight = if (interactive && pressed) 1.dp else 4.dp
-    val topShift = if (interactive && pressed) 3.dp else 0.dp
+    val bg = backgroundColor ?: mc.surface
+    val stroke = borderColor ?: mc.line
+    val interaction = remember { MutableInteractionSource() }
 
-    Box(
+    Column(
         modifier = modifier
-            .padding(top = topShift)
+            .fillMaxWidth()
             .clip(shape)
-            .background(lip)
+            .background(bg)
+            .border(1.dp, stroke, shape)
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = onClick,
-                    )
+                    Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = ripple(),
+                            role = Role.Button,
+                            onClick = onClick,
+                        )
                 } else {
                     Modifier
                 },
             )
-            .padding(bottom = lipHeight),
+            .padding(contentPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(face)
-                .border(2.dp, border, shape)
-                .padding(contentPadding),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            CompositionLocalProvider(LocalContentColor provides mc.ink) {
-                content()
-            }
+        CompositionLocalProvider(LocalContentColor provides mc.ink) {
+            content()
         }
     }
 }
 
-/** Компактная тактильная кнопка-иконка (назад, меню `⋯`, камера). */
+/**
+ * Универсальная строка действия или списка (≥ 56.dp): круглая подложка иконки 40.dp, заголовок, подзаголовок и шеврон.
+ */
+@Composable
+fun MassListRow(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    icon: Int? = null,
+    iconTint: Color? = null,
+    iconBg: Color? = null,
+    badgeText: String? = null,
+    badgeBg: Color? = null,
+    badgeFg: Color? = null,
+    showChevron: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val mc = MassColors.current
+    val shape = RoundedCornerShape(16.dp)
+    val interaction = remember { MutableInteractionSource() }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(shape)
+            .background(mc.surface)
+            .border(1.dp, mc.line, shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .semantics(mergeDescendants = true) {}
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (icon != null) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(iconBg ?: mc.surfaceAlt),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = null,
+                    tint = iconTint ?: mc.accentText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = mc.ink,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = mc.inkSoft,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (!badgeText.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(badgeBg ?: mc.accentSoft)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = badgeFg ?: mc.accentText,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (trailing != null) {
+            trailing()
+        } else if (showChevron) {
+            Icon(
+                painter = painterResource(R.drawable.ic_chevron),
+                contentDescription = null,
+                tint = mc.inkMuted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/** Кнопка-иконка с гарантированной зоной нажатия ≥ 48.dp и ripple. */
 @Composable
 fun MassIconButton(
     icon: Int,
@@ -322,51 +609,43 @@ fun MassIconButton(
     modifier: Modifier = Modifier,
     tint: Color? = null,
     backgroundColor: Color? = null,
-    size: Dp = 44.dp,
+    bordered: Boolean = true,
+    size: Dp = 48.dp,
     onClick: () -> Unit,
 ) {
     val mc = MassColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val shape = RoundedCornerShape(14.dp)
-    val face = backgroundColor ?: mc.surface
-    val lip = if (backgroundColor != null) darkenEdge(backgroundColor) else mc.borderEdge
-    val lipH = if (pressed) 1.dp else 3.dp
-    val shift = if (pressed) 2.dp else 0.dp
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(12.dp)
+    val bg = backgroundColor ?: mc.surface
 
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .size(size)
-            .padding(top = shift)
             .clip(shape)
-            .background(lip)
+            .background(bg)
+            .then(
+                if (bordered && backgroundColor == null) Modifier.border(1.dp, mc.line, shape)
+                else Modifier,
+            )
             .clickable(
-                interactionSource = interactionSource,
-                indication = null,
+                interactionSource = interaction,
+                indication = ripple(),
                 role = Role.Button,
                 onClick = onClick,
-            )
-            .padding(bottom = lipH),
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(shape)
-                .background(face)
-                .border(2.dp, if (backgroundColor != null) Color.Transparent else mc.border, shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(icon),
-                contentDescription = contentDescription,
-                tint = tint ?: mc.ink,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = contentDescription,
+            tint = tint ?: mc.ink,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
-/** Чистая верхняя шапка экранов массовой редакции. */
+/** Верхняя панель экрана: кнопка «Назад» 48.dp, заголовок `titleLarge` до 2 строк и действия справа. */
 @Composable
 fun MassTopBar(
     title: String,
@@ -384,22 +663,26 @@ fun MassTopBar(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (onBack != null) {
-            MassIconButton(R.drawable.ic_arrow_back, "Назад", onClick = onBack)
+            MassIconButton(
+                icon = R.drawable.ic_arrow_back,
+                contentDescription = "Назад",
+                onClick = onBack,
+            )
         }
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                style = MaterialTheme.typography.titleLarge,
                 color = mc.ink,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = mc.inkSoft,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -408,14 +691,15 @@ fun MassTopBar(
     }
 }
 
-/** Базовый чистый контейнер массовых экранов: без размытых пятен, с единым макс. столбцом 840.dp. */
+/** Базовый контейнер экранов массовой редакции: поля 20.dp, центровка maxWidth = 720.dp на планшете. */
 @Composable
 fun MassScaffold(
     modifier: Modifier = Modifier,
     scrollable: Boolean = true,
+    maxContentWidth: Dp = 720.dp,
     topBar: (@Composable () -> Unit)? = null,
     bottomBar: (@Composable () -> Unit)? = null,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val mc = MassColors.current
@@ -424,13 +708,14 @@ fun MassScaffold(
             modifier = modifier
                 .fillMaxSize()
                 .background(mc.bg)
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                .imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (topBar != null) {
                 Box(
                     modifier = Modifier
-                        .widthIn(max = 840.dp)
+                        .widthIn(max = maxContentWidth)
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                 ) {
@@ -439,7 +724,7 @@ fun MassScaffold(
             }
             val bodyModifier = Modifier
                 .weight(1f)
-                .widthIn(max = 840.dp)
+                .widthIn(max = maxContentWidth)
                 .fillMaxWidth()
                 .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(contentPadding)
@@ -461,63 +746,545 @@ fun MassScaffold(
     }
 }
 
-/** Нижняя навигационная панель массовой редакции: ровно 3 вкладки («Учёба · Тетради · Я»). */
+/**
+ * Нижняя панель навигации («Учёба · Тетради · Я») один в один по геометрии и глубокому
+ * прогрессивному размытию с `TabRowBar` редакции «Сириус»: значки и подписи парят без пилюли-подложки
+ * поверх плотного матового размытия контента.
+ */
 @Composable
 fun MassBottomBar(
     current: MassTab,
     onSelect: (MassTab) -> Unit,
     modifier: Modifier = Modifier,
+    contentLayer: GraphicsLayer? = null,
+    rootHeightPx: Int = 0,
 ) {
     val mc = MassColors.current
-    Column(
+    val density = LocalDensity.current
+    var barHeightPx by remember { mutableIntStateOf(0) }
+    val hasBlur = contentLayer != null && rootHeightPx > 0 && barHeightPx > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val fade = Brush.verticalGradient(
+        0.00f to Color.Transparent,
+        0.22f to mc.bg.copy(alpha = if (hasBlur) 0.26f else 0.42f),
+        0.48f to mc.bg.copy(alpha = if (hasBlur) 0.64f else 0.80f),
+        0.76f to mc.bg.copy(alpha = if (hasBlur) 0.88f else 0.96f),
+        1.00f to mc.bg.copy(alpha = if (hasBlur) 0.97f else 1.00f),
+    )
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(mc.surface),
+            .onSizeChanged { barHeightPx = it.height },
     ) {
-        HorizontalDivider(thickness = 2.dp, color = mc.border)
+        if (hasBlur) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.34f to Color.Black,
+                                1f to Color.Black,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+            ) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .clipToBounds()
+                        .graphicsLayer {
+                            val r = with(density) { 36.dp.toPx() }
+                            renderEffect = BlurEffect(r, r, TileMode.Mirror)
+                        }
+                        .drawWithContent {
+                            if (contentLayer.size.width > 0 && contentLayer.size.height > 0) {
+                                translate(top = -(rootHeightPx - barHeightPx).toFloat()) {
+                                    drawLayer(contentLayer)
+                                }
+                            }
+                        },
+                )
+            }
+        }
+        Box(Modifier.matchParentSize().background(fade))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(top = 34.dp)
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
+                .height(64.dp),
         ) {
             MassTab.entries.forEach { tab ->
                 val isSelected = tab == current
-                val tint = if (isSelected) mc.blue else mc.inkSoft
-                val pillShape = RoundedCornerShape(14.dp)
+                val fg by animateColorAsState(
+                    targetValue = if (isSelected) mc.accentText else mc.inkSoft.copy(alpha = 0.72f),
+                    animationSpec = tween(220),
+                    label = "massTabColor",
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (isSelected) 1.08f else 1f,
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 500f),
+                    label = "massTabIconScale",
+                )
+                val interaction = remember { MutableInteractionSource() }
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(pillShape)
-                        .background(if (isSelected) mc.blueSoft else Color.Transparent)
-                        .then(
-                            if (isSelected) Modifier.border(2.dp, mc.blue.copy(alpha = 0.45f), pillShape)
-                            else Modifier,
-                        )
-                        .clickable(role = Role.Tab) { onSelect(tab) }
-                        .semantics { selected = isSelected }
-                        .padding(vertical = 8.dp),
+                        .fillMaxHeight()
+                        .minimumInteractiveComponentSize()
+                        .selectable(
+                            selected = isSelected,
+                            interactionSource = interaction,
+                            indication = null,
+                            role = Role.Tab,
+                            onClick = { onSelect(tab) },
+                        ),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     Icon(
                         painter = painterResource(tab.icon),
-                        contentDescription = tab.label,
-                        tint = tint,
-                        modifier = Modifier.size(22.dp),
+                        contentDescription = null,
+                        tint = fg,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            },
                     )
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                         ),
-                        color = tint,
+                        color = fg,
                         maxLines = 1,
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }
         }
     }
+}
+
+/** Доступный чип выбора (`selectable` + зона нажатия ≥ 48.dp + опциональная цветная точка предмета). */
+@Composable
+fun MassChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    dotColor: Color? = null,
+    icon: Int? = null,
+) {
+    val mc = MassColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(12.dp)
+    val bg = if (selected) mc.accentSoft else mc.surface
+    val border = if (selected) mc.accent else mc.line
+    val fg = if (selected) mc.accentText else mc.ink
+
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(shape)
+                .background(bg)
+                .border(1.dp, border, shape)
+                .selectable(
+                    selected = selected,
+                    interactionSource = interaction,
+                    indication = ripple(),
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                )
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
+            if (dotColor != null) {
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
+                )
+            }
+            if (icon != null) {
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = fg,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Заголовок секции с кнопкой действия ≥ 48.dp строго по правому краю. */
+@Composable
+fun MassSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    badge: String? = null,
+    actionText: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val mc = MassColors.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = mc.ink,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (!badge.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(mc.surfaceAlt)
+                        .border(1.dp, mc.line, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = mc.inkSoft,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        if (!actionText.isNullOrBlank() && onAction != null) {
+            val interaction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = ripple(),
+                        role = Role.Button,
+                        onClick = onAction,
+                    )
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = actionText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = mc.accentText,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** Спокойное пустое состояние с иконкой, пояснением и опциональным действием. */
+@Composable
+fun MassEmptyState(
+    icon: Int,
+    title: String,
+    body: String,
+    modifier: Modifier = Modifier,
+    actionText: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val mc = MassColors.current
+    MassCard(
+        modifier = modifier,
+        backgroundColor = mc.surface,
+        contentPadding = PaddingValues(24.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(mc.surfaceAlt),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = null,
+                    tint = mc.inkSoft,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = mc.ink,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = mc.inkSoft,
+                textAlign = TextAlign.Center,
+            )
+            if (!actionText.isNullOrBlank() && onAction != null) {
+                Spacer(Modifier.height(4.dp))
+                MassButton(
+                    text = actionText,
+                    onClick = onAction,
+                    kind = MassButtonKind.Primary,
+                    size = MassButtonSize.Medium,
+                )
+            }
+        }
+    }
+}
+
+/** Блок ошибки на русском языке с кнопкой «Повторить» ≥ 48.dp. */
+@Composable
+fun MassErrorBox(
+    message: String,
+    modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null,
+) {
+    val mc = MassColors.current
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(mc.dangerSoft)
+            .border(1.dp, mc.danger.copy(alpha = 0.30f), shape)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = mc.danger,
+            modifier = Modifier.weight(1f),
+        )
+        if (onRetry != null) {
+            MassButton(
+                text = "Повторить",
+                onClick = onRetry,
+                kind = MassButtonKind.Outline,
+                size = MassButtonSize.Medium,
+            )
+        }
+    }
+}
+
+/** Статичный блок скелетона без анимации мерцания — не нагружает недорогие телефоны. */
+@Composable
+fun MassSkeleton(
+    modifier: Modifier = Modifier,
+    height: Dp = 64.dp,
+    cornerRadius: Dp = 14.dp,
+) {
+    val mc = MassColors.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(mc.surfaceAlt),
+    )
+}
+
+/** Нижний шит в палитре «Тихая полка». */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MassSheet(
+    onDismiss: () -> Unit,
+    title: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val mc = MassColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = mc.surface,
+        contentColor = mc.ink,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = mc.lineStrong) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!title.isNullOrBlank()) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = mc.ink,
+                )
+            }
+            content()
+        }
+    }
+}
+
+/** Диалог подтверждения в палитре «Тихая полка». */
+@Composable
+fun MassDialog(
+    onDismiss: () -> Unit,
+    title: String,
+    body: String? = null,
+    bodyContent: (@Composable () -> Unit)? = null,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    dismissText: String = "Отмена",
+    destructive: Boolean = false,
+) {
+    val mc = MassColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = mc.surface,
+        titleContentColor = mc.ink,
+        textContentColor = mc.inkSoft,
+        title = {
+            Text(text = title, style = MaterialTheme.typography.titleMedium, color = mc.ink)
+        },
+        text = {
+            if (bodyContent != null) {
+                bodyContent()
+            } else if (!body.isNullOrBlank()) {
+                Text(text = body, style = MaterialTheme.typography.bodyMedium, color = mc.inkSoft)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
+                Text(
+                    text = confirmText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (destructive) mc.danger else mc.accentText,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
+                Text(
+                    text = dismissText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = mc.inkSoft,
+                )
+            }
+        },
+    )
+}
+
+/** Текстовое поле «Тихой полки» с кнопкой очистки 48.dp. */
+@Composable
+fun MassTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "",
+    singleLine: Boolean = true,
+    maxLines: Int = if (singleLine) 1 else 4,
+    leadingIcon: Int? = null,
+    onClear: (() -> Unit)? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+) {
+    val mc = MassColors.current
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth(),
+        singleLine = singleLine,
+        maxLines = maxLines,
+        shape = RoundedCornerShape(14.dp),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = mc.ink),
+        placeholder = if (placeholder.isNotBlank()) {
+            { Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = mc.inkMuted) }
+        } else {
+            null
+        },
+        leadingIcon = if (leadingIcon != null) {
+            {
+                Icon(
+                    painter = painterResource(leadingIcon),
+                    contentDescription = null,
+                    tint = mc.inkMuted,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else {
+            null
+        },
+        trailingIcon = if (onClear != null && value.isNotEmpty()) {
+            {
+                IconButton(onClick = onClear) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = "Очистить",
+                        tint = mc.inkSoft,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        } else {
+            null
+        },
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = mc.surface,
+            unfocusedContainerColor = mc.surface,
+            focusedBorderColor = mc.focus,
+            unfocusedBorderColor = mc.lineStrong,
+            cursorColor = mc.accent,
+            focusedTextColor = mc.ink,
+            unfocusedTextColor = mc.ink,
+        ),
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+    )
 }

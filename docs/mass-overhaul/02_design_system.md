@@ -17,7 +17,7 @@
 - `lineStrong`: `#FFD2CEC6`
 - `ink`: `#FF1B1D21`
 - `inkSoft`: `#FF565B63`
-- `inkMuted`: `#FF6E737A`
+- `inkMuted`: `#FF62676E` *(скорректирован с `#6E737A` до `#62676E` с сохранением холодного оттенка ради WCAG AA ≥ 4.5:1 на `bg` = 5.32:1 и `surfaceAlt` = 4.95:1)*
 - `accent`: `#FF3346D3`
 - `onAccent`: `#FFFFFFFF`
 - `accentSoft`: `#FFECEEFD`

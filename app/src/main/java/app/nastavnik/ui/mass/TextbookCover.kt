@@ -40,10 +40,10 @@ import app.nastavnik.program.CatalogTextbook
 import app.nastavnik.program.SchoolSubject
 
 /**
- * Обложка учебника (пропорция 0.72, тактильная нижняя грань 4.dp):
- * 1) Собственное фото ученика (если сделано) — наивысший приоритет;
+ * Обложка учебника (пропорция 0.72, спокойная книжная геометрия без 3D-губы):
+ * 1) Собственное фото ученика — наивысший приоритет;
  * 2) Реальная обложка ФПУ (кэшированная по HTTPS с `*.labirint.ru`);
- * 3) Аккуратная стилизованная обложка с цветом предмета, корешком, классом и фамилией автора.
+ * 3) Аккуратная типографическая обложка с цветом предмета, корешком, классом и фамилией автора.
  */
 @Composable
 fun TextbookCover(
@@ -57,6 +57,7 @@ fun TextbookCover(
 ) {
     val context = LocalContext.current
     val host = context.app
+    val mc = MassColors.current
     val revision by host.covers.revision.collectAsStateWithLifecycle()
 
     val bookId = if (experimental) "" else book?.id.orEmpty()
@@ -78,43 +79,32 @@ fun TextbookCover(
         )
     }
 
-    val radius = if (compact) 8.dp else 12.dp
-    val lip = if (compact) 2.dp else 4.dp
+    val radius = if (compact) 6.dp else 10.dp
     val shape = RoundedCornerShape(radius)
     val baseColor = SubjectStyle.color(subject)
-    val edgeColor = SubjectStyle.edgeColor(subject)
 
     Box(
         modifier = modifier
             .aspectRatio(0.72f)
             .clip(shape)
-            .background(edgeColor)
-            .padding(bottom = lip),
+            .background(baseColor)
+            .border(1.dp, mc.lineStrong.copy(alpha = 0.7f), shape),
     ) {
         if (bitmap != null) {
             val img = remember(bitmap) { bitmap!!.asImageBitmap() }
+            Image(
+                bitmap = img,
+                contentDescription = book?.title ?: subject.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .clip(shape)
-                    .background(baseColor)
-                    .border(if (compact) 1.dp else 1.5.dp, Color.Black.copy(alpha = 0.10f), shape),
-            ) {
-                Image(
-                    bitmap = img,
-                    contentDescription = book?.title ?: subject.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                // Лёгкий световой корешок книги слева для объёма
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width(if (compact) 3.dp else 5.dp)
-                        .background(Color.Black.copy(alpha = 0.14f))
-                        .align(Alignment.CenterStart),
-                )
-            }
+                    .fillMaxHeight()
+                    .width(if (compact) 2.dp else 4.dp)
+                    .background(Color.Black.copy(alpha = 0.12f))
+                    .align(Alignment.CenterStart),
+            )
         } else {
             GeneratedTextbookCover(
                 subject = subject,
@@ -157,12 +147,11 @@ private fun GeneratedTextbookCover(
             .clip(shape)
             .background(baseColor),
     ) {
-        // Левый светлый корешок (6.dp)
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(if (compact) 4.dp else 6.dp)
-                .background(Color.White.copy(alpha = 0.24f))
+                .width(if (compact) 3.dp else 5.dp)
+                .background(Color.White.copy(alpha = 0.22f))
                 .align(Alignment.CenterStart),
         )
 
@@ -170,7 +159,7 @@ private fun GeneratedTextbookCover(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 6.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                    .padding(start = 5.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -178,16 +167,16 @@ private fun GeneratedTextbookCover(
                     text = gradeText,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     ),
-                    color = Color.White.copy(alpha = 0.9f),
+                    color = Color.White.copy(alpha = 0.92f),
                     maxLines = 1,
                 )
                 Text(
                     text = SubjectStyle.glyph(subject),
                     style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Black,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
                     ),
                     color = Color.White,
                     maxLines = 1,
@@ -196,7 +185,7 @@ private fun GeneratedTextbookCover(
                     text = authorText.ifBlank { subject.shortTitle },
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 8.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                     ),
                     color = Color.White.copy(alpha = 0.92f),
                     maxLines = 1,
@@ -210,7 +199,6 @@ private fun GeneratedTextbookCover(
                     .padding(start = 11.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Верхний шильдик класса
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -219,14 +207,14 @@ private fun GeneratedTextbookCover(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(Color.White.copy(alpha = 0.22f))
+                                .background(Color.Black.copy(alpha = 0.18f))
                                 .padding(horizontal = 5.dp, vertical = 2.dp),
                         ) {
                             Text(
                                 text = gradeText,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
+                                    fontWeight = FontWeight.SemiBold,
                                 ),
                                 color = Color.White,
                                 maxLines = 1,
@@ -235,7 +223,6 @@ private fun GeneratedTextbookCover(
                     }
                 }
 
-                // Крупный типографический глиф предмета
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -246,22 +233,21 @@ private fun GeneratedTextbookCover(
                     Text(
                         text = glyph,
                         style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = if (glyph.length >= 4) 22.sp else 28.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = (-0.5).sp,
+                            fontSize = if (glyph.length >= 4) 21.sp else 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
                         ),
                         color = Color.White,
                         maxLines = 1,
                     )
                 }
 
-                // Нижняя подпись предмета и автора
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
                         text = subject.shortTitle,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                         ),
                         color = Color.White,
                         maxLines = 1,
@@ -274,7 +260,7 @@ private fun GeneratedTextbookCover(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium,
                             ),
-                            color = Color.White.copy(alpha = 0.86f),
+                            color = Color.White.copy(alpha = 0.88f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
