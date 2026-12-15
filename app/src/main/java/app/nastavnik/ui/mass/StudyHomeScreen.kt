@@ -234,13 +234,13 @@ fun StudyHomeScreen(
                             Icon(
                                 painter = painterResource(R.drawable.ic_sparkle),
                                 contentDescription = null,
-                                tint = mc.greenEdge,
+                                tint = mc.greenText,
                                 modifier = Modifier.size(15.dp),
                             )
                             Text(
                                 text = "Подключить бесплатный ИИ по Сбер ID",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = mc.greenEdge,
+                                color = mc.greenText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -248,7 +248,7 @@ fun StudyHomeScreen(
                         Icon(
                             painter = painterResource(R.drawable.ic_chevron),
                             contentDescription = null,
-                            tint = mc.greenEdge,
+                            tint = mc.greenText,
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -339,7 +339,7 @@ fun StudyHomeScreen(
                                             } else {
                                                 book?.firstAuthorSurname?.ifBlank { book.gradeLabel } ?: "Учебник ФПУ"
                                             },
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.bodySmall,
                                             color = mc.inkSoft,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -398,7 +398,7 @@ fun StudyHomeScreen(
                                         )
                                         Text(
                                             text = "27 всего",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.bodySmall,
                                             color = mc.inkSoft,
                                             maxLines = 1,
                                         )

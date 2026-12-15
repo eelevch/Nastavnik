@@ -140,19 +140,19 @@ fun ProfileSetupScreen(
         return
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(mc.bg),
-        contentAlignment = Alignment.TopCenter,
+            .background(mc.bg)
+            .statusBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier
+                .weight(1f)
                 .widthIn(max = 820.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .statusBarsPadding()
-                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
@@ -350,7 +350,7 @@ fun ProfileSetupScreen(
                                                     )
                                                     Text(
                                                         text = if (isExp) "Своя" else book?.firstAuthorSurname.orEmpty(),
-                                                        style = MaterialTheme.typography.labelSmall,
+                                                        style = MaterialTheme.typography.bodySmall,
                                                         color = mc.inkSoft,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
@@ -363,33 +363,6 @@ fun ProfileSetupScreen(
                                         }
                                     }
                                 }
-                            }
-
-                            ChunkyButton(
-                                text = "Готово — открыть полку",
-                                onClick = {
-                                    saveProfile(markDone = true)
-                                    onDone()
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                color = mc.green,
-                                edgeColor = mc.greenEdge,
-                                icon = R.drawable.ic_check,
-                            )
-
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = if (experimentalAll) "Вернуть обычные учебники ФПУ" else "У меня своя / экспериментальная программа",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = mc.blue,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            experimentalAll = !experimentalAll
-                                            host.programs.ensureDefaultsForGrade(effGrade, experimentalAll = experimentalAll)
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
                             }
                         }
 
@@ -472,6 +445,52 @@ fun ProfileSetupScreen(
 
                         SetupStep.DIAGNOSTIC -> Unit
                     }
+                }
+            }
+            if (step != SetupStep.SHELF) {
+                Spacer(Modifier.navigationBarsPadding().height(8.dp))
+            }
+        }
+
+        if (step == SetupStep.SHELF) {
+            val effGrade = if (grade <= 0) 9 else grade
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(mc.surface)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(
+                    modifier = Modifier.widthIn(max = 820.dp).fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ChunkyButton(
+                        text = "Готово — открыть полку",
+                        onClick = {
+                            saveProfile(markDone = true)
+                            onDone()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = mc.green,
+                        edgeColor = mc.greenEdge,
+                        icon = R.drawable.ic_check,
+                    )
+                    Text(
+                        text = if (experimentalAll) "Вернуть обычные учебники ФПУ" else "У меня своя / экспериментальная программа",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = mc.blue,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                experimentalAll = !experimentalAll
+                                host.programs.ensureDefaultsForGrade(effGrade, experimentalAll = experimentalAll)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
                 }
             }
         }

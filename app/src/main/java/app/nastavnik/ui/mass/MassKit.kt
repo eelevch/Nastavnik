@@ -88,7 +88,11 @@ data class MassPalette(
     val redSoft: Color,
     val teal: Color,
     val tealEdge: Color,
-)
+) {
+    val greenText: Color get() = if (dark) green else greenEdge
+    val blueText: Color get() = if (dark) blue else blueEdge
+    val orangeText: Color get() = if (dark) orange else orangeEdge
+}
 
 private val LightMassPalette = MassPalette(
     dark = false,
@@ -226,7 +230,7 @@ fun ChunkyButton(
                     if (style == ChunkyStyle.Outline) Modifier.border(2.dp, strokeColor, shape)
                     else Modifier,
                 )
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+                .padding(horizontal = if (minHeight <= 48.dp) 12.dp else 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         ) {

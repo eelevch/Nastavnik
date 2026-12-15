@@ -853,7 +853,7 @@ object ProgramCatalog {
                 val gTo = cols[3].trim().toIntOrNull() ?: return@forEach
                 val title = cols[4].trim()
                 val authors = cols[5].trim()
-                val publisher = cols[6].trim().ifBlank { "Просвещение" }
+                val publisher = cols[6].trim().trim('«', '»', '"', '\'').ifBlank { "Просвещение" }
                 val fpuNum = cols[7].trim()
                 val language = cols[8].trim()
                 val adaptive = cols[9].trim() == "1"
@@ -950,7 +950,15 @@ object ProgramCatalog {
     fun forGradeAndSubject(grade: Int, subject: SchoolSubject): List<CatalogTextbook> {
         val exact = textbooks.filter { it.subject == subject && it.matchesGrade(grade) }
         val list = exact.ifEmpty { textbooks.filter { it.subject == subject } }
-        return list.sortedWith(catalogComparator)
+        val gradeAwareComparator = compareByDescending<CatalogTextbook> { it.inCurrentFpu }
+            .thenByDescending { !it.adaptive }
+            .thenByDescending { it.language.isBlank() }
+            .thenByDescending { grade in 1..11 && it.gradeFrom == grade && it.gradeTo == grade }
+            .thenByDescending { it.chapters.isNotEmpty() }
+            .thenByDescending { it.fpuNumber.startsWith("1.") }
+            .thenBy { it.gradeFrom }
+            .thenBy { it.title }
+        return list.sortedWith(gradeAwareComparator)
     }
 
     fun defaultTextbook(grade: Int, subject: SchoolSubject): CatalogTextbook? =

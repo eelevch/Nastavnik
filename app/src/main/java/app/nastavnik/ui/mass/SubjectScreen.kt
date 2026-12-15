@@ -440,7 +440,7 @@ fun SubjectScreen(
                         minHeight = 46.dp,
                     )
                     ChunkyButton(
-                        text = "Пробелы (3 мин)",
+                        text = "Пробелы",
                         onClick = onRunDiagnostic,
                         modifier = Modifier.weight(1f),
                         style = ChunkyStyle.Outline,
@@ -465,7 +465,7 @@ fun SubjectScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 ChunkyButton(
-                    text = if (prog.pdfBookId.isNotBlank()) "Открыть PDF" else "PDF учебника",
+                    text = if (prog.pdfBookId.isNotBlank()) "Открыть PDF" else "Свой PDF",
                     onClick = {
                         if (prog.pdfBookId.isNotBlank()) onOpenHomework() else materialImporters.pdf()
                     },
