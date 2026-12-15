@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.R
+import app.nastavnik.ai.Prompts
 import app.nastavnik.app
 import app.nastavnik.learn.ProgramRepo
 import app.nastavnik.ui.MainActivity
@@ -61,7 +62,7 @@ fun MeScreen(
 
     val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
     val progState by host.programs.flow.collectAsStateWithLifecycle()
-    val grade = settings.learnerGrade.let { if (it <= 0) 9 else it }
+    val grade = Prompts.effectiveMassGrade(settings.learnerGrade)
     val aiReady = host.settings.notReadyReason(settings) == null
     val summary = remember(progState, grade) { host.programs.shortProgramSummary(grade) }
 

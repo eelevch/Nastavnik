@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.R
+import app.nastavnik.ai.Prompts
 import app.nastavnik.app
 import app.nastavnik.learn.ProgramMode
 import app.nastavnik.program.CatalogTextbook
@@ -65,7 +66,7 @@ fun TextbookPickerScreen(
 
     val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
     val progState by host.programs.flow.collectAsStateWithLifecycle()
-    val grade = settings.learnerGrade.let { if (it <= 0) 9 else it }
+    val grade = Prompts.effectiveMassGrade(settings.learnerGrade)
     val prog = remember(progState, subject, grade) { host.programs.programFor(subject, grade) }
     val currentBookId = if (prog.mode == ProgramMode.TEXTBOOK) prog.catalogBookId else ""
 

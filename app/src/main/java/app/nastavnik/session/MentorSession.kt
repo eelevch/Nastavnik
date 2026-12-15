@@ -347,8 +347,12 @@ class MentorSession(
                     strictness = settings.strictness,
                     coords = mode,
                     mistakes = MistakeMemory.forPrompt(MistakeMemory.decode(app.settings.mistakesJson())),
-                    customTemplate = settings.customSystemPrompt,
-                    learner = Prompts.learnerPhrase(settings.learnerGrade, settings.learnerGoal),
+                    customTemplate = if (BuildConfig.MASS) Prompts.MASS_MENTOR_TEMPLATE else settings.customSystemPrompt,
+                    learner = if (BuildConfig.MASS) {
+                        Prompts.massLearnerPhrase(settings.learnerGrade, settings.learnerGoal)
+                    } else {
+                        Prompts.learnerPhrase(settings.learnerGrade, settings.learnerGoal)
+                    },
                     learnerContext = learnerContext,
                 ).let { base -> extraSystem?.takeIf { it.isNotBlank() }?.let { "$base\n\n$it" } ?: base },
                 turns = turns,

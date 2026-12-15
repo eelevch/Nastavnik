@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.R
+import app.nastavnik.ai.Prompts
 import app.nastavnik.app
 import app.nastavnik.data.LearnerGoal
 import app.nastavnik.learn.Curriculum
@@ -123,7 +124,7 @@ fun ProfileSetupScreen(
     }
 
     fun saveProfile(markDone: Boolean) {
-        val g = if (grade <= 0) 9 else grade
+        val g = Prompts.effectiveMassGrade(grade)
         host.settings.setLearnerGrade(g)
         host.settings.setLearnerGoal(goal)
         host.programs.ensureDefaultsForGrade(g, experimentalAll = experimentalAll)
@@ -133,7 +134,7 @@ fun ProfileSetupScreen(
     if (step == SetupStep.DIAGNOSTIC) {
         PracticeScreen(
             mode = PracticeMode.DiagnosticRun(
-                grade = if (grade <= 0) 9 else grade,
+                grade = Prompts.effectiveMassGrade(grade),
                 onFinished = { states ->
                     diagnosticResults = states
                     scope.launch {
@@ -322,7 +323,7 @@ fun ProfileSetupScreen(
                         }
 
                         SetupStep.SHELF -> {
-                            val effGrade = if (grade <= 0) 9 else grade
+                            val effGrade = Prompts.effectiveMassGrade(grade)
                             val shelf = remember(progState, effGrade) { host.programs.shelfSubjects(effGrade) }
 
                             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -463,7 +464,7 @@ fun ProfileSetupScreen(
         }
 
         if (step == SetupStep.SHELF) {
-            val effGrade = if (grade <= 0) 9 else grade
+            val effGrade = Prompts.effectiveMassGrade(grade)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -508,7 +509,7 @@ fun ProfileSetupScreen(
 
     // Быстрая смена учебника прямо на шаге полки онбординга
     editingSubject?.let { subj ->
-        val effGrade = if (grade <= 0) 9 else grade
+        val effGrade = Prompts.effectiveMassGrade(grade)
         val options = remember(subj, effGrade) {
             ProgramCatalog.forGradeAndSubject(effGrade, subj).filterNot { it.adaptive }.take(12)
         }
