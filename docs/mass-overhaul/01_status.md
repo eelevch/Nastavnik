@@ -14,8 +14,8 @@
 - [x] 1C. Исправления клиента GigaChat (401 retry, monotonic clock, delete files, usage/model, Semaphore(1), 429) + тесты
 - [x] 1D. Безопасность детей, школьные промпты, устойчивый коуч и история в Room + тесты
 - [x] 1E. Ограничение стоимости наставника тетради в mass
-- [ ] 1F. Безопасность и производительность (self-update, SettingsRepo/KeyStoreVault, CloudAccess, SberStudioConnect, Backup, CoverRepo, Room schema, Picker debounce) + тесты
-- [ ] **CHECKPOINT 1**: push + отчёт + передача в plan mode
+- [x] 1F. Безопасность и производительность (self-update, SettingsRepo/KeyStoreVault, CloudAccess, SberStudioConnect, Backup, CoverRepo, Room schema, Picker debounce) + тесты
+- [x] **CHECKPOINT 1**: все коммиты Фазы 1 проверены юнит-тестами и собраны (mass + sirius), ветка запушена в origin
 
 ## Фаза 2: дизайн-система v2 «Тихая полка»
 - [ ] `MassTokens` + `MassPalette` + `MassTheme` + Onest-типографика + компоненты в `MassKit.kt`
