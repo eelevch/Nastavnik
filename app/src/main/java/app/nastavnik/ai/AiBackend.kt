@@ -166,7 +166,12 @@ interface AiBackend {
 }
 
 /** Итог обычного (не потокового) запроса. */
-data class Completion(val text: String, val stopReason: String?, val usage: Usage? = null)
+data class Completion(
+    val text: String,
+    val stopReason: String?,
+    val usage: Usage? = null,
+    val model: String? = null,
+)
 
 /** Результат проверки ключа в настройках. */
 sealed interface KeyCheck {
