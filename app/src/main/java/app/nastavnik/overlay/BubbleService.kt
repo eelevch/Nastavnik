@@ -493,7 +493,7 @@ class BubbleService : LifecycleService(), BubbleView.Listener, SpeechInput.Callb
         val watching = s.watchPauseSec > 0
         menu.show(
             bubbleParams.x, bubbleParams.y, bubbleParams.width, anchor().onLeft,
-            listOf(
+            listOfNotNull(
                 MenuEntry(if (watching) "Не следить за решением" else "Следить за решением", R.drawable.ic_eye) {
                     napp.settings.setWatchPauseSec(if (watching) 0 else DEFAULT_WATCH_PAUSE_SEC)
                     notice(
@@ -515,7 +515,7 @@ class BubbleService : LifecycleService(), BubbleView.Listener, SpeechInput.Callb
                 MenuEntry("Страницы конспекта", R.drawable.ic_book) { chooseContextPages() },
                 MenuEntry("Забыть конспект", R.drawable.ic_trash) { forgetNotebook() },
                 MenuEntry("История", R.drawable.ic_history) { openScreen(MainActivity.SCREEN_HISTORY) },
-                MenuEntry("Повторить карточки", R.drawable.ic_cards) { openScreen(MainActivity.SCREEN_REVIEW) },
+                if (!BuildConfig.MASS) MenuEntry("Повторить карточки", R.drawable.ic_cards) { openScreen(MainActivity.SCREEN_REVIEW) } else null,
                 MenuEntry("Настройки", R.drawable.ic_tune) { openSettings() },
                 MenuEntry("Спрятать на 10 минут", R.drawable.ic_eye_off) { hideFor(10 * 60 * 1000L) },
                 MenuEntry("Выключить", R.drawable.ic_power) { stopSelf() },

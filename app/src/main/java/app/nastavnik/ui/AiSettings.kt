@@ -48,12 +48,15 @@ import app.nastavnik.ai.KeyCheck
 import app.nastavnik.ai.ModelPreset
 import app.nastavnik.ai.OpenAiCompatPresets
 import app.nastavnik.app
+import app.nastavnik.ui.learn.SberStudioConnectDialog
+import app.nastavnik.ui.learn.connectAndVerifyGigaChatKey
 import kotlinx.coroutines.launch
 
 private fun AiProvider.hint(): String = when (this) {
     AiProvider.ANTHROPIC -> "Claude Sonnet, Opus, Haiku. Ключ — на console.anthropic.com"
     AiProvider.GEMINI -> "Gemini Flash и Pro. Ключ — бесплатно в Google AI Studio, есть бесплатный лимит"
-    AiProvider.OPENAI_COMPAT -> "OpenAI, OpenRouter, CLIProxyAPI и другие прокси с адресом …/v1"
+    AiProvider.GIGACHAT -> "Работает в России без VPN. Физлицам по Сбер ID дают бесплатный пакет токенов на год"
+    AiProvider.OPENAI_COMPAT -> "Yandex AI Studio, ProxyAPI, AITUNNEL (в РФ без VPN), OpenAI, OpenRouter, свой прокси …/v1"
     AiProvider.ANTHROPIC_COMPAT -> "Claudex, CLIProxyAPI и свои серверы в формате Claude (ANTHROPIC_BASE_URL)"
 }
 
@@ -165,10 +168,56 @@ fun ProviderEditor(onChanged: () -> Unit) {
         )
     }
 
+    if (s.provider == AiProvider.GIGACHAT) {
+        var showSberWeb by remember { mutableStateOf(false) }
+        var sberConnecting by remember { mutableStateOf(false) }
+        var sberErr by remember { mutableStateOf<String?>(null) }
+        val gigaScope = rememberCoroutineScope()
+        if (showSberWeb) {
+            SberStudioConnectDialog(
+                connecting = sberConnecting,
+                errorText = sberErr,
+                onKeyDetected = { detected ->
+                    if (!sberConnecting) {
+                        sberConnecting = true
+                        sberErr = null
+                        gigaScope.launch {
+                            val res = connectAndVerifyGigaChatKey(context.app, detected)
+                            sberConnecting = false
+                            res.onSuccess {
+                                showSberWeb = false
+                                onChanged()
+                            }.onFailure { e ->
+                                sberErr = e.message
+                            }
+                        }
+                    }
+                },
+                onDismiss = { showSberWeb = false },
+            )
+        }
+        Text(
+            "Войди по Сбер ID прямо в приложении → создай проект GigaChat API (Для физлиц) → " +
+                "«Настройки API» → «Получить ключ» и нажми «Скопировать» — ключ подхватится автоматически! Работает в РФ без VPN.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        InkButton(
+            text = "Войти по Сбер ID в приложении",
+            modifier = Modifier.fillMaxWidth(),
+            icon = R.drawable.ic_sparkle,
+            onClick = { sberErr = null; showSberWeb = true },
+        )
+    }
+
     ApiKeyEditor(s.provider, onSaved = onChanged)
 
     val keyUrl = when {
         s.provider == AiProvider.OPENAI_COMPAT && "openrouter" in s.openAiBaseUrl -> "https://openrouter.ai/keys"
+        s.provider == AiProvider.OPENAI_COMPAT && "yandex.net" in s.openAiBaseUrl -> "https://console.yandex.cloud"
+        s.provider == AiProvider.OPENAI_COMPAT && "proxyapi.ru" in s.openAiBaseUrl -> "https://console.proxyapi.ru"
+        s.provider == AiProvider.OPENAI_COMPAT && "aitunnel.ru" in s.openAiBaseUrl -> "https://aitunnel.ru"
+        s.provider == AiProvider.OPENAI_COMPAT && "vsegpt.ru" in s.openAiBaseUrl -> "https://vsegpt.ru"
         else -> s.provider.keyUrl
     }
     LinkText("Где взять ключ: ${Uri.parse(keyUrl).host} ↗") {

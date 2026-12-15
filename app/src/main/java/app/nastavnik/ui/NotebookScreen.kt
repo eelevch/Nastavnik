@@ -159,6 +159,8 @@ fun NotebookScreen(
     onSettings: () -> Unit,
     onOpenNotebook: (Long) -> Unit = {},
     debugDemoTick: Int = 0,
+    pendingAsk: String? = null,
+    onPendingAskConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -212,6 +214,15 @@ fun NotebookScreen(
         quickProblem = null
         speechProblem = null
         ctl.ask(text, kind)
+    }
+
+    LaunchedEffect(notebookId, ctl.loaded, pendingAsk) {
+        val ask = pendingAsk
+        if (ctl.loaded && !ask.isNullOrBlank()) {
+            delay(250)
+            onPendingAskConsumed()
+            askMentor(ask, AskKind.QUICK)
+        }
     }
 
     val speech = remember(ctl) {
@@ -2120,7 +2131,7 @@ private fun CalmNoteCard(
                         }.padding(vertical = 2.dp),
                     )
                 }
-                when {
+                if (!BuildConfig.MASS) when {
                     carding -> Text("…", style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft, maxLines = 1, softWrap = false)
                     carded != null -> Text(carded!!, style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft, maxLines = 1, softWrap = false)
                     else -> Text(

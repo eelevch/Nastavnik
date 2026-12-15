@@ -5,10 +5,13 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import app.nastavnik.BuildConfig
 import app.nastavnik.ai.AiProvider
 import app.nastavnik.ai.AuthMode
+import app.nastavnik.ai.CloudAccess
 import app.nastavnik.ai.ProxyConfig
 import app.nastavnik.ai.ModelPresets
+import app.nastavnik.ai.OpenAiClient
 import app.nastavnik.ai.OpenAiCompatPresets
 import app.nastavnik.ai.Strictness
 import app.nastavnik.theme.MascotColor
@@ -20,6 +23,19 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 
 enum class BubbleSide { LEFT, RIGHT }
+
+/** Учебная цель ученика для персонализации плана и промта наставника. */
+enum class LearnerGoal(val id: String, val label: String) {
+    NONE("none", "Для школы и понимания"),
+    OGE("oge", "Подготовка к ОГЭ"),
+    EGE("ege", "Подготовка к ЕГЭ"),
+    UNI("uni", "Учёба в вузе"),
+    ;
+
+    companion object {
+        fun byId(id: String?): LearnerGoal = entries.firstOrNull { it.id == id } ?: NONE
+    }
+}
 
 data class AppSettings(
     /** Какая нейросеть отвечает. */
@@ -84,6 +100,14 @@ data class AppSettings(
     val mentorRequirePermission: Boolean = true,
     /** Показывать живого наставника-компаньона прямо на листе тетради. */
     val showAmbientMentor: Boolean = true,
+    /** Класс/уровень ученика: 0 не задан, 5..11 школа, 12 студент, 13 для себя. */
+    val learnerGrade: Int = 0,
+    /** Цель обучения: NONE / OGE / EGE / UNI. */
+    val learnerGoal: LearnerGoal = LearnerGoal.NONE,
+    /** Завершена ли стартовая настройка профиля ученика (для массовой редакции). */
+    val profileDone: Boolean = false,
+    /** Пользовательский адрес шлюза `:gateway` (перекрывает вшитый `BuildConfig.GATEWAY_URL`). */
+    val customGatewayUrl: String = "",
 )
 
 /**
@@ -146,6 +170,10 @@ class SettingsRepo(private val context: Context) {
         mentorVisionStyle = mentorVisionStyle(),
         mentorRequirePermission = mentorRequirePermission(),
         showAmbientMentor = showAmbientMentor(),
+        learnerGrade = learnerGrade(),
+        learnerGoal = learnerGoal(),
+        profileDone = profileDone(),
+        customGatewayUrl = customGatewayUrl(),
     )
 
     /**
@@ -215,6 +243,15 @@ class SettingsRepo(private val context: Context) {
     fun showAmbientMentor(): Boolean = prefs.getBoolean(K_AMBIENT_MENTOR, true)
     fun setShowAmbientMentor(on: Boolean) = prefs.edit { putBoolean(K_AMBIENT_MENTOR, on) }
 
+    fun learnerGrade(): Int = prefs.getInt(K_LEARNER_GRADE, 0)
+    fun setLearnerGrade(grade: Int) = prefs.edit { putInt(K_LEARNER_GRADE, grade.coerceIn(0, 13)) }
+
+    fun learnerGoal(): LearnerGoal = LearnerGoal.byId(prefs.getString(K_LEARNER_GOAL, null))
+    fun setLearnerGoal(goal: LearnerGoal) = prefs.edit { putString(K_LEARNER_GOAL, goal.id) }
+
+    fun profileDone(): Boolean = prefs.getBoolean(K_PROFILE_DONE, false)
+    fun setProfileDone(done: Boolean) = prefs.edit { putBoolean(K_PROFILE_DONE, done) }
+
     /** Поток настроек: выдаёт текущее значение и каждое изменение. */
     fun flow(): Flow<AppSettings> = callbackFlow {
         trySend(load())
@@ -252,7 +289,7 @@ class SettingsRepo(private val context: Context) {
     fun fingerDraws(): Boolean = prefs.getBoolean(K_FINGER, false)
     fun setFingerDraws(on: Boolean) = prefs.edit { putBoolean(K_FINGER, on) }
     /** Тема: SYSTEM / LIGHT / DARK. */
-    fun themeMode(): String = prefs.getString(K_THEME, "LIGHT").orEmpty()
+    fun themeMode(): String = prefs.getString(K_THEME, if (BuildConfig.MASS) "SYSTEM" else "LIGHT").orEmpty()
     fun setThemeMode(v: String) = prefs.edit { putString(K_THEME, v) }
 
     /** Журнал расходов по дням (JSON) и дневной лимит в долларах (0 — без лимита). */
@@ -289,21 +326,41 @@ class SettingsRepo(private val context: Context) {
         }
     }
 
+    fun customGatewayUrl(): String = prefs.getString(K_CUSTOM_GATEWAY_URL, "").orEmpty().trim()
+    fun setCustomGatewayUrl(url: String) = prefs.edit {
+        putString(K_CUSTOM_GATEWAY_URL, url.trim())
+    }
+    fun effectiveGatewayUrl(s: AppSettings = load()): String =
+        s.customGatewayUrl.trim().ifBlank { BuildConfig.GATEWAY_URL.trim() }
+
+    /** Настроил ли пользователь собственного провайдера ИИ (свой ключ или прокси). */
+    fun hasOwnAiConfigured(s: AppSettings = load()): Boolean = when (s.provider) {
+        AiProvider.ANTHROPIC, AiProvider.GEMINI, AiProvider.GIGACHAT -> hasApiKey(s.provider)
+        AiProvider.OPENAI_COMPAT -> hasApiKey(s.provider) ||
+            (s.openAiBaseUrl.isNotBlank() && !OpenAiClient.requiresApiKey(s.openAiBaseUrl))
+        AiProvider.ANTHROPIC_COMPAT -> s.anthropicCompatBaseUrl.isNotBlank()
+    }
+
     /**
      * Готов ли выбранный провайдер к работе. null — готов, иначе текст, что сделать.
-     * Прокси и своим серверам ключ может быть не нужен, зато нужен адрес.
+     * В массовой редакции с заданным GATEWAY_URL шлюз используется автоматически, если свой ключ не задан.
      */
-    fun notReadyReason(s: AppSettings = load()): String? = when (s.provider) {
-        AiProvider.ANTHROPIC, AiProvider.GEMINI ->
-            if (hasApiKey(s.provider)) null else "Не задан API-ключ (${s.provider.title})"
-        AiProvider.OPENAI_COMPAT -> when {
-            s.openAiBaseUrl.isBlank() -> "Не задан адрес OpenAI-совместимого сервиса"
-            !hasApiKey(s.provider) && ("api.openai.com" in s.openAiBaseUrl || "openrouter.ai" in s.openAiBaseUrl) ->
-                "Не задан API-ключ (${s.provider.title})"
-            else -> null
+    fun notReadyReason(s: AppSettings = load()): String? {
+        if (CloudAccess.isGatewayActive(effectiveGatewayUrl(s), BuildConfig.MASS, hasOwnAiConfigured(s))) {
+            return null
         }
-        AiProvider.ANTHROPIC_COMPAT ->
-            if (s.anthropicCompatBaseUrl.isBlank()) "Не задан адрес Claude-совместимого прокси" else null
+        return when (s.provider) {
+            AiProvider.ANTHROPIC, AiProvider.GEMINI, AiProvider.GIGACHAT ->
+                if (hasApiKey(s.provider)) null else "Не задан API-ключ (${s.provider.shortTitle})"
+            AiProvider.OPENAI_COMPAT -> when {
+                s.openAiBaseUrl.isBlank() -> "Не задан адрес OpenAI-совместимого сервиса"
+                !hasApiKey(s.provider) && OpenAiClient.requiresApiKey(s.openAiBaseUrl) ->
+                    "Не задан API-ключ (${s.provider.shortTitle})"
+                else -> null
+            }
+            AiProvider.ANTHROPIC_COMPAT ->
+                if (s.anthropicCompatBaseUrl.isBlank()) "Не задан адрес Claude-совместимого прокси" else null
+        }
     }
     fun setStrictness(s: Strictness) = prefs.edit { putString(K_STRICTNESS, s.name) }
     fun setBubbleAlpha(a: Float) = prefs.edit { putFloat(K_ALPHA, a.coerceIn(MIN_ALPHA, MAX_ALPHA)) }
@@ -362,6 +419,14 @@ class SettingsRepo(private val context: Context) {
     }
 
     fun hasApiKey(p: AiProvider = provider()): Boolean = apiKey(p).isNotEmpty()
+
+    @Volatile private var memoryGatewayToken: String? = null
+    fun gatewayToken(): String = (vault.getString(K_GATEWAY_TOKEN) ?: memoryGatewayToken).orEmpty().trim()
+    fun setGatewayToken(token: String) {
+        val clean = token.trim()
+        vault.putString(K_GATEWAY_TOKEN, clean)
+        memoryGatewayToken = clean
+    }
 
     // ---------- расписание ----------
     /** Группа в расписании Сириуса (пусто — не выбрана). */
@@ -611,5 +676,10 @@ class SettingsRepo(private val context: Context) {
         private const val K_VISION_STYLE = "mentor_vision_style"
         private const val K_MENTOR_PERMISSION = "mentor_require_permission"
         private const val K_AMBIENT_MENTOR = "show_ambient_mentor"
+        private const val K_LEARNER_GRADE = "learner_grade"
+        private const val K_LEARNER_GOAL = "learner_goal"
+        private const val K_PROFILE_DONE = "profile_done"
+        private const val K_GATEWAY_TOKEN = "gateway_device_token"
+        private const val K_CUSTOM_GATEWAY_URL = "custom_gateway_url"
     }
 }

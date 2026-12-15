@@ -198,7 +198,7 @@ class CleanSession(private val app: NastavnikApp, private val scope: CoroutineSc
                         ),
                     )
                 }
-                // Карточки из конспекта сразу попадают в «Повторение».
+                // Карточки из конспекта сразу попадают в «Повторение» во всех редакциях.
                 runCatching { app.study.addCards(noteId, s.note) }
                 app.study.record(Progress.KIND_CLEAN, NoteStorage.plainTitle(s.note.title))
                 val send = NoteApps.sendPdf(app, result.pdf, NoteStorage.plainTitle(s.note.title), settings.sendTarget)

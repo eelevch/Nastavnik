@@ -1,0 +1,28 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" tools:node="remove" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" tools:node="remove" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:node="remove" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" tools:node="remove" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
+
+    <application>
+        <activity android:name="app.nastavnik.ui.ToggleActivity" tools:node="remove" />
+        <activity android:name="app.nastavnik.ui.ProjectionPermissionActivity" tools:node="remove" />
+        <service android:name="app.nastavnik.grades.GradesJob" tools:node="remove" />
+        <service android:name="app.nastavnik.overlay.MentorTileService" tools:node="remove" />
+        <service android:name="app.nastavnik.overlay.BubbleService" tools:node="remove" />
+        <service android:name="app.nastavnik.study.LiveService" tools:node="remove" />
+        <receiver android:name="app.nastavnik.study.StudyWidget" tools:node="remove" />
+        <receiver android:name="app.nastavnik.study.ReminderReceiver" tools:node="remove" />
+        <receiver android:name="app.nastavnik.study.AlarmReceiver" tools:node="remove" />
+    </application>
+</manifest>

@@ -340,13 +340,16 @@ class MentorSession(
             }
         }
         try {
+            val learnerContext = runCatching { app.learning.learnerContextLines() }.getOrDefault(emptyList())
             val request = ChatRequest(
                 modelId = settings.model,
                 system = Prompts.mentorSystem(
-                    settings.strictness,
-                    mode,
-                    MistakeMemory.forPrompt(MistakeMemory.decode(app.settings.mistakesJson())),
-                    settings.customSystemPrompt,
+                    strictness = settings.strictness,
+                    coords = mode,
+                    mistakes = MistakeMemory.forPrompt(MistakeMemory.decode(app.settings.mistakesJson())),
+                    customTemplate = settings.customSystemPrompt,
+                    learner = Prompts.learnerPhrase(settings.learnerGrade, settings.learnerGoal),
+                    learnerContext = learnerContext,
                 ).let { base -> extraSystem?.takeIf { it.isNotBlank() }?.let { "$base\n\n$it" } ?: base },
                 turns = turns,
                 // Сначала страницы всего конспекта, последним — текущий экран с номерами строк.
@@ -441,6 +444,14 @@ class MentorSession(
                 topic,
                 final.marks.count { it.kind == MarkKind.ERROR },
             )
+            // Обновляем карту знаний на основе темы и найденных ошибок (best-effort, вес 0.5).
+            runCatching {
+                app.learning.recordMentorEvidence(
+                    topicText = topic,
+                    hadError = found.isNotEmpty(),
+                    solvedDone = final.done || final.allGood,
+                )
+            }
             // Статистика качества координат модели: фиксируем попадания и промахи
             final.marks.forEach { mark ->
                 if (mark.rawModelBox != null) {

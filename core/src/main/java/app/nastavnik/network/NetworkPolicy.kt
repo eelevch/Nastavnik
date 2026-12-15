@@ -52,6 +52,9 @@ class NetworkPolicy(
             "openrouter.ai",
             "api.github.com",
             "cloud-api.yandex.net",
+            "llm.api.cloud.yandex.net",
+            "devices.sberbank.ru",
+            "giga.chat",
             "lks.siriusuniversity.ru",
         )
 

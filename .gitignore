@@ -11,3 +11,5 @@ build/
 keystore.properties
 *.jks
 release.keystore
+tools/catalog/.cache/
+__pycache__/

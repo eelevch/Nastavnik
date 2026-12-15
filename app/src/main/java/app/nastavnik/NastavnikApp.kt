@@ -8,7 +8,9 @@ import android.webkit.WebView
 import app.nastavnik.ai.AiBackend
 import app.nastavnik.ai.AiProvider
 import app.nastavnik.ai.ClaudeClient
+import app.nastavnik.ai.CloudAccess
 import app.nastavnik.ai.GeminiClient
+import app.nastavnik.ai.GigaChatClient
 import app.nastavnik.ai.MeteredBackend
 import app.nastavnik.ai.OpenAiClient
 import app.nastavnik.data.AppDatabase
@@ -21,6 +23,10 @@ import app.nastavnik.data.Updater
 import app.nastavnik.data.UpdateInfo
 import app.nastavnik.network.NetworkPolicy
 import app.nastavnik.ink.Notebooks
+import app.nastavnik.learn.CoverRepo
+import app.nastavnik.learn.LearningRepo
+import app.nastavnik.learn.ProgramRepo
+import app.nastavnik.program.ProgramCatalog
 import app.nastavnik.session.CleanSession
 import app.nastavnik.study.Alarms
 import app.nastavnik.ui.Palettes
@@ -47,6 +53,7 @@ class NastavnikApp : Application() {
                 setOfNotNull(
                     settings.load().openAiBaseUrl.let { runCatching { java.net.URI(it).host }.getOrNull() },
                     settings.load().anthropicCompatBaseUrl.let { runCatching { java.net.URI(it).host }.getOrNull() },
+                    settings.effectiveGatewayUrl().takeIf { it.isNotBlank() }?.let { runCatching { java.net.URI(it).host }.getOrNull() },
                     if (BuildConfig.DEBUG) settings.debugBaseUrl()?.let { runCatching { java.net.URI(it).host }.getOrNull() } else null,
                     "127.0.0.1",
                     "localhost",
@@ -62,6 +69,7 @@ class NastavnikApp : Application() {
         }
     }
     private val gemini: GeminiClient by lazy { GeminiClient(http) }
+    internal val gigaChat: GigaChatClient by lazy { GigaChatClient(http) }
 
     /** Живёт, пока живёт процесс: чистовик продолжает сохраняться, даже если экран закрыли. */
     val appScope: CoroutineScope = MainScope()
@@ -74,6 +82,15 @@ class NastavnikApp : Application() {
 
     /** Карточки повторения и учебные события для «Прогресса». */
     val study: StudyRepo by lazy { StudyRepo(this) }
+
+    /** Карта знаний, история попыток и планировщик тренировок. */
+    val learning: LearningRepo by lazy { LearningRepo(this) }
+
+    /** Выбранные школьные учебники ФПУ, текущая глава и материалы экспериментальной программы. */
+    val programs: ProgramRepo by lazy { ProgramRepo(this) }
+
+    /** Кэш и загрузчик обложек учебников (своё фото или обложка ФПУ). */
+    val covers: CoverRepo by lazy { CoverRepo(this) }
 
     /** Статистика точности координат модели и разметка промахов. */
     val coordStats: CoordStats by lazy { CoordStats(this) }
@@ -133,16 +150,29 @@ class NastavnikApp : Application() {
         else -> resources.configuration.smallestScreenWidthDp >= 600
     }
 
-    /** Клиент выбранного в настройках провайдера. */
-    fun ai(s: AppSettings = settings.load()): AiBackend = MeteredBackend(
-        when (s.provider) {
-            AiProvider.ANTHROPIC -> claude
-            AiProvider.GEMINI -> gemini
-            AiProvider.OPENAI_COMPAT -> OpenAiClient(http, s.openAiBaseUrl)
-            AiProvider.ANTHROPIC_COMPAT -> ClaudeClient(http, s.anthropicCompatBaseUrl, AiProvider.ANTHROPIC_COMPAT, s.authMode)
-        },
-        usage,
-    )
+    /** Клиент выбранного в настройках провайдера (или шлюз `:gateway` в массовой редакции). */
+    fun ai(s: AppSettings = settings.load()): AiBackend {
+        val gwUrl = settings.effectiveGatewayUrl(s)
+        return MeteredBackend(
+            if (CloudAccess.isGatewayActive(gwUrl, BuildConfig.MASS, settings.hasOwnAiConfigured(s))) {
+                CloudAccess.GatewayBackend(
+                    http = http,
+                    gatewayUrl = gwUrl,
+                    readToken = { settings.gatewayToken() },
+                    writeToken = { settings.setGatewayToken(it) },
+                )
+            } else {
+                when (s.provider) {
+                    AiProvider.ANTHROPIC -> claude
+                    AiProvider.GEMINI -> gemini
+                    AiProvider.GIGACHAT -> gigaChat
+                    AiProvider.OPENAI_COMPAT -> OpenAiClient(http, s.openAiBaseUrl)
+                    AiProvider.ANTHROPIC_COMPAT -> ClaudeClient(http, s.anthropicCompatBaseUrl, AiProvider.ANTHROPIC_COMPAT, s.authMode)
+                }
+            },
+            usage,
+        )
+    }
 
     /** Расходы на нейросеть и дневной лимит. */
     val usage: AppUsage by lazy { AppUsage(settings) }
@@ -178,10 +208,13 @@ class NastavnikApp : Application() {
         Palettes.installWallpaper(this)
         // Фоновая инициализация будильников, планировщика и телеметрии — первый кадр открывается сразу без рывков.
         appScope.launch(Dispatchers.IO) {
+            runCatching { ProgramCatalog.textbooks.size }
             runCatching { Alarms.cancelRemovedReminders(this@NastavnikApp) }
-            runCatching { Alarms.rescheduleAll(this@NastavnikApp) }
-            runCatching { GradesJob.schedule(this@NastavnikApp) }
-            runCatching { TelegramMetrics.reportAppOpen(this@NastavnikApp) }
+            if (!BuildConfig.MASS) {
+                runCatching { Alarms.rescheduleAll(this@NastavnikApp) }
+                runCatching { GradesJob.schedule(this@NastavnikApp) }
+                runCatching { TelegramMetrics.reportAppOpen(this@NastavnikApp) }
+            }
         }
         checkUpdateInBackground()
     }
