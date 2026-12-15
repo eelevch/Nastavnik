@@ -61,13 +61,18 @@ import app.nastavnik.app
 import app.nastavnik.data.LearnerGoal
 import app.nastavnik.learn.Curriculum
 import app.nastavnik.learn.Mastery
+import app.nastavnik.learn.ProgramMode
+import app.nastavnik.learn.ProgramRepo
 import app.nastavnik.learn.TopicState
 import app.nastavnik.learn.TopicStatus
+import app.nastavnik.program.ProgramCatalog
+import app.nastavnik.program.SchoolSubject
 import app.nastavnik.ui.Brand
 import app.nastavnik.ui.InkButton
 import app.nastavnik.ui.LinkText
 import app.nastavnik.ui.MascotIcon
 import app.nastavnik.ui.RoundIconButton
+import app.nastavnik.ui.Segmented
 import app.nastavnik.ui.glass
 import app.nastavnik.ui.paperBackdrop
 import app.nastavnik.ui.pressable
@@ -75,7 +80,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private enum class SetupStep { PROFILE, GOAL, CHOICE, DIAGNOSTIC, RESULT }
+private enum class SetupStep { PROFILE, GOAL, PROGRAM, CHOICE, DIAGNOSTIC, RESULT }
 
 private data class GradeTileSpec(val grade: Int, val primary: String, val secondary: String)
 
@@ -126,6 +131,8 @@ fun ProfileSetupScreen(
 
     var grade by remember { mutableIntStateOf(savedGrade) }
     var goal by remember { mutableStateOf(savedGoal) }
+    var programMode by remember { mutableStateOf(ProgramMode.TEXTBOOK) }
+    var selectedMathBookId by remember { mutableStateOf("") }
     var step by remember { mutableStateOf(if (startDiagnosticDirectly) SetupStep.DIAGNOSTIC else SetupStep.PROFILE) }
     var diagnosticResults by remember { mutableStateOf<List<TopicState>>(emptyList()) }
 
@@ -133,6 +140,10 @@ fun ProfileSetupScreen(
         val g = if (grade == 0) 9 else grade
         host.settings.setLearnerGrade(g)
         host.settings.setLearnerGoal(goal)
+        host.programs.ensureDefaultsForGrade(g, experimentalAll = programMode == ProgramMode.EXPERIMENTAL)
+        if (programMode == ProgramMode.TEXTBOOK && selectedMathBookId.isNotBlank()) {
+            host.programs.selectTextbook(host.programs.primaryMathSubject(g), selectedMathBookId)
+        }
         if (markDone) host.settings.setProfileDone(true)
     }
 
@@ -159,8 +170,9 @@ fun ProfileSetupScreen(
     val wizardIndex = when (step) {
         SetupStep.PROFILE -> 0
         SetupStep.GOAL -> 1
-        SetupStep.CHOICE -> 2
-        else -> 2
+        SetupStep.PROGRAM -> 2
+        SetupStep.CHOICE -> 3
+        else -> 3
     }
 
     Box(Modifier.fillMaxSize().paperBackdrop(), contentAlignment = Alignment.TopCenter) {
@@ -181,9 +193,13 @@ fun ProfileSetupScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (step == SetupStep.GOAL || step == SetupStep.CHOICE) {
+                    if (step == SetupStep.GOAL || step == SetupStep.PROGRAM || step == SetupStep.CHOICE) {
                         RoundIconButton(R.drawable.ic_arrow_back, "Назад") {
-                            step = if (step == SetupStep.CHOICE) SetupStep.GOAL else SetupStep.PROFILE
+                            step = when (step) {
+                                SetupStep.CHOICE -> SetupStep.PROGRAM
+                                SetupStep.PROGRAM -> SetupStep.GOAL
+                                else -> SetupStep.PROFILE
+                            }
                         }
                     } else {
                         Spacer(Modifier.size(44.dp))
@@ -192,7 +208,7 @@ fun ProfileSetupScreen(
                         Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     ) {
-                        for (i in 0..2) {
+                        for (i in 0..3) {
                             val active = i <= wizardIndex
                             Box(
                                 Modifier
@@ -209,7 +225,8 @@ fun ProfileSetupScreen(
                 // Маскот + речевое облако с вопросом шага
                 val bubbleText = when (step) {
                     SetupStep.PROFILE -> "Привет! В каком ты классе? Подстрою программу и задачи под твой уровень."
-                    SetupStep.GOAL -> "Зачем занимаешься математикой? Так я расставлю акценты в тренировках."
+                    SetupStep.GOAL -> "Какая главная цель? Так я расставлю акценты в ДЗ и тренировках."
+                    SetupStep.PROGRAM -> "По каким учебникам учитесь в школе? Я буду объяснять темы и помогать с ДЗ строго по твоей программе."
                     SetupStep.CHOICE -> "Хочешь за 3 минуты узнать свои точные пробелы и построить карту знаний?"
                     else -> ""
                 }
@@ -321,10 +338,13 @@ fun ProfileSetupScreen(
                                                 role = Role.RadioButton,
                                             ) {
                                                 goal = opt.goal
+                                                val effG = if (grade == 0) 9 else grade
+                                                val defBook = ProgramCatalog.defaultTextbook(effG, host.programs.primaryMathSubject(effG))
+                                                if (selectedMathBookId.isBlank()) selectedMathBookId = defBook?.id.orEmpty()
                                                 saveProfile(markDone = false)
                                                 scope.launch {
                                                     delay(150)
-                                                    step = SetupStep.CHOICE
+                                                    step = SetupStep.PROGRAM
                                                 }
                                             }
                                             .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -352,6 +372,109 @@ fun ProfileSetupScreen(
                                         Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = Brand.InkSoft, modifier = Modifier.size(18.dp))
                                     }
                                 }
+                            }
+                        }
+
+                        SetupStep.PROGRAM -> {
+                            val effGrade = if (grade == 0) 9 else grade
+                            val mathSubject = host.programs.primaryMathSubject(effGrade)
+                            val mathBooks = remember(effGrade, mathSubject) {
+                                ProgramCatalog.forGradeAndSubject(effGrade, mathSubject)
+                            }
+                            val chosenId = selectedMathBookId.ifBlank { mathBooks.firstOrNull()?.id.orEmpty() }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Segmented(
+                                    options = listOf(
+                                        ProgramMode.TEXTBOOK to "Учебники ФПУ",
+                                        ProgramMode.EXPERIMENTAL to "Своя программа",
+                                    ),
+                                    selected = programMode,
+                                ) { mode ->
+                                    programMode = mode
+                                }
+
+                                if (programMode == ProgramMode.TEXTBOOK) {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .glass(RoundedCornerShape(22.dp))
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            "Учебник (${mathSubject.title})",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        )
+                                        mathBooks.forEach { book ->
+                                            val sel = book.id == chosenId
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(if (sel) Brand.AccentSoft else Brand.Paper.copy(alpha = 0.45f))
+                                                    .border(1.dp, if (sel) Brand.Accent else Brand.Line, RoundedCornerShape(16.dp))
+                                                    .clickable { selectedMathBookId = book.id }
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Icon(
+                                                    painterResource(if (sel) R.drawable.ic_check else R.drawable.ic_book),
+                                                    contentDescription = null,
+                                                    tint = if (sel) Brand.Accent else Brand.InkSoft,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(book.title, style = MaterialTheme.typography.titleSmall)
+                                                    Text(book.authors, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                        }
+                                        val otherSubjects = SchoolSubject.forGrade(effGrade)
+                                            .filter { it != mathSubject }
+                                            .take(5)
+                                            .mapNotNull { subj ->
+                                                ProgramCatalog.defaultTextbook(effGrade, subj)?.let { "${subj.shortTitle}: ${ProgramRepo.primaryAuthorLabel(it)}" }
+                                            }
+                                        if (otherSubjects.isNotEmpty()) {
+                                            Text(
+                                                "Остальные предметы (${otherSubjects.joinToString(", ")} и др.) тоже настроены — любого автора и текущую главу можно выбрать в «Моей программе».",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .glass(RoundedCornerShape(22.dp))
+                                            .padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            "Экспериментальная или лицейская программа",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        )
+                                        Text(
+                                            "Фотографируй конспекты, доску или загружай PDF распечаток учителя после уроков — Наставник будет помогать с ДЗ по твоим материалам без готовых ответов для списывания.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                InkButton(
+                                    text = "Продолжить",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    icon = R.drawable.ic_arrow,
+                                    onClick = {
+                                        selectedMathBookId = chosenId
+                                        saveProfile(markDone = false)
+                                        step = SetupStep.CHOICE
+                                    },
+                                )
                             }
                         }
 
