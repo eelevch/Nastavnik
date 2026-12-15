@@ -23,8 +23,10 @@ import app.nastavnik.data.Updater
 import app.nastavnik.data.UpdateInfo
 import app.nastavnik.network.NetworkPolicy
 import app.nastavnik.ink.Notebooks
+import app.nastavnik.learn.CoverRepo
 import app.nastavnik.learn.LearningRepo
 import app.nastavnik.learn.ProgramRepo
+import app.nastavnik.program.ProgramCatalog
 import app.nastavnik.session.CleanSession
 import app.nastavnik.study.Alarms
 import app.nastavnik.ui.Palettes
@@ -86,6 +88,9 @@ class NastavnikApp : Application() {
 
     /** Выбранные школьные учебники ФПУ, текущая глава и материалы экспериментальной программы. */
     val programs: ProgramRepo by lazy { ProgramRepo(this) }
+
+    /** Кэш и загрузчик обложек учебников (своё фото или обложка ФПУ). */
+    val covers: CoverRepo by lazy { CoverRepo(this) }
 
     /** Статистика точности координат модели и разметка промахов. */
     val coordStats: CoordStats by lazy { CoordStats(this) }
@@ -203,6 +208,7 @@ class NastavnikApp : Application() {
         Palettes.installWallpaper(this)
         // Фоновая инициализация будильников, планировщика и телеметрии — первый кадр открывается сразу без рывков.
         appScope.launch(Dispatchers.IO) {
+            runCatching { ProgramCatalog.textbooks.size }
             runCatching { Alarms.cancelRemovedReminders(this@NastavnikApp) }
             if (!BuildConfig.MASS) {
                 runCatching { Alarms.rescheduleAll(this@NastavnikApp) }

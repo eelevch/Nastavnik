@@ -2,6 +2,7 @@ package app.nastavnik.learn
 
 import app.nastavnik.program.SchoolSubject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -35,6 +36,38 @@ class ProgramRepoTest {
         val savedProg = reloaded.programFor(SchoolSubject.ALGEBRA, 8)
         assertEquals("alg8_makarychev", savedProg.catalogBookId)
         assertEquals(1, savedProg.currentChapter)
+    }
+
+    @Test
+    fun shelfLifecyclePrimaryGradesAndCustomTopicText() {
+        val stateFile = File(tmp.newFolder(), "programs/state.json")
+        val repo = ProgramRepo(stateFile)
+
+        // Grade 3 (primary school)
+        repo.ensureDefaultsForGrade(3)
+        assertEquals(SchoolSubject.MATH, repo.primaryMathSubject(3))
+        val grade3Shelf = repo.shelfSubjects(3)
+        assertTrue(SchoolSubject.WORLD in grade3Shelf)
+        assertTrue(SchoolSubject.LIT_READING in grade3Shelf)
+        assertFalse(SchoolSubject.PHYSICS in grade3Shelf)
+
+        // Add & remove subject on shelf
+        repo.addToShelf(SchoolSubject.MUSIC, grade = 3)
+        assertTrue(SchoolSubject.MUSIC in repo.shelfSubjects(3))
+        repo.removeFromShelf(SchoolSubject.MUSIC, grade = 3)
+        assertFalse(SchoolSubject.MUSIC in repo.shelfSubjects(3))
+
+        // Custom currentTopicText flows into AI prompt context even for non-chapter FPU books
+        repo.setCurrentTopicText(SchoolSubject.WORLD, "Круговорот воды в природе")
+        val worldPrompt = repo.promptContextFor(SchoolSubject.WORLD, 3).joinToString("\n")
+        assertTrue("Prompt should include custom topic text: $worldPrompt", worldPrompt.contains("Круговорот воды в природе"))
+
+        // Changing grade resets shelf to new grade defaults
+        repo.ensureDefaultsForGrade(8)
+        val grade8Shelf = repo.shelfSubjects(8)
+        assertTrue(SchoolSubject.ALGEBRA in grade8Shelf)
+        assertTrue(SchoolSubject.CHEMISTRY in grade8Shelf)
+        assertFalse(SchoolSubject.WORLD in grade8Shelf)
     }
 
     @Test

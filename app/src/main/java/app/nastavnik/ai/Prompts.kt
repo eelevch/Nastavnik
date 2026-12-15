@@ -143,13 +143,13 @@ object Prompts {
 
     /** Описание ученика для подстановки в `{LEARNER}` (при grade=0 сохраняет текст для редакции Сириус). */
     fun learnerPhrase(grade: Int, goal: LearnerGoal = LearnerGoal.NONE): String = when {
-        grade in 5..11 -> when (goal) {
+        grade in 1..11 -> when (goal) {
             LearnerGoal.OGE -> "ученика $grade класса, который готовится к ОГЭ"
             LearnerGoal.EGE -> "ученика $grade класса, который готовится к ЕГЭ"
             else -> "ученика $grade класса"
         }
         grade == 12 -> "студента вуза"
-        grade == 13 -> "ученика, который изучает математику самостоятельно"
+        grade == 13 -> "ученика, который изучает материал самостоятельно"
         else -> DEFAULT_LEARNER
     }
 
