@@ -350,13 +350,15 @@ private fun MentorSettingsPage(tablet: Boolean, s: AppSettings, repo: SettingsRe
             var neural by remember { mutableStateOf(speaker.neuralEnabled()) }
             var neuralVoice by remember { mutableStateOf(speaker.neuralVoice()) }
             val speechProblem by speaker.problem.collectAsStateWithLifecycle()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    FieldLabel("Нейронный голос Gemini", "Живая интонация; нужен ключ Gemini и интернет.")
+            if (!BuildConfig.MASS) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        FieldLabel("Нейронный голос Gemini", "Живая интонация; нужен ключ Gemini и интернет.")
+                    }
+                    AppSwitch(neural) { neural = it; speaker.setNeural(it) }
                 }
-                AppSwitch(neural) { neural = it; speaker.setNeural(it) }
             }
-            if (neural) {
+            if (!BuildConfig.MASS && neural) {
                 ApiKeyEditor(app.nastavnik.ai.AiProvider.GEMINI, onSaved = {})
                 speaker.neuralVoices.forEach { (id, label) ->
                     RadioRow(neuralVoice == id, label) {
