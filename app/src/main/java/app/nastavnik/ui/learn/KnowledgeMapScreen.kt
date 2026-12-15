@@ -74,6 +74,7 @@ fun KnowledgeMapScreen(
     val context = LocalContext.current
     val host = context.app
     val grade = remember { host.settings.learnerGrade() }
+    val aiReady = remember { host.settings.notReadyReason() == null }
     val states by remember { host.learning.observeStates() }.collectAsStateWithLifecycle(initialValue = emptyMap())
     val now = remember(states) { System.currentTimeMillis() }
 
@@ -339,16 +340,24 @@ fun KnowledgeMapScreen(
                             },
                         )
                     }
-                    SoftButton(
-                        text = "Спросить наставника",
-                        modifier = Modifier.fillMaxWidth(),
-                        icon = R.drawable.ic_notebook,
-                        onClick = {
-                            val t = topic
-                            selectedTopic = null
-                            onAskMentor(t)
-                        },
-                    )
+                    if (aiReady) {
+                        SoftButton(
+                            text = "Спросить наставника",
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = R.drawable.ic_notebook,
+                            onClick = {
+                                val t = topic
+                                selectedTopic = null
+                                onAskMentor(t)
+                            },
+                        )
+                    } else if (topic.generators.isEmpty()) {
+                        Text(
+                            "Тренажёр по этой теме скоро появится. Пока можно закрепить темы, на которые она опирается.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

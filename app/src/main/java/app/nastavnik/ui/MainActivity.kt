@@ -250,7 +250,10 @@ class MainActivity : ComponentActivity() {
                                     val book = withContext(Dispatchers.IO) {
                                         app.notebooks.store.create(topic.title, Paper.GRID).first
                                     }
-                                    openNotebook(book.id)
+                                    openNotebookWithAsk(
+                                        book.id,
+                                        "Объясни тему «${topic.title}» простыми словами: главная идея, один разобранный пример и типичная ошибка. Потом дай мне одну похожую задачу без ответа.",
+                                    )
                                 }
                             },
                         )
