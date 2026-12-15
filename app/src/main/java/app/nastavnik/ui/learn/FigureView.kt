@@ -23,7 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.nastavnik.math.Expr
 import app.nastavnik.math.Figure
-import app.nastavnik.ui.Brand
+import app.nastavnik.ui.mass.MassColors
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -51,11 +51,13 @@ fun FigureView(
 
 @Composable
 private fun PolygonCanvas(fig: Figure.Polygon, modifier: Modifier) {
-    val ink = Brand.Ink
-    val accent = Brand.Accent
-    val fill = Brand.AccentSoft
-    val bg = Brand.Paper.copy(alpha = 0.55f)
-    val line = Brand.Line
+    val mc = MassColors.current
+    val ink = mc.ink
+    val accent = mc.accent
+    val accentLabel = mc.accentText
+    val fill = mc.accentSoft
+    val bg = mc.surface
+    val line = mc.line
 
     Canvas(
         modifier = modifier
@@ -129,7 +131,7 @@ private fun PolygonCanvas(fig: Figure.Polygon, modifier: Modifier) {
             textAlign = Paint.Align.CENTER
         }
         val sidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accent.toArgb()
+            color = accentLabel.toArgb()
             textSize = 13.dp.toPx()
             isFakeBoldText = true
             textAlign = Paint.Align.CENTER
@@ -158,7 +160,6 @@ private fun PolygonCanvas(fig: Figure.Polygon, modifier: Modifier) {
             val mid = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
             val edge = b - a
             var normal = unit(Offset(-edge.y, edge.x))
-            // Выбираем нормаль, направленную от центра фигуры наружу
             val toCenter = Offset(cx - mid.x, cy - mid.y)
             if (normal.x * toCenter.x + normal.y * toCenter.y > 0f) {
                 normal = Offset(-normal.x, -normal.y)
@@ -173,12 +174,12 @@ private fun PolygonCanvas(fig: Figure.Polygon, modifier: Modifier) {
 @Composable
 private fun FunctionPlotCanvas(plot: Figure.FunctionPlot, modifier: Modifier) {
     val parsed = remember(plot.expr) { runCatching { Expr.parse(plot.expr) }.getOrNull() }
-    val ink = Brand.Ink
-    val inkSoft = Brand.InkSoft
-    val accent = Brand.Accent
-    val line = Brand.Line
-    val bg = Brand.Paper.copy(alpha = 0.55f)
-    val glass = Brand.Glass
+    val mc = MassColors.current
+    val ink = mc.ink
+    val inkSoft = mc.inkSoft
+    val accent = mc.accent
+    val line = mc.line
+    val bg = mc.surface
 
     Canvas(
         modifier = modifier
@@ -272,7 +273,7 @@ private fun FunctionPlotCanvas(plot: Figure.FunctionPlot, modifier: Modifier) {
         // Отмеченные точки
         for ((mx, my) in plot.marks) {
             val p = toScreen(mx, my)
-            drawCircle(color = glass, radius = 6.dp.toPx(), center = p)
+            drawCircle(color = bg, radius = 6.dp.toPx(), center = p)
             drawCircle(color = accent, radius = 4.2.dp.toPx(), center = p)
             val txt = "(${fmtCoord(mx)}; ${fmtCoord(my)})"
             val tx = (p.x + 8.dp.toPx()).coerceIn(8f, size.width - 68.dp.toPx())

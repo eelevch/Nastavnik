@@ -18,8 +18,6 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,14 +30,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,11 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,13 +71,13 @@ import app.nastavnik.R
 import app.nastavnik.ai.AiException
 import app.nastavnik.ai.AiProvider
 import app.nastavnik.ai.GigaChatClient
-import app.nastavnik.ai.KeyCheck
 import app.nastavnik.ai.ModelPresets
 import app.nastavnik.app
 import app.nastavnik.ui.MascotIcon
-import app.nastavnik.ui.mass.ChunkyButton
-import app.nastavnik.ui.mass.ChunkyCard
-import app.nastavnik.ui.mass.ChunkyStyle
+import app.nastavnik.ui.mass.MassButton
+import app.nastavnik.ui.mass.MassButtonKind
+import app.nastavnik.ui.mass.MassButtonSize
+import app.nastavnik.ui.mass.MassCard
 import app.nastavnik.ui.mass.MassColors
 import app.nastavnik.ui.mass.MassIconButton
 import kotlinx.coroutines.CancellationException
@@ -92,42 +86,44 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+data class GigaChatConnectInfo(
+    val visionAvailable: Boolean,
+)
+
 /**
- * Проверяет ключ авторизации Сбер GigaChat через реальный OAuth-обмен и список моделей,
- * и только при успехе сохраняет провайдера `AiProvider.GIGACHAT` и ключ в защищённое хранилище.
+ * Проверяет ключ авторизации Сбер GigaChat через OAuth-обмен и список моделей (`listModels`),
+ * сохраняет ключ в защищённое хранилище и сообщает, доступна ли мультимодальная модель Pro/Max для фото.
  */
-suspend fun connectAndVerifyGigaChatKey(host: NastavnikApp, rawKey: String): Result<Unit> {
+suspend fun connectAndVerifyGigaChatKeyWithInfo(host: NastavnikApp, rawKey: String): Result<GigaChatConnectInfo> {
     val normalized = GigaChatClient.normalizeBasicKey(rawKey)
     if (normalized.isBlank()) {
-        return Result.failure(IllegalArgumentException("Вставь или скопируй Authorization Key из Sber Studio"))
+        return Result.failure(IllegalArgumentException("Вставь или скопируй ключ авторизации из Sber Studio"))
     }
     val defaultModel = ModelPresets.defaultMentor(AiProvider.GIGACHAT)
     return try {
-        val check = withContext(Dispatchers.IO) {
-            host.gigaChat.checkKey(normalized, defaultModel)
+        val models = withContext(Dispatchers.IO) {
+            host.gigaChat.listModels(normalized)
         }
-        when (check) {
-            is KeyCheck.Ok, is KeyCheck.ModelMissing -> {
-                host.settings.setProvider(AiProvider.GIGACHAT)
-                host.settings.setModel(defaultModel, AiProvider.GIGACHAT)
-                host.settings.setCleanModel(ModelPresets.defaultClean(AiProvider.GIGACHAT), AiProvider.GIGACHAT)
-                host.settings.setApiKey(normalized, AiProvider.GIGACHAT)
-                Result.success(Unit)
-            }
-            is KeyCheck.Failed -> Result.failure(IllegalArgumentException(check.message))
-        }
+        val visionOk = models.isEmpty() || models.any { GigaChatClient.supportsImages(it) }
+        host.settings.setProvider(AiProvider.GIGACHAT)
+        host.settings.setModel(defaultModel, AiProvider.GIGACHAT)
+        host.settings.setCleanModel(ModelPresets.defaultClean(AiProvider.GIGACHAT), AiProvider.GIGACHAT)
+        host.settings.setApiKey(normalized, AiProvider.GIGACHAT)
+        Result.success(GigaChatConnectInfo(visionAvailable = visionOk))
     } catch (e: CancellationException) {
         throw e
     } catch (e: AiException) {
         Result.failure(IllegalArgumentException(e.userMessage))
-    } catch (e: Exception) {
-        Result.failure(IllegalArgumentException(e.message ?: "Не удалось проверить ключ GigaChat"))
+    } catch (_: Exception) {
+        Result.failure(IllegalArgumentException("Не удалось проверить ключ GigaChat. Проверь интернет и попробуй снова."))
     }
 }
 
+suspend fun connectAndVerifyGigaChatKey(host: NastavnikApp, rawKey: String): Result<Unit> =
+    connectAndVerifyGigaChatKeyWithInfo(host, rawKey).map { }
+
 /**
- * Компактный баннер подключения бесплатного в РФ Сбер GigaChat по Сбер ID (без VPN).
- * Открывает [SberStudioConnectDialog] с автоматическим подхватом ключа без ручного копирования.
+ * Компактная спокойная карточка подключения бесплатного Сбер GigaChat по Сбер ID («Тихая полка»).
  */
 @Composable
 fun AiConnectBanner(
@@ -141,8 +137,6 @@ fun AiConnectBanner(
     val mc = MassColors.current
 
     var showSberWebDialog by rememberSaveable { mutableStateOf(false) }
-    var showManualInput by rememberSaveable { mutableStateOf(false) }
-    var keyValue by rememberSaveable { mutableStateOf("") }
     var connecting by remember { mutableStateOf(false) }
     var connectedSuccess by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -155,7 +149,6 @@ fun AiConnectBanner(
             val res = connectAndVerifyGigaChatKey(host, candidate)
             connecting = false
             res.onSuccess {
-                keyValue = ""
                 if (showSberWebDialog) {
                     connectedSuccess = true
                 } else {
@@ -185,11 +178,10 @@ fun AiConnectBanner(
         )
     }
 
-    ChunkyCard(
+    MassCard(
         modifier = modifier.fillMaxWidth(),
-        backgroundColor = mc.greenSoft,
-        borderColor = mc.green.copy(alpha = 0.55f),
-        edgeColor = mc.greenEdge.copy(alpha = 0.45f),
+        backgroundColor = mc.surface,
+        borderColor = mc.lineStrong,
         contentPadding = PaddingValues(16.dp),
     ) {
         Row(
@@ -200,93 +192,54 @@ fun AiConnectBanner(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(mc.green),
+                    .background(mc.accentSoft),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_sparkle),
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = mc.accentText,
                     modifier = Modifier.size(20.dp),
                 )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Бесплатный ИИ по Сбер ID",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    text = "Подключить бесплатный ИИ",
+                    style = MaterialTheme.typography.titleSmall,
                     color = mc.ink,
                 )
                 Text(
-                    text = "Работает в РФ без VPN · ключ подхватится сам",
+                    text = "Вход по Сбер ID за 1 минуту · работает в РФ без VPN",
                     style = MaterialTheme.typography.bodySmall,
                     color = mc.inkSoft,
                 )
             }
         }
 
-        ChunkyButton(
-            text = "Войти по Сбер ID",
-            onClick = {
-                errorText = null
-                connectedSuccess = false
-                showSberWebDialog = true
-            },
-            modifier = Modifier.fillMaxWidth(),
-            color = mc.green,
-            edgeColor = mc.greenEdge,
-            icon = R.drawable.ic_sparkle,
-            enabled = !connecting,
-            minHeight = 50.dp,
-        )
-
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = if (showManualInput) "Скрыть поле ключа" else "Уже есть ключ? Вставить",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = mc.blue,
-                modifier = Modifier.clickable { showManualInput = !showManualInput },
+            MassButton(
+                text = "Подключить по Сбер ID",
+                onClick = {
+                    errorText = null
+                    connectedSuccess = false
+                    showSberWebDialog = true
+                },
+                modifier = Modifier.weight(1f),
+                kind = MassButtonKind.Primary,
+                size = MassButtonSize.Medium,
             )
             if (onMoreProviders != null) {
-                Text(
-                    text = "Другой провайдер",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = mc.inkSoft,
-                    modifier = Modifier.clickable(onClick = onMoreProviders),
+                MassButton(
+                    text = "Свой ключ",
+                    onClick = onMoreProviders,
+                    kind = MassButtonKind.Text,
+                    size = MassButtonSize.Medium,
                 )
             }
-        }
-
-        if (showManualInput) {
-            OutlinedTextField(
-                value = keyValue,
-                onValueChange = { keyValue = it; errorText = null },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                label = { Text("Authorization Key") },
-                placeholder = { Text("Вставь Base64-ключ из Sber Studio") },
-                shape = RoundedCornerShape(14.dp),
-            )
-            ChunkyButton(
-                text = if (connecting) "Проверяю…" else "Подключить",
-                onClick = { submitKey(keyValue) },
-                modifier = Modifier.fillMaxWidth(),
-                style = ChunkyStyle.Outline,
-                color = mc.green,
-                textColor = mc.greenEdge,
-                icon = R.drawable.ic_check,
-                enabled = !connecting && keyValue.isNotBlank(),
-                minHeight = 46.dp,
-            )
-        }
-
-        if (connecting) LinearProgressIndicator(Modifier.fillMaxWidth(), color = mc.green)
-        errorText?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = mc.red)
         }
     }
 }
@@ -334,7 +287,6 @@ private const val SBER_AUTO_HOOK_JS = """
     } catch (e) {}
   }
 
-  // 1) Clipboard hooks
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       var origWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
@@ -352,7 +304,6 @@ private const val SBER_AUTO_HOOK_JS = """
     } catch (e) {}
   }, true);
 
-  // 2) Same-origin fetch response scanner (zero-copy capture)
   try {
     if (window.fetch) {
       var origFetch = window.fetch.bind(window);
@@ -374,7 +325,6 @@ private const val SBER_AUTO_HOOK_JS = """
     }
   } catch (e) {}
 
-  // 3) XMLHttpRequest response scanner (zero-copy capture)
   try {
     var origOpen = XMLHttpRequest.prototype.open;
     var origSend = XMLHttpRequest.prototype.send;
@@ -394,13 +344,12 @@ private const val SBER_AUTO_HOOK_JS = """
     };
   } catch (e) {}
 
-  // 4) Visual hint style (NEVER auto-clicks — purely highlights the next button)
   function ensureHintCss() {
     if (document.getElementById('nastavnik-hint-css')) return;
     var st = document.createElement('style');
     st.id = 'nastavnik-hint-css';
-    st.textContent = '@keyframes nstPulse{0%,100%{box-shadow:0 0 0 3px #58CC02,0 0 0 7px rgba(88,204,2,0.32);}50%{box-shadow:0 0 0 4px #1CB0F6,0 0 0 11px rgba(28,176,246,0.22);}}' +
-      '.nastavnik-hint{outline:3px solid #58CC02 !important;outline-offset:2px !important;animation:nstPulse 1.5s infinite !important;border-radius:10px !important;}';
+    st.textContent = '@keyframes nstPulse{0%,100%{box-shadow:0 0 0 3px #3346D3,0 0 0 7px rgba(51,70,211,0.28);}50%{box-shadow:0 0 0 4px #3346D3,0 0 0 11px rgba(51,70,211,0.16);}}' +
+      '.nastavnik-hint{outline:3px solid #3346D3 !important;outline-offset:2px !important;animation:nstPulse 1.5s infinite !important;border-radius:10px !important;}';
     (document.head || document.documentElement).appendChild(st);
   }
 
@@ -408,7 +357,6 @@ private const val SBER_AUTO_HOOK_JS = """
   function scanDomAndStage() {
     try {
       ensureHintCss();
-      // Scan inputs, dialogs, modals, code blocks for generated key
       var nodes = document.querySelectorAll('input, textarea, [role="dialog"], .modal, code, pre');
       for (var i = 0; i < nodes.length && i < 80; i++) {
         var el = nodes[i];
@@ -416,7 +364,6 @@ private const val SBER_AUTO_HOOK_JS = """
         if (el.textContent && el.textContent.length >= 44) scanText(el.textContent);
       }
 
-      // Detect stage & highlight next target button (without clicking)
       var btns = document.querySelectorAll('button, a, [role="button"]');
       var prev = document.querySelectorAll('.nastavnik-hint');
       for (var p = 0; p < prev.length; p++) prev[p].classList.remove('nastavnik-hint');
@@ -445,49 +392,43 @@ private const val SBER_AUTO_HOOK_JS = """
         ['создать проект'],
         ['войти по сбер id', 'сбер id']
       ];
-      outer: for (var g = 0; g < priorities.length; g++) {
-        var kws = priorities[g];
-        for (var b = 0; b < btns.length && b < 200; b++) {
-          var bt = (btns[b].innerText || btns[b].textContent || '').trim().toLowerCase();
-          if (!bt || bt.length > 60) continue;
-          for (var k = 0; k < kws.length; k++) {
-            if (bt.indexOf(kws[k]) !== -1) {
-              btns[b].classList.add('nastavnik-hint');
-              break outer;
+
+      var matched = null;
+      for (var pr = 0; pr < priorities.length && !matched; pr++) {
+        var words = priorities[pr];
+        for (var b = 0; b < btns.length && !matched; b++) {
+          var btn = btns[b];
+          var txt = (btn.innerText || btn.textContent || '').trim().toLowerCase();
+          if (!txt || txt.length > 60) continue;
+          for (var w = 0; w < words.length; w++) {
+            if (txt.indexOf(words[w]) !== -1) {
+              var r = btn.getBoundingClientRect();
+              if (r.width > 20 && r.height > 16) {
+                matched = btn;
+                break;
+              }
             }
           }
         }
       }
+      if (matched) matched.classList.add('nastavnik-hint');
     } catch (e) {}
   }
 
-  var timer = null;
-  function scheduleScan() {
-    if (timer) return;
-    timer = setTimeout(function() {
-      timer = null;
-      scanDomAndStage();
-    }, 700);
+  if (document.body) {
+    scanDomAndStage();
   }
-
-  if (document.documentElement && window.MutationObserver) {
-    new MutationObserver(scheduleScan).observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      characterData: true
-    });
-  }
-  setTimeout(scanDomAndStage, 600);
+  try {
+    var obs = new MutationObserver(function() { scanDomAndStage(); });
+    obs.observe(document.documentElement || document.body, { childList: true, subtree: true });
+  } catch (e) {}
+  setInterval(scanDomAndStage, 1200);
 })();
 """
 
 /**
- * Полноэкранное встроенное окно входа по Сбер ID в Sber GigaChat Studio (`developers.sber.ru/studio/`):
- * - Доверяет сертификату НУЦ Минцифры через `network_security_config.xml`;
- * - Поддерживает бесшовный вход через приложение «СберБанк Онлайн» (`intent://`, `sberbankid://`);
- * - Автоматически перехватывает сгенерированный Authorization Key из `fetch`/`XHR`/DOM/буфера обмена
- *   без необходимости вручную копировать (с проверкой через `GigaChatClient.extractStrictAuthKey`);
- * - Подсвечивает следующую кнопку-шаг на странице (никогда не кликает за пользователя).
+ * Диалог входа по Сбер ID в стиле «Тихая полка» с защищённым `WebMessageListener`,
+ * очисткой сессии/буфера обмена и индикатором 3 шагов («1. Вход → 2. Проект → 3. Ключ»).
  */
 @Composable
 fun SberStudioConnectDialog(
@@ -495,18 +436,18 @@ fun SberStudioConnectDialog(
     connectedSuccess: Boolean = false,
     errorText: String?,
     onKeyDetected: (String) -> Unit,
-    onFinishedSuccess: () -> Unit = {},
+    onFinishedSuccess: () -> Unit = onDismissFallback,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val mc = MassColors.current
     val latestOnKeyDetected by rememberUpdatedState(onKeyDetected)
     val latestOnFinishedSuccess by rememberUpdatedState(onFinishedSuccess)
-    val mc = MassColors.current
 
+    var loadProgress by remember { mutableIntStateOf(0) }
     var currentUrl by remember { mutableStateOf(GigaChatClient.STUDIO_URL) }
     var stage by remember { mutableStateOf("login") }
-    var loadProgress by remember { mutableIntStateOf(15) }
     var localHint by remember { mutableStateOf<String?>(null) }
     var lastAutoSubmittedKey by remember { mutableStateOf("") }
     var menuOpen by remember { mutableStateOf(false) }
@@ -518,7 +459,7 @@ fun SberStudioConnectDialog(
     LaunchedEffect(connectedSuccess) {
         if (connectedSuccess) {
             clearPrimaryClipSafe(clipboardManager)
-            delay(1500)
+            delay(1400)
             latestOnFinishedSuccess()
         }
     }
@@ -597,7 +538,7 @@ fun SberStudioConnectDialog(
     val stepHint = when (activeStep) {
         1 -> "Войди по Сбер ID (через приложение или по СМС)"
         2 -> "Открой или создай проект «GigaChat API»"
-        else -> "Нажми «Настройки API» → «Получить ключ» — я подхвачу его сам"
+        else -> "Нажми «Настройки API» → «Получить ключ» — он подхватится сам"
     }
 
     Dialog(
@@ -619,7 +560,6 @@ fun SberStudioConnectDialog(
                         .statusBarsPadding()
                         .navigationBarsPadding(),
                 ) {
-                    // Компактная шапка: закрыть · 3-шаговый индикатор · меню ⋯
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -627,21 +567,27 @@ fun SberStudioConnectDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        MassIconButton(R.drawable.ic_close, "Закрыть", size = 40.dp, onClick = {
-                            if (!connecting) onDismiss()
-                        })
+                        MassIconButton(
+                            icon = R.drawable.ic_close,
+                            contentDescription = "Закрыть",
+                            onClick = { if (!connecting) onDismiss() },
+                        )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             StepBar(activeStep = activeStep)
                             Text(
                                 text = stepHint,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = mc.inkSoft,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                         Box {
-                            MassIconButton(R.drawable.ic_more, "Ещё", size = 40.dp, onClick = { menuOpen = true })
+                            MassIconButton(
+                                icon = R.drawable.ic_more,
+                                contentDescription = "Ещё",
+                                onClick = { menuOpen = true },
+                            )
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 DropdownMenuItem(
                                     text = { Text("Обновить страницу") },
@@ -664,9 +610,13 @@ fun SberStudioConnectDialog(
                     }
 
                     if (loadProgress in 1..99 || connecting) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth(), color = mc.green)
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = mc.accent,
+                            trackColor = mc.line,
+                        )
                     } else {
-                        HorizontalDivider(thickness = 2.dp, color = mc.border)
+                        HorizontalDivider(thickness = 1.dp, color = mc.line)
                     }
 
                     AndroidView(
@@ -676,9 +626,8 @@ fun SberStudioConnectDialog(
                             .fillMaxWidth(),
                     )
 
-                    HorizontalDivider(thickness = 2.dp, color = mc.border)
+                    HorizontalDivider(thickness = 1.dp, color = mc.line)
 
-                    // Компактная нижняя строка вместо громоздкой кнопки
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -688,51 +637,49 @@ fun SberStudioConnectDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         errorText?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = mc.red, textAlign = TextAlign.Center)
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = mc.danger, textAlign = TextAlign.Center)
                         }
                         localHint?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = mc.orange, textAlign = TextAlign.Center)
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = mc.warning, textAlign = TextAlign.Center)
                         }
                         if (connecting) {
                             Text(
-                                text = "Ключ найден! Подключаю Сбер GigaChat…",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = mc.greenEdge,
+                                text = "Ключ найден — подключаю Сбер GigaChat…",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = mc.success,
                             )
                         } else {
-                            Text(
-                                text = "Ключ уже скопирован? Вставить",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = mc.blue,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        val clipText = readPrimaryClipText(clipboardManager).orEmpty().trim()
-                                        val strict = GigaChatClient.extractStrictAuthKey(clipText)
-                                        val fallback = GigaChatClient.normalizeBasicKey(clipText)
-                                        when {
-                                            strict != null -> {
-                                                localHint = null
-                                                wipeSberWebSession()
-                                                latestOnKeyDetected(strict)
-                                            }
-                                            fallback.length >= 40 && !fallback.contains(' ') && !fallback.startsWith("http") -> {
-                                                localHint = null
-                                                wipeSberWebSession()
-                                                latestOnKeyDetected(fallback)
-                                            }
-                                            else -> {
-                                                localHint = "В буфере пока нет ключа. Нажми «Получить ключ» в настройках API — я подхвачу его сам."
-                                            }
+                            MassButton(
+                                text = "Ключ уже скопирован? Вставить из буфера",
+                                kind = MassButtonKind.Text,
+                                size = MassButtonSize.Medium,
+                                onClick = {
+                                    val clipText = readPrimaryClipText(clipboardManager).orEmpty().trim()
+                                    val strict = GigaChatClient.extractStrictAuthKey(clipText)
+                                    val fallback = GigaChatClient.normalizeBasicKey(clipText)
+                                    when {
+                                        strict != null -> {
+                                            localHint = null
+                                            wipeSberWebSession()
+                                            clearPrimaryClipSafe(clipboardManager)
+                                            latestOnKeyDetected(strict)
+                                        }
+                                        fallback.length >= 40 && !fallback.contains(' ') && !fallback.startsWith("http") -> {
+                                            localHint = null
+                                            wipeSberWebSession()
+                                            clearPrimaryClipSafe(clipboardManager)
+                                            latestOnKeyDetected(fallback)
+                                        }
+                                        else -> {
+                                            localHint = "В буфере пока нет ключа. Нажми «Получить ключ» в настройках API — он подхватится сам."
                                         }
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                },
                             )
                         }
                     }
                 }
 
-                // Радостный экран успеха с маскотом (закрывается сам через 1.5 сек)
                 if (connectedSuccess) {
                     Box(
                         modifier = Modifier
@@ -745,11 +692,11 @@ fun SberStudioConnectDialog(
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.padding(32.dp),
                         ) {
-                            MascotIcon(sizeDp = 88.dp)
+                            MascotIcon(sizeDp = 80.dp)
                             Text(
-                                text = "Готово! ИИ подключён",
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = mc.greenEdge,
+                                text = "Готово, ИИ подключён",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = mc.success,
                             )
                             Text(
                                 text = "Сбер GigaChat работает напрямую без VPN",
@@ -765,49 +712,54 @@ fun SberStudioConnectDialog(
     }
 }
 
+private val onDismissFallback: () -> Unit = {}
+
 @Composable
 private fun StepBar(activeStep: Int) {
     val mc = MassColors.current
     val steps = listOf(1 to "Вход", 2 to "Проект", 3 to "Ключ")
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         steps.forEach { (num, label) ->
             val done = num < activeStep
             val current = num == activeStep
             val dotBg = when {
-                done -> mc.green
-                current -> mc.blue
+                done -> mc.success
+                current -> mc.accent
                 else -> mc.surfaceAlt
             }
+            val dotFg = when {
+                done || current -> mc.onAccent
+                else -> mc.inkMuted
+            }
             val textColor = when {
-                done -> mc.greenEdge
-                current -> mc.blue
-                else -> mc.inkSoft
+                done -> mc.success
+                current -> mc.accentText
+                else -> mc.inkMuted
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(18.dp)
                         .clip(CircleShape)
-                        .background(dotBg)
-                        .then(if (!done && !current) Modifier.border(1.5.dp, mc.border, CircleShape) else Modifier),
+                        .background(dotBg),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = num.toString(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = if (done || current) Color.White else mc.inkSoft,
+                        text = if (done) "✓" else num.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = dotFg,
                     )
                 }
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (current) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
                     ),
                     color = textColor,
                     maxLines = 1,

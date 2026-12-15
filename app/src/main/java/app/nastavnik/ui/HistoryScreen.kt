@@ -113,7 +113,12 @@ private fun ConversationList(onOpen: (Long) -> Unit) {
     val rawList = items ?: return
     val list = if (BuildConfig.MASS) rawList.filterNot { it.subject.startsWith("coach:") } else rawList
     if (list.isEmpty()) {
-        Empty(R.drawable.ic_bulb, "Здесь будут твои задачи", "Попроси подсказку — кнопкой поверх приложения для записей или в тетради — задача появится в истории, и к ней можно будет вернуться.")
+        val emptyBody = if (BuildConfig.MASS) {
+            "Попроси подсказку в тетради — задача появится в истории, и к ней можно будет вернуться."
+        } else {
+            "Попроси подсказку — кнопкой поверх приложения для записей или в тетради — задача появится в истории, и к ней можно будет вернуться."
+        }
+        Empty(R.drawable.ic_bulb, "Здесь будут твои задачи", emptyBody)
         return
     }
     list.groupBy { dayLabel(it.updatedAt) }.forEach { (day, group) ->

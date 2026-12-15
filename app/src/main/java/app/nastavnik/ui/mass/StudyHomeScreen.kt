@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,27 +16,31 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,39 +48,47 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.R
 import app.nastavnik.ai.Prompts
 import app.nastavnik.app
+import app.nastavnik.data.Conversation
 import app.nastavnik.learn.ProgramMode
 import app.nastavnik.learn.ProgramRepo
 import app.nastavnik.program.SchoolSubject
 import app.nastavnik.ui.rememberImporters
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val RECENT_COACH_WINDOW_MS = 48L * 60 * 60 * 1000
+
+private val STUDY_GRADE_ROWS = listOf(
+    listOf(1 to "1 кл.", 2 to "2 кл.", 3 to "3 кл.", 4 to "4 кл."),
+    listOf(5 to "5 кл.", 6 to "6 кл.", 7 to "7 кл.", 8 to "8 кл."),
+    listOf(9 to "9 кл.", 10 to "10 кл.", 11 to "11 кл."),
+)
+
 /**
- * Главный экран «Книжная полка»:
- * 1) Заголовок «Учёба» + огонёк серии (если > 0 дней);
- * 2) Одна строка «Спроси или сфоткай ДЗ» (плюс компактный линк подключения Сбер ID, если ИИ не настроен);
- * 3) Сетка учебников с обложками (3 колонки на телефоне, 5 на планшете) и кнопкой «+ Добавить»;
- * 4) Карточка «Повторить карточки · N» только когда есть карточки к повторению.
+ * Главный экран массовой редакции («Тихая полка»):
+ * спокойный бумажный фон, один герой «Разобрать задание», до 2 контекстных строк и книжная полка учебников ФПУ.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StudyHomeScreen(
     resumeTick: Int,
     onOpenSubject: (SchoolSubject) -> Unit,
     onOpenCoach: (SchoolSubject?, String?, Uri?) -> Unit,
+    onOpenCoachConversation: (Long) -> Unit,
     onOpenReview: () -> Unit,
     onConnectAi: () -> Unit,
 ) {
     val context = LocalContext.current
     val host = context.app
+    val scope = rememberCoroutineScope()
     val mc = MassColors.current
 
     val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
@@ -83,9 +96,10 @@ fun StudyHomeScreen(
     val grade = Prompts.effectiveMassGrade(settings.learnerGrade)
     val aiReady by host.settings.aiReady.collectAsStateWithLifecycle()
 
-    var activeDays by remember { mutableIntStateOf(0) }
     var dueCards by remember { mutableIntStateOf(0) }
+    var recentCoach by remember { mutableStateOf<Conversation?>(null) }
     var showShelfEditor by remember { mutableStateOf(false) }
+    var showGradeSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(grade) {
         withContext(Dispatchers.IO) {
@@ -95,10 +109,15 @@ fun StudyHomeScreen(
 
     LaunchedEffect(resumeTick) {
         withContext(Dispatchers.IO) {
-            val days = runCatching { host.learning.activeWeekdays().size }.getOrDefault(0)
-            val due = runCatching { host.db.cards().dueCount(System.currentTimeMillis()) }.getOrDefault(0)
-            activeDays = days
+            val now = System.currentTimeMillis()
+            val due = runCatching { host.db.cards().dueCount(now) }.getOrDefault(0)
+            val cutoff = now - RECENT_COACH_WINDOW_MS
+            val recent = runCatching {
+                host.db.conversations().all()
+                    .firstOrNull { it.subject.startsWith("coach:") && it.updatedAt >= cutoff }
+            }.getOrNull()
             dueCards = due
+            recentCoach = recent
         }
     }
 
@@ -123,18 +142,20 @@ fun StudyHomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(mc.bg)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
+        // Верхний центрированный блок (maxWidth = 720.dp)
         Column(
             modifier = Modifier
-                .widthIn(max = 920.dp)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+                .widthIn(max = 720.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // 1. Заголовок «Учёба» + огонёк серии
+            // 1. Заголовок «Учёба» + чип класса
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -142,173 +163,137 @@ fun StudyHomeScreen(
             ) {
                 Text(
                     text = "Учёба",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    style = MaterialTheme.typography.displaySmall,
                     color = mc.ink,
                 )
-                if (activeDays > 0) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(mc.orangeSoft)
-                            .border(2.dp, mc.orange.copy(alpha = 0.55f), CircleShape)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_flame),
-                            contentDescription = "Активных дней на неделе",
-                            tint = mc.orange,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = activeDays.toString(),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = mc.orangeEdge,
-                        )
-                    }
-                }
+                MassChip(
+                    text = ProgramRepo.gradeFullLabel(grade),
+                    selected = false,
+                    onClick = { showGradeSheet = true },
+                )
             }
 
-            // 2. Одна строка «Спроси или сфоткай ДЗ»
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChunkyCard(
-                    onClick = { onOpenCoach(null, null, null) },
-                    backgroundColor = mc.surface,
-                    borderColor = mc.blue.copy(alpha = 0.5f),
-                    edgeColor = mc.blueEdge.copy(alpha = 0.45f),
-                    cornerRadius = 20.dp,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(mc.blue)
-                                .clickable { quickCamera.camera() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_camera),
-                                contentDescription = "Сфоткать ДЗ",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                text = "Спроси или сфоткай ДЗ",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = mc.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "Пошаговый разбор без списывания",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = mc.inkSoft,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Icon(
-                            painter = painterResource(R.drawable.ic_chevron),
-                            contentDescription = null,
-                            tint = mc.blue,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-
-                if (!aiReady) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(mc.greenSoft)
-                            .clickable(onClick = onConnectAi)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_sparkle),
-                                contentDescription = null,
-                                tint = mc.greenText,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = "Подключить бесплатный ИИ по Сбер ID",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = mc.greenText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Icon(
-                            painter = painterResource(R.drawable.ic_chevron),
-                            contentDescription = null,
-                            tint = mc.greenText,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
-
-            // 3. Сетка «Мои учебники»
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            // 2. Главная карточка «Разобрать задание»
+            MassCard(
+                onClick = { onOpenCoach(null, null, null) },
+                backgroundColor = mc.surface,
+                borderColor = mc.lineStrong,
+                contentPadding = PaddingValues(16.dp),
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Text(
-                        text = "Мои учебники",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                        color = mc.ink,
-                    )
                     Box(
                         modifier = Modifier
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(mc.surfaceAlt)
-                            .border(1.5.dp, mc.border, CircleShape)
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                            .background(mc.accentSoft)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Сфотографировать задание",
+                            ) { quickCamera.camera() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_camera),
+                            contentDescription = "Камера",
+                            tint = mc.accentText,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Text(
-                            text = ProgramRepo.gradeShortLabel(grade),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            text = "Разобрать задание",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = mc.ink,
+                        )
+                        Text(
+                            text = "Сфоткай или напиши — разберём по шагам, без готового ответа",
+                            style = MaterialTheme.typography.bodySmall,
                             color = mc.inkSoft,
                         )
                     }
+                    Icon(
+                        painter = painterResource(R.drawable.ic_chevron),
+                        contentDescription = null,
+                        tint = mc.inkMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
-                Text(
-                    text = "Изменить",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = mc.blue,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { showShelfEditor = true }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
             }
 
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val cols = if (maxWidth >= 600.dp) 5 else 3
-                val items: List<SchoolSubject?> = shelfSubjects + listOf(null)
-                val rows = items.chunked(cols)
+            // 3. Не более 2 контекстных строк по приоритету
+            val contextRows = buildList<@Composable () -> Unit> {
+                if (!aiReady) {
+                    add {
+                        MassListRow(
+                            title = "Подключить бесплатный ИИ · 1 минута",
+                            subtitle = "Вход по Сбер ID без VPN — ключ подхватится сам",
+                            icon = R.drawable.ic_sparkle,
+                            iconTint = mc.accentText,
+                            iconBg = mc.accentSoft,
+                            onClick = onConnectAi,
+                        )
+                    }
+                }
+                val rc = recentCoach
+                if (rc != null && size < 2) {
+                    val subjTitle = SchoolSubject.byId(rc.subject.removePrefix("coach:"))?.title
+                    add {
+                        MassListRow(
+                            title = "Продолжить: ${rc.title}",
+                            subtitle = subjTitle ?: "Прошлый разбор задания",
+                            icon = R.drawable.ic_bulb,
+                            iconTint = mc.accentText,
+                            iconBg = mc.surfaceAlt,
+                            onClick = { onOpenCoachConversation(rc.id) },
+                        )
+                    }
+                }
+                if (dueCards > 0 && size < 2) {
+                    add {
+                        MassListRow(
+                            title = "Повторить карточки · $dueCards",
+                            subtitle = "Интервальное повторение по конспектам",
+                            icon = R.drawable.ic_cards,
+                            iconTint = mc.warning,
+                            iconBg = mc.warningSoft,
+                            onClick = onOpenReview,
+                        )
+                    }
+                }
+            }
+
+            if (contextRows.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    contextRows.forEach { it() }
+                }
+            }
+        }
+
+        // 4. Книжная полка (центрируется до 720.dp на узком экране и раскрывается адаптивными колонками на планшете)
+        BoxWithConstraints(
+            modifier = Modifier
+                .widthIn(max = 980.dp)
+                .fillMaxWidth(),
+        ) {
+            val isWide = maxWidth >= 600.dp
+            val minTile = if (isWide) 132.dp else 104.dp
+            val cols = ((maxWidth + 12.dp) / (minTile + 12.dp)).toInt().coerceIn(3, if (isWide) 6 else 4)
+            val items: List<SchoolSubject?> = shelfSubjects + listOf(null)
+            val rows = items.chunked(cols)
+
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                MassSectionHeader(
+                    title = "Мои учебники",
+                    actionText = "Изменить",
+                    onAction = { showShelfEditor = true },
+                )
 
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     rows.forEach { rowItems ->
@@ -321,13 +306,19 @@ fun StudyHomeScreen(
                                     val (prog, book) = shelfModels[subj]
                                         ?: (host.programs.programFor(subj, grade) to host.programs.resolvedTextbook(subj, grade))
                                     val experimental = prog.mode == ProgramMode.EXPERIMENTAL
+                                    val interaction = remember { MutableInteractionSource() }
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable { onOpenSubject(subj) },
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(
+                                                interactionSource = interaction,
+                                                indication = ripple(),
+                                                role = Role.Button,
+                                                onClick = { onOpenSubject(subj) },
+                                            ),
                                         horizontalAlignment = Alignment.Start,
-                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         TextbookCover(
                                             subject = subj,
@@ -337,10 +328,10 @@ fun StudyHomeScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                         Text(
-                                            text = subj.shortTitle,
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                            text = SubjectStyle.shelfTitle(subj),
+                                            style = MaterialTheme.typography.titleSmall,
                                             color = mc.ink,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
@@ -356,297 +347,285 @@ fun StudyHomeScreen(
                                         )
                                     }
                                 } else {
-                                    // Плитка «+ Добавить»
+                                    val interaction = remember { MutableInteractionSource() }
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable { showShelfEditor = true },
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(
+                                                interactionSource = interaction,
+                                                indication = ripple(),
+                                                role = Role.Button,
+                                                onClick = { showShelfEditor = true },
+                                            ),
+                                        horizontalAlignment = Alignment.Start,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .aspectRatio(0.72f)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(mc.surfaceAlt)
-                                                .border(2.dp, mc.border, RoundedCornerShape(12.dp)),
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(mc.surface)
+                                                .border(1.dp, mc.lineStrong, RoundedCornerShape(10.dp)),
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .clip(CircleShape)
+                                                    .background(mc.surfaceAlt),
+                                                contentAlignment = Alignment.Center,
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(36.dp)
-                                                        .clip(CircleShape)
-                                                        .background(mc.blueSoft),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Icon(
-                                                        painter = painterResource(R.drawable.ic_plus),
-                                                        contentDescription = "Добавить предмет",
-                                                        tint = mc.blue,
-                                                        modifier = Modifier.size(20.dp),
-                                                    )
-                                                }
-                                                Text(
-                                                    text = "Добавить",
-                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                    color = mc.blue,
-                                                    textAlign = TextAlign.Center,
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_plus),
+                                                    contentDescription = "Добавить предмет",
+                                                    tint = mc.inkSoft,
+                                                    modifier = Modifier.size(20.dp),
                                                 )
                                             }
                                         }
                                         Text(
-                                            text = "Предмет",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            text = "Добавить предмет",
+                                            style = MaterialTheme.typography.titleSmall,
                                             color = mc.inkSoft,
-                                            maxLines = 1,
-                                        )
-                                        Text(
-                                            text = "27 всего",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = mc.inkSoft,
-                                            maxLines = 1,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
                             }
-                            repeat(cols - rowItems.size) {
+                            val missing = cols - rowItems.size
+                            repeat(missing) {
                                 Spacer(Modifier.weight(1f))
                             }
                         }
                     }
                 }
             }
-
-            // 4. Повторение карточек (только если есть карточки к повторению)
-            if (dueCards > 0) {
-                ChunkyCard(
-                    onClick = onOpenReview,
-                    backgroundColor = mc.orangeSoft,
-                    borderColor = mc.orange.copy(alpha = 0.55f),
-                    edgeColor = mc.orangeEdge.copy(alpha = 0.45f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(mc.orange),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_cards),
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        Text(
-                            text = "Повторить карточки · $dueCards",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = mc.ink,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            painter = painterResource(R.drawable.ic_chevron),
-                            contentDescription = null,
-                            tint = mc.orangeEdge,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
         }
+
+        Spacer(Modifier.height(96.dp))
+    }
+
+    if (showGradeSheet) {
+        GradePickerSheet(
+            currentGrade = grade,
+            onSelect = { newGrade ->
+                host.settings.setLearnerGrade(newGrade)
+                scope.launch(Dispatchers.IO) {
+                    host.programs.ensureDefaultsForGrade(newGrade)
+                }
+                showGradeSheet = false
+            },
+            onDismiss = { showGradeSheet = false },
+        )
     }
 
     if (showShelfEditor) {
         ShelfEditorSheet(
             grade = grade,
-            selected = shelfSubjects.map { it.id }.toSet(),
-            onSave = { nextIds ->
-                host.programs.setShelf(nextIds, grade)
-                showShelfEditor = false
+            selectedSubjects = shelfSubjects,
+            onToggle = { subj ->
+                if (subj in shelfSubjects) {
+                    host.programs.removeFromShelf(subj, grade)
+                } else {
+                    host.programs.addToShelf(subj, grade)
+                }
+            },
+            onResetDefault = {
+                host.programs.setShelf(SchoolSubject.defaultShelf(grade).map { it.id }, grade)
             },
             onDismiss = { showShelfEditor = false },
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun GradePickerSheet(
+    currentGrade: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    MassSheet(
+        onDismiss = onDismiss,
+        title = "Класс или уровень",
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            STUDY_GRADE_ROWS.forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    row.forEach { (g, label) ->
+                        MassChip(
+                            text = label,
+                            selected = currentGrade == g,
+                            onClick = { onSelect(g) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(12 to "Студент", 13 to "Для себя").forEach { (g, label) ->
+                    MassChip(
+                        text = label,
+                        selected = currentGrade == g,
+                        onClick = { onSelect(g) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ShelfEditorSheet(
     grade: Int,
-    selected: Set<String>,
-    onSave: (List<String>) -> Unit,
+    selectedSubjects: List<SchoolSubject>,
+    onToggle: (SchoolSubject) -> Unit,
+    onResetDefault: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val mc = MassColors.current
-    var picked by remember(selected) { mutableStateOf(selected) }
     val gradeSubjects = remember(grade) { SchoolSubject.forGrade(grade) }
-    val otherSubjects = remember(gradeSubjects) {
-        SchoolSubject.entries.filterNot { it in gradeSubjects }
-    }
+    val otherSubjects = remember(grade) { SchoolSubject.entries.filter { it !in gradeSubjects } }
+    val totalCount = SchoolSubject.entries.size
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = mc.bg,
+    MassSheet(
+        onDismiss = onDismiss,
+        title = "Предметы на полке",
     ) {
-        Column(
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Выбрано: ${selectedSubjects.size} из $totalCount",
+                style = MaterialTheme.typography.bodySmall,
+                color = mc.inkSoft,
+            )
+            MassButton(
+                text = "По умолчанию",
+                onClick = onResetDefault,
+                kind = MassButtonKind.Text,
+                size = MassButtonSize.Medium,
+            )
+        }
+
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .heightIn(max = 420.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Предметы на полке",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = mc.ink,
-                )
-                Text(
-                    text = "${picked.size} выбр.",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = mc.blue,
+            items(gradeSubjects, key = { it.id }) { subj ->
+                ShelfSubjectToggleRow(
+                    subject = subj,
+                    selected = subj in selectedSubjects,
+                    canDeselect = selectedSubjects.size > 1,
+                    onClick = { onToggle(subj) },
                 )
             }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "Для ${ProgramRepo.gradeFullLabel(grade)}",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = mc.inkSoft,
-                )
-                gradeSubjects.forEach { subj ->
-                    ShelfSubjectToggleRow(
-                        subject = subj,
-                        checked = subj.id in picked,
-                        onToggle = {
-                            picked = if (subj.id in picked) {
-                                if (picked.size > 1) picked - subj.id else picked
-                            } else {
-                                picked + subj.id
-                            }
-                        },
-                    )
-                }
-
-                if (otherSubjects.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Другие предметы",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = mc.inkSoft,
-                    )
-                    otherSubjects.forEach { subj ->
-                        ShelfSubjectToggleRow(
-                            subject = subj,
-                            checked = subj.id in picked,
-                            onToggle = {
-                                picked = if (subj.id in picked) {
-                                    if (picked.size > 1) picked - subj.id else picked
-                                } else {
-                                    picked + subj.id
-                                }
-                            },
+            if (otherSubjects.isNotEmpty()) {
+                item("other_header") {
+                    Column(Modifier.padding(top = 8.dp)) {
+                        HorizontalDivider(color = mc.line)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Другие классы и предметы",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = mc.inkSoft,
                         )
                     }
                 }
+                items(otherSubjects, key = { "other_${it.id}" }) { subj ->
+                    ShelfSubjectToggleRow(
+                        subject = subj,
+                        selected = subj in selectedSubjects,
+                        canDeselect = selectedSubjects.size > 1,
+                        onClick = { onToggle(subj) },
+                    )
+                }
             }
-
-            ChunkyButton(
-                text = "Сохранить полку",
-                onClick = {
-                    val ordered = SchoolSubject.entries.map { it.id }.filter { it in picked }
-                    onSave(ordered)
-                },
-                modifier = Modifier.fillMaxWidth(),
-                color = mc.green,
-                edgeColor = mc.greenEdge,
-                icon = R.drawable.ic_check,
-            )
-            Spacer(Modifier.height(6.dp))
         }
+
+        MassButton(
+            text = "Готово",
+            onClick = onDismiss,
+            modifier = Modifier.fillMaxWidth(),
+            kind = MassButtonKind.Primary,
+        )
     }
 }
 
 @Composable
 private fun ShelfSubjectToggleRow(
     subject: SchoolSubject,
-    checked: Boolean,
-    onToggle: () -> Unit,
+    selected: Boolean,
+    canDeselect: Boolean,
+    onClick: () -> Unit,
 ) {
     val mc = MassColors.current
     val shape = RoundedCornerShape(14.dp)
+    val enabled = !selected || canDeselect
+    val interaction = remember { MutableInteractionSource() }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 52.dp)
             .clip(shape)
-            .background(if (checked) mc.blueSoft else mc.surface)
-            .border(2.dp, if (checked) mc.blue else mc.border, shape)
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .background(if (selected) mc.accentSoft else mc.surface)
+            .border(1.dp, if (selected) mc.accent else mc.line, shape)
+            .toggleable(
+                value = selected,
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = ripple(),
+                role = Role.Checkbox,
+                onValueChange = { onClick() },
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(10.dp)
+                .clip(CircleShape)
                 .background(SubjectStyle.color(subject)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = SubjectStyle.glyph(subject),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
-                color = Color.White,
-                maxLines = 1,
-            )
-        }
+        )
         Text(
             text = subject.title,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            ),
             color = mc.ink,
             modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
         Box(
             modifier = Modifier
-                .size(24.dp)
+                .size(22.dp)
                 .clip(CircleShape)
-                .background(if (checked) mc.blue else mc.surfaceAlt)
-                .border(2.dp, if (checked) mc.blue else mc.border, CircleShape),
+                .background(if (selected) mc.accent else Color.Transparent)
+                .border(1.5.dp, if (selected) mc.accent else mc.lineStrong, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (checked) {
+            if (selected) {
                 Icon(
                     painter = painterResource(R.drawable.ic_check),
                     contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp),
+                    tint = mc.onAccent,
+                    modifier = Modifier.size(13.dp),
                 )
             }
         }

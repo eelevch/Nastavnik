@@ -4,36 +4,30 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ripple
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,9 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,17 +46,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.R
 import app.nastavnik.ai.Prompts
 import app.nastavnik.app
+import app.nastavnik.learn.CourseMaterial
 import app.nastavnik.learn.Curriculum
 import app.nastavnik.learn.ProgramMode
 import app.nastavnik.program.SchoolSubject
+import app.nastavnik.study.Homeworks
 import app.nastavnik.ui.rememberImporters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Страница предмета (открывается по нажатию на обложку с «Книжной полки»):
- * учебник и его обложка, текущая тема/глава, действия (ДЗ, Объясни тему, Проверь себя, Живой график) и материалы.
+ * Страница предмета («Тихая полка»):
+ * обложка и учебник, текущая тема/глава, одно главное действие «Разобрать задание» (с выбором камеры/фото/текста),
+ * вторичные учебные сценарии и прикреплённые материалы курса (открываются как тетради).
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SubjectScreen(
     subject: SchoolSubject,
@@ -72,8 +71,6 @@ fun SubjectScreen(
     onPracticeTopic: (String) -> Unit,
     onOpenLab: (String) -> Unit,
     onOpenMap: () -> Unit,
-    onRunDiagnostic: () -> Unit,
-    onOpenHomework: () -> Unit,
     onOpenNotebook: (Long) -> Unit,
 ) {
     val context = LocalContext.current
@@ -93,7 +90,7 @@ fun SubjectScreen(
     val hasUserCover = remember(coverRev, subject) { host.covers.hasUserCover(subject.id) }
     val shelfCount = remember(progState, grade) { host.programs.shelfSubjects(grade).size }
 
-    val activeChapter = remember(book, prog) {
+    val activeChapter = remember(book, prog, experimental) {
         if (!experimental && book != null && book.chapters.isNotEmpty()) {
             book.chapters[prog.currentChapter.coerceIn(0, book.chapters.lastIndex)]
         } else {
@@ -128,56 +125,89 @@ fun SubjectScreen(
         }
     }
 
-    var menuOpen by remember { mutableStateOf(false) }
+    var showCoverSheet by remember { mutableStateOf(false) }
+    var showHomeworkSheet by remember { mutableStateOf(false) }
     var showChapterSheet by remember { mutableStateOf(false) }
     var showTopicDialog by remember { mutableStateOf(false) }
     var showCustomTitleDialog by remember { mutableStateOf(false) }
+    var showAddMaterialSheet by remember { mutableStateOf(false) }
+    var materialPendingDelete by remember { mutableStateOf<CourseMaterial?>(null) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
 
-    // Импортер для фотографии собственной обложки
+    // Автоочистка статусного сообщения через 4 секунды (UI-21)
+    LaunchedEffect(statusMsg) {
+        if (statusMsg != null) {
+            delay(4000L)
+            statusMsg = null
+        }
+    }
+
     val coverImporters = rememberImporters(
         onImages = { uris ->
             val first = uris.firstOrNull() ?: return@rememberImporters
             scope.launch {
                 val ok = host.covers.saveUserCover(subject.id, first)
-                statusMsg = if (ok) "Своя обложка сохранена!" else "Не удалось сохранить фото обложки."
+                statusMsg = if (ok) "Обложка сохранена" else "Не удалось сохранить фото обложки"
             }
         },
         onPdf = { _ -> },
     )
 
-    // Импортер для PDF учебника или фото конспекта
+    val homeworkImporters = rememberImporters(
+        onImages = { uris ->
+            val first = uris.firstOrNull() ?: return@rememberImporters
+            onOpenCoach(subject, null, first)
+        },
+        onPdf = { _ -> },
+    )
+
     val materialImporters = rememberImporters(
         onImages = { uris ->
             if (uris.isEmpty()) return@rememberImporters
             scope.launch {
-                statusMsg = "Добавляю фото в конспект…"
+                statusMsg = "Готовлю конспект из фото…"
                 val nb = host.notebooks.importImages(uris)
                 if (nb != null) {
-                    host.programs.registerLessonMaterial(
-                        subject = subject,
-                        title = "Конспект · ${nb.title}",
-                        kind = "photo",
-                        notebookId = nb.id,
-                    )
+                    withContext(Dispatchers.IO) {
+                        host.programs.registerLessonMaterial(
+                            subject = subject,
+                            title = "Конспект · ${nb.title}",
+                            kind = "photo",
+                            notebookId = nb.id,
+                        )
+                    }
                     statusMsg = null
                     onOpenNotebook(nb.id)
                 } else {
-                    statusMsg = "Не получилось импортировать фото."
+                    statusMsg = "Не получилось импортировать фото"
                 }
             }
         },
         onPdf = { uri ->
             scope.launch {
-                statusMsg = "Прикрепляю PDF учебника…"
-                val res = host.programs.attachTextbookPdf(context, subject, uri)
-                statusMsg = res.fold(
-                    onSuccess = { "PDF «${it.title}» прикреплён к предмету!" },
-                    onFailure = { it.message ?: "Не удалось открыть PDF." },
-                )
+                statusMsg = "Импортирую PDF в тетрадь…"
+                val nb = host.notebooks.importPdf(uri)
+                if (nb != null) {
+                    withContext(Dispatchers.IO) {
+                        host.programs.registerLessonMaterial(
+                            subject = subject,
+                            title = nb.title,
+                            kind = "pdf",
+                            notebookId = nb.id,
+                        )
+                    }
+                    statusMsg = null
+                    onOpenNotebook(nb.id)
+                } else {
+                    statusMsg = "Не удалось открыть PDF (возможно, файл защищён паролем)"
+                }
             }
         },
     )
+
+    val topicForPrompt = activeTopicLabel.ifBlank {
+        if (!experimental && book != null) "текущая тема учебника «${book.title}»" else "текущая тема курса «${subject.title}»"
+    }
 
     MassScaffold(
         topBar = {
@@ -185,143 +215,113 @@ fun SubjectScreen(
                 title = subject.title,
                 onBack = onBack,
                 actions = {
-                    Box {
-                        MassIconButton(R.drawable.ic_more, "Меню предмета", onClick = { menuOpen = true })
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Сменить учебник") },
-                                onClick = {
-                                    menuOpen = false
-                                    onPickTextbook()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(if (experimental) "Вернуться к учебнику ФПУ" else "Своя / экспериментальная программа")
-                                },
-                                onClick = {
-                                    menuOpen = false
-                                    if (experimental) {
-                                        host.programs.setMode(subject, ProgramMode.TEXTBOOK, grade)
-                                    } else {
-                                        showCustomTitleDialog = true
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Сфоткать свою обложку") },
-                                onClick = {
-                                    menuOpen = false
-                                    coverImporters.camera()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Выбрать обложку из галереи") },
-                                onClick = {
-                                    menuOpen = false
-                                    coverImporters.gallery()
-                                },
-                            )
-                            if (hasUserCover) {
-                                DropdownMenuItem(
-                                    text = { Text("Убрать свою обложку") },
-                                    onClick = {
-                                        menuOpen = false
-                                        scope.launch { host.covers.deleteUserCover(subject.id) }
-                                    },
-                                )
-                            }
-                            if (shelfCount > 1) {
-                                DropdownMenuItem(
-                                    text = { Text("Убрать с полки", color = mc.red) },
-                                    onClick = {
-                                        menuOpen = false
-                                        host.programs.removeFromShelf(subject, grade)
-                                        onBack()
-                                    },
-                                )
-                            }
-                        }
-                    }
+                    MassIconButton(
+                        icon = R.drawable.ic_more,
+                        contentDescription = "Настройки учебника",
+                        onClick = { showCoverSheet = true },
+                    )
                 },
             )
         },
     ) {
-        // 1. Шапка с обложкой 120.dp и метаданными учебника
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            TextbookCover(
-                subject = subject,
-                book = book,
-                grade = grade,
-                experimental = experimental,
-                modifier = Modifier
-                    .width(116.dp)
-                    .clickable { coverImporters.camera() },
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        // 1. Шапка учебника
+        MassCard(contentPadding = PaddingValues(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text(
-                    text = if (experimental) {
-                        prog.customTitle.ifBlank { "Своя программа · ${subject.title}" }
-                    } else {
-                        book?.title ?: subject.title
-                    },
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = mc.ink,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+                val coverInteraction = remember { MutableInteractionSource() }
+                TextbookCover(
+                    subject = subject,
+                    book = book,
+                    grade = grade,
+                    experimental = experimental,
+                    modifier = Modifier
+                        .width(84.dp)
+                        .clickable(
+                            interactionSource = coverInteraction,
+                            indication = ripple(),
+                            role = Role.Button,
+                            onClickLabel = "Настроить учебник или обложку",
+                            onClick = { showCoverSheet = true },
+                        ),
                 )
-                if (!experimental && book != null && book.authors.isNotBlank()) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(
-                        text = book.authors,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = mc.inkSoft,
+                        text = if (experimental) {
+                            prog.customTitle.ifBlank { "Своя программа · ${subject.title}" }
+                        } else {
+                            book?.title ?: subject.title
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = mc.ink,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (experimental) {
-                        MetaBadge("Своя программа", mc.orangeSoft, mc.orangeEdge)
-                    } else if (book != null) {
-                        MetaBadge(book.gradeLabel, mc.surfaceAlt, mc.inkSoft)
-                        if (book.inCurrentFpu) {
-                            MetaBadge("ФПУ", mc.greenSoft, mc.greenEdge)
+                    Text(
+                        text = if (experimental) {
+                            "Обучение по конспектам и материалам урока"
                         } else {
-                            MetaBadge("Ранее в ФПУ", mc.surfaceAlt, mc.inkSoft)
-                        }
-                        if (book.level.isNotBlank()) {
-                            MetaBadge(book.level, mc.blueSoft, mc.blueEdge)
+                            book?.authors?.ifBlank { book.publisher } ?: "Федеральный перечень учебников"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = mc.inkSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(mc.surfaceAlt)
+                                .border(1.dp, mc.line, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = book?.gradeLabel ?: "$grade кл.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = mc.inkSoft,
+                            )
                         }
                     }
+                    MassButton(
+                        text = "Сменить учебник",
+                        onClick = onPickTextbook,
+                        kind = MassButtonKind.Text,
+                        size = MassButtonSize.Medium,
+                    )
                 }
-                Text(
-                    text = "Сменить учебник →",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = mc.blue,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onPickTextbook)
-                        .padding(vertical = 2.dp),
-                )
             }
         }
 
         statusMsg?.let { msg ->
-            Text(msg, style = MaterialTheme.typography.bodySmall, color = mc.blueEdge)
+            MassCard(
+                backgroundColor = mc.accentSoft,
+                borderColor = mc.accent.copy(alpha = 0.35f),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = mc.accentText,
+                )
+            }
         }
 
-        // 2. Карточка «Сейчас проходим»
-        ChunkyCard(
+        // 2. Сейчас проходим
+        MassListRow(
+            title = "Сейчас проходим",
+            subtitle = activeTopicLabel.ifBlank { "Указать главу или тему урока" },
+            icon = R.drawable.ic_book,
+            iconTint = mc.accentText,
+            iconBg = mc.surfaceAlt,
             onClick = {
                 if (!experimental && book != null && book.chapters.isNotEmpty()) {
                     showChapterSheet = true
@@ -329,373 +329,429 @@ fun SubjectScreen(
                     showTopicDialog = true
                 }
             },
-            backgroundColor = mc.surface,
-            contentPadding = PaddingValues(16.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "СЕЙЧАС ПРОХОДИМ",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = mc.inkSoft,
-                    )
-                    Text(
-                        text = activeTopicLabel.ifBlank { "Укажи текущую тему или параграф" },
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (activeTopicLabel.isNotBlank()) mc.ink else mc.blue,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Icon(
-                    painter = painterResource(R.drawable.ic_chevron),
-                    contentDescription = null,
-                    tint = mc.inkSoft,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
+        )
 
-        // 3. Главные действия по предмету
-        val topicPromptName = activeTopicLabel.ifBlank { subject.title }
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            ChunkyButton(
-                text = "Помочь с ДЗ",
-                onClick = { onOpenCoach(subject, null, null) },
-                modifier = Modifier.fillMaxWidth(),
-                color = mc.green,
-                edgeColor = mc.greenEdge,
-                icon = R.drawable.ic_camera,
+        // 3. Единственная главная кнопка «Разобрать задание»
+        MassButton(
+            text = "Разобрать задание",
+            onClick = { showHomeworkSheet = true },
+            modifier = Modifier.fillMaxWidth(),
+            kind = MassButtonKind.Primary,
+            size = MassButtonSize.Large,
+            icon = R.drawable.ic_camera,
+        )
+
+        // 4. Вторичные учебные действия
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            MassListRow(
+                title = "Объяснить тему",
+                subtitle = "Коротко по учебнику + пример и задача на проверку",
+                icon = R.drawable.ic_bulb,
+                iconTint = mc.accentText,
+                iconBg = mc.accentSoft,
+                onClick = {
+                    val prompt = "Объясни мне тему «$topicForPrompt» простыми словами строго по нашей школьной программе: главная идея, один понятный пример и типичная ошибка. Потом задай один короткий вопрос на понимание."
+                    onOpenCoach(subject, prompt, null)
+                },
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                ChunkyButton(
-                    text = "Объясни тему",
-                    onClick = {
-                        onOpenCoach(
-                            subject,
-                            "Объясни тему «$topicPromptName» простыми словами по нашей программе: главная идея, 1 понятный пример и частая ошибка, а потом задай 1 короткий вопрос на проверку.",
-                            null,
-                        )
-                    },
-                    modifier = Modifier.weight(1f),
-                    style = ChunkyStyle.Outline,
-                    color = mc.blue,
-                    textColor = mc.blueEdge,
-                    icon = R.drawable.ic_bulb,
-                )
-                ChunkyButton(
-                    text = "Проверь себя",
-                    onClick = {
-                        if (deterministicTopicId != null) {
-                            onPracticeTopic(deterministicTopicId)
-                        } else {
-                            onOpenCoach(
-                                subject,
-                                "Проведи короткую самопроверку по теме «$topicPromptName» (3 вопроса по одному за раз, без готовых ответов).",
-                                null,
-                            )
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    style = ChunkyStyle.Outline,
-                    color = mc.orange,
-                    textColor = mc.orangeEdge,
-                    icon = R.drawable.ic_target,
-                )
-            }
+            MassListRow(
+                title = "Проверить себя",
+                subtitle = if (deterministicTopicId != null) {
+                    "Тренажёр с мгновенной проверкой без интернета"
+                } else {
+                    "Мини-опрос из 5 вопросов по текущей теме"
+                },
+                icon = R.drawable.ic_target,
+                iconTint = mc.success,
+                iconBg = mc.successSoft,
+                onClick = {
+                    if (deterministicTopicId != null) {
+                        onPracticeTopic(deterministicTopicId)
+                    } else {
+                        val prompt = "Задай мне 5 вопросов по теме «$topicForPrompt» по одному, проверяй ответы и коротко объясняй ошибки."
+                        onOpenCoach(subject, prompt, null)
+                    }
+                },
+            )
 
             if (labId != null) {
-                ChunkyButton(
-                    text = "Живой график",
-                    onClick = { onOpenLab(labId) },
-                    modifier = Modifier.fillMaxWidth(),
-                    style = ChunkyStyle.Outline,
-                    color = mc.purple,
-                    textColor = mc.purpleEdge,
+                MassListRow(
+                    title = "Живой график",
+                    subtitle = "Интерактивная модель функций и фигур",
                     icon = R.drawable.ic_axes,
-                    minHeight = 48.dp,
+                    iconTint = mc.accentText,
+                    iconBg = mc.surfaceAlt,
+                    onClick = { onOpenLab(labId) },
                 )
             }
 
             if (subject.isMathTrack) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    ChunkyButton(
-                        text = "Карта знаний",
-                        onClick = onOpenMap,
-                        modifier = Modifier.weight(1f),
-                        style = ChunkyStyle.Outline,
-                        color = mc.border,
-                        textColor = mc.ink,
-                        icon = R.drawable.ic_chart,
-                        minHeight = 46.dp,
-                    )
-                    ChunkyButton(
-                        text = "Пробелы",
-                        onClick = onRunDiagnostic,
-                        modifier = Modifier.weight(1f),
-                        style = ChunkyStyle.Outline,
-                        color = mc.border,
-                        textColor = mc.ink,
-                        icon = R.drawable.ic_sparkle,
-                        minHeight = 46.dp,
-                    )
-                }
+                MassListRow(
+                    title = "Карта знаний",
+                    subtitle = "Освоенные темы и пробелы по математике",
+                    icon = R.drawable.ic_chart,
+                    iconTint = mc.inkSoft,
+                    iconBg = mc.surfaceAlt,
+                    onClick = onOpenMap,
+                )
             }
         }
 
-        // 4. Материалы: PDF учебника и фото уроков/конспектов
-        ChunkyCard(contentPadding = PaddingValues(16.dp)) {
-            Text(
-                text = "Материалы",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                color = mc.ink,
+        // 5. Материалы курса
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MassSectionHeader(
+                title = "Материалы",
+                actionText = "Добавить",
+                onAction = { showAddMaterialSheet = true },
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                ChunkyButton(
-                    text = if (prog.pdfBookId.isNotBlank()) "Открыть PDF" else "Свой PDF",
-                    onClick = {
-                        if (prog.pdfBookId.isNotBlank()) onOpenHomework() else materialImporters.pdf()
-                    },
-                    modifier = Modifier.weight(1f),
-                    style = ChunkyStyle.Outline,
-                    color = mc.border,
-                    textColor = mc.ink,
-                    icon = R.drawable.ic_pdf,
-                    minHeight = 46.dp,
-                )
-                ChunkyButton(
-                    text = "Фото урока",
-                    onClick = { materialImporters.camera() },
-                    modifier = Modifier.weight(1f),
-                    style = ChunkyStyle.Outline,
-                    color = mc.border,
-                    textColor = mc.ink,
-                    icon = R.drawable.ic_camera,
-                    minHeight = 46.dp,
-                )
-            }
-
             if (materials.isEmpty()) {
-                Text(
-                    text = "Можно прикрепить свой PDF учебника или фотки конспектов — Наставник учтёт их в разборе ДЗ.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = mc.inkSoft,
-                )
+                MassCard(
+                    backgroundColor = mc.surface,
+                    contentPadding = PaddingValues(16.dp),
+                ) {
+                    Text(
+                        text = "Прикрепи PDF учебника или фото конспектов — они откроются как тетради, а наставник учтёт их при разборе ДЗ.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = mc.inkSoft,
+                    )
+                }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     materials.forEach { mat ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(mc.surfaceAlt)
-                                .clickable {
-                                    when {
-                                        mat.notebookId != 0L -> onOpenNotebook(mat.notebookId)
-                                        mat.pdfBookId.isNotBlank() -> onOpenHomework()
+                        MassListRow(
+                            title = mat.title,
+                            subtitle = if (mat.kind.contains("pdf")) "PDF-тетрадь" else "Конспект из фото",
+                            icon = if (mat.kind.contains("pdf")) R.drawable.ic_pdf else R.drawable.ic_notebook,
+                            iconTint = mc.accentText,
+                            iconBg = mc.surfaceAlt,
+                            onClick = {
+                                if (mat.notebookId != 0L) {
+                                    onOpenNotebook(mat.notebookId)
+                                } else if (mat.pdfBookId.isNotBlank()) {
+                                    scope.launch {
+                                        val pdfFile = Homeworks.bookFile(context, mat.pdfBookId)
+                                        if (pdfFile.exists()) {
+                                            statusMsg = "Открываю PDF в тетради…"
+                                            val nb = host.notebooks.importPdf(Uri.fromFile(pdfFile), mat.title)
+                                            statusMsg = null
+                                            if (nb != null) onOpenNotebook(nb.id)
+                                            else statusMsg = "Не удалось открыть прикреплённый PDF"
+                                        } else {
+                                            statusMsg = "Файл PDF не найден на устройстве"
+                                        }
                                     }
                                 }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(if (mat.kind == "photo") R.drawable.ic_image else R.drawable.ic_pdf),
-                                contentDescription = null,
-                                tint = mc.blue,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = mat.title,
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = mc.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                painter = painterResource(R.drawable.ic_trash),
-                                contentDescription = "Удалить",
-                                tint = mc.inkSoft,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable { host.programs.removeMaterial(mat.id) },
-                            )
-                        }
+                            },
+                            trailing = {
+                                MassIconButton(
+                                    icon = R.drawable.ic_trash,
+                                    contentDescription = "Удалить материал",
+                                    tint = mc.inkMuted,
+                                    bordered = false,
+                                    onClick = { materialPendingDelete = mat },
+                                )
+                            },
+                        )
                     }
                 }
             }
         }
     }
 
-    // Выбор главы для кураторских учебников
-    if (showChapterSheet && book != null && book.chapters.isNotEmpty()) {
-        ModalBottomSheet(
-            onDismissRequest = { showChapterSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = mc.bg,
+    // Шит настройки обложки и учебника
+    if (showCoverSheet) {
+        MassSheet(
+            onDismiss = { showCoverSheet = false },
+            title = subject.title,
         ) {
-            Column(
+            MassListRow(
+                title = "Сменить учебник",
+                subtitle = "Каталог ФПУ Минпросвещения РФ",
+                icon = R.drawable.ic_book,
+                onClick = {
+                    showCoverSheet = false
+                    onPickTextbook()
+                },
+            )
+            MassListRow(
+                title = "Сфотографировать обложку",
+                icon = R.drawable.ic_camera,
+                onClick = {
+                    showCoverSheet = false
+                    coverImporters.camera()
+                },
+            )
+            MassListRow(
+                title = "Выбрать обложку из галереи",
+                icon = R.drawable.ic_image,
+                onClick = {
+                    showCoverSheet = false
+                    coverImporters.gallery()
+                },
+            )
+            if (hasUserCover) {
+                MassListRow(
+                    title = "Убрать свою обложку",
+                    icon = R.drawable.ic_trash,
+                    iconTint = mc.danger,
+                    iconBg = mc.dangerSoft,
+                    onClick = {
+                        showCoverSheet = false
+                        scope.launch {
+                            host.covers.deleteUserCover(subject.id)
+                            statusMsg = "Своя обложка удалена"
+                        }
+                    },
+                )
+            }
+            MassListRow(
+                title = if (experimental) "Вернуться к учебнику ФПУ" else "Своя программа (конспекты)",
+                icon = R.drawable.ic_pen,
+                onClick = {
+                    showCoverSheet = false
+                    if (experimental) {
+                        host.programs.setMode(subject, ProgramMode.TEXTBOOK, grade)
+                    } else {
+                        showCustomTitleDialog = true
+                    }
+                },
+            )
+            if (shelfCount > 1) {
+                MassListRow(
+                    title = "Убрать предмет с полки",
+                    icon = R.drawable.ic_close,
+                    iconTint = mc.danger,
+                    iconBg = mc.dangerSoft,
+                    showChevron = false,
+                    onClick = {
+                        showCoverSheet = false
+                        host.programs.removeFromShelf(subject, grade)
+                        onBack()
+                    },
+                )
+            }
+        }
+    }
+
+    // Шит «Разобрать задание» (камера / галерея / текст)
+    if (showHomeworkSheet) {
+        MassSheet(
+            onDismiss = { showHomeworkSheet = false },
+            title = "Разобрать задание",
+        ) {
+            MassListRow(
+                title = "Сфотографировать",
+                subtitle = "Снять условие или черновик в тетради",
+                icon = R.drawable.ic_camera,
+                iconTint = mc.accentText,
+                iconBg = mc.accentSoft,
+                onClick = {
+                    showHomeworkSheet = false
+                    homeworkImporters.camera()
+                },
+            )
+            MassListRow(
+                title = "Выбрать фото",
+                subtitle = "Загрузить снимок из галереи",
+                icon = R.drawable.ic_image,
+                onClick = {
+                    showHomeworkSheet = false
+                    homeworkImporters.gallery()
+                },
+            )
+            MassListRow(
+                title = "Написать текстом",
+                subtitle = "Ввести условие или вопрос вручную",
+                icon = R.drawable.ic_pen,
+                onClick = {
+                    showHomeworkSheet = false
+                    onOpenCoach(subject, null, null)
+                },
+            )
+        }
+    }
+
+    // Шит «Добавить материал»
+    if (showAddMaterialSheet) {
+        MassSheet(
+            onDismiss = { showAddMaterialSheet = false },
+            title = "Добавить материал",
+        ) {
+            MassListRow(
+                title = "Сфотографировать конспект",
+                icon = R.drawable.ic_camera,
+                onClick = {
+                    showAddMaterialSheet = false
+                    materialImporters.camera()
+                },
+            )
+            MassListRow(
+                title = "Фото из галереи",
+                icon = R.drawable.ic_image,
+                onClick = {
+                    showAddMaterialSheet = false
+                    materialImporters.gallery()
+                },
+            )
+            MassListRow(
+                title = "Прикрепить PDF",
+                subtitle = "Откроется как тетрадь с возможностью писать поверх страниц",
+                icon = R.drawable.ic_pdf,
+                onClick = {
+                    showAddMaterialSheet = false
+                    materialImporters.pdf()
+                },
+            )
+        }
+    }
+
+    // Шит выбора главы учебника
+    if (showChapterSheet && book != null && book.chapters.isNotEmpty()) {
+        val currentIdx = prog.currentChapter.coerceIn(0, book.chapters.lastIndex)
+        MassSheet(
+            onDismiss = { showChapterSheet = false },
+            title = "Какую главу сейчас проходите?",
+        ) {
+            Text(
+                text = "Наставник не использует формулы и теоремы из ещё не пройденных глав.",
+                style = MaterialTheme.typography.bodySmall,
+                color = mc.inkSoft,
+            )
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = "Какую главу сейчас проходите?",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = mc.ink,
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    book.chapters.forEachIndexed { idx, ch ->
-                        val selected = idx == prog.currentChapter && prog.currentTopicText.isBlank()
-                        val shape = RoundedCornerShape(14.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(shape)
-                                .background(if (selected) mc.greenSoft else mc.surface)
-                                .border(2.dp, if (selected) mc.green else mc.border, shape)
-                                .clickable {
-                                    host.programs.setCurrentChapter(subject, idx, grade)
-                                    host.programs.setCurrentTopicText(subject, "")
+                itemsIndexed(book.chapters) { idx, ch ->
+                    val isSelected = idx == currentIdx && prog.currentTopicText.isBlank()
+                    val shape = RoundedCornerShape(14.dp)
+                    val interaction = remember { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clip(shape)
+                            .background(if (isSelected) mc.accentSoft else mc.surface)
+                            .border(1.dp, if (isSelected) mc.accent else mc.line, shape)
+                            .selectable(
+                                selected = isSelected,
+                                interactionSource = interaction,
+                                indication = ripple(),
+                                role = Role.RadioButton,
+                                onClick = {
+                                    scope.launch(Dispatchers.IO) {
+                                        host.programs.setCurrentChapter(subject, idx, grade)
+                                        host.programs.setCurrentTopicText(subject, "")
+                                    }
                                     showChapterSheet = false
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
+                                },
+                            )
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = ch.number,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                color = if (selected) mc.greenEdge else mc.blue,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isSelected) mc.accentText else mc.inkMuted,
                             )
                             Text(
                                 text = ch.title,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
                                 color = mc.ink,
-                                modifier = Modifier.weight(1f),
                             )
-                            if (selected) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_check),
-                                    contentDescription = null,
-                                    tint = mc.greenEdge,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                        }
+                        if (isSelected) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_check),
+                                contentDescription = null,
+                                tint = mc.accentText,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 }
-                ChunkyButton(
-                    text = "Написать свою тему вручную",
-                    onClick = {
-                        showChapterSheet = false
-                        showTopicDialog = true
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    style = ChunkyStyle.Outline,
-                    color = mc.border,
-                    textColor = mc.ink,
-                    minHeight = 46.dp,
-                )
-                Spacer(Modifier.height(6.dp))
             }
+            MassButton(
+                text = "Написать свою тему вручную",
+                onClick = {
+                    showChapterSheet = false
+                    showTopicDialog = true
+                },
+                modifier = Modifier.fillMaxWidth(),
+                kind = MassButtonKind.Outline,
+                size = MassButtonSize.Medium,
+            )
         }
     }
 
-    // Ввод текущей темы вручную (для любого учебника ФПУ или своей программы)
     if (showTopicDialog) {
-        var topicInput by remember(prog.currentTopicText) { mutableStateOf(prog.currentTopicText) }
-        AlertDialog(
-            onDismissRequest = { showTopicDialog = false },
-            title = { Text("Текущая тема урока") },
-            text = {
-                OutlinedTextField(
-                    value = topicInput,
-                    onValueChange = { topicInput = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text("Например: § 14 · Теорема Пифагора") },
-                )
+        var topicDraft by remember(prog.currentTopicText) { mutableStateOf(prog.currentTopicText) }
+        MassDialog(
+            onDismiss = { showTopicDialog = false },
+            title = "Текущая тема урока",
+            bodyContent = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MassTextField(
+                        value = topicDraft,
+                        onValueChange = { topicDraft = it },
+                        placeholder = "Например: § 14 · Теорема Пифагора",
+                        onClear = { topicDraft = "" },
+                    )
+                }
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        host.programs.setCurrentTopicText(subject, topicInput)
-                        showTopicDialog = false
-                    },
-                ) { Text("Сохранить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTopicDialog = false }) { Text("Отмена") }
+            confirmText = "Сохранить",
+            onConfirm = {
+                scope.launch(Dispatchers.IO) {
+                    host.programs.setCurrentTopicText(subject, topicDraft)
+                }
+                showTopicDialog = false
             },
         )
     }
 
-    // Переключение на свою / экспериментальную программу
     if (showCustomTitleDialog) {
-        var titleInput by remember(prog.customTitle) { mutableStateOf(prog.customTitle) }
-        AlertDialog(
-            onDismissRequest = { showCustomTitleDialog = false },
-            title = { Text("Своя программа") },
-            text = {
-                OutlinedTextField(
-                    value = titleInput,
-                    onValueChange = { titleInput = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text("Например: Лицейский курс / конспекты") },
+        var customDraft by remember(prog.customTitle) { mutableStateOf(prog.customTitle) }
+        MassDialog(
+            onDismiss = { showCustomTitleDialog = false },
+            title = "Своя программа",
+            bodyContent = {
+                MassTextField(
+                    value = customDraft,
+                    onValueChange = { customDraft = it },
+                    placeholder = "Например: Лицейский курс / конспекты",
+                    onClear = { customDraft = "" },
                 )
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        host.programs.setExperimental(subject, titleInput)
-                        showCustomTitleDialog = false
-                    },
-                ) { Text("Включить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomTitleDialog = false }) { Text("Отмена") }
+            confirmText = "Включить",
+            onConfirm = {
+                scope.launch(Dispatchers.IO) {
+                    host.programs.setExperimental(subject, customDraft)
+                }
+                showCustomTitleDialog = false
             },
         )
     }
-}
 
-@Composable
-private fun MetaBadge(text: String, bg: Color, fg: Color) {
-    Box(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(bg)
-            .padding(horizontal = 9.dp, vertical = 3.dp),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-            color = fg,
-            maxLines = 1,
+    materialPendingDelete?.let { target ->
+        MassDialog(
+            onDismiss = { materialPendingDelete = null },
+            title = "Удалить материал из предмета?",
+            body = "Запись «${target.title}» уберётся со страницы предмета. Сама тетрадь в разделе «Тетради» сохранится.",
+            confirmText = "Удалить",
+            destructive = true,
+            onConfirm = {
+                val id = target.id
+                materialPendingDelete = null
+                scope.launch(Dispatchers.IO) {
+                    host.programs.removeMaterial(id)
+                }
+            },
         )
     }
 }

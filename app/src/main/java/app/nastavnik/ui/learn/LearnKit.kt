@@ -2,9 +2,9 @@ package app.nastavnik.ui.learn
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,12 +41,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -52,14 +53,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.nastavnik.learn.TopicStatus
-import app.nastavnik.ui.Brand
-import app.nastavnik.ui.LinkText
-import app.nastavnik.ui.glass
-import app.nastavnik.ui.pressable
+import app.nastavnik.ui.mass.MassButton
+import app.nastavnik.ui.mass.MassButtonKind
+import app.nastavnik.ui.mass.MassCard
+import app.nastavnik.ui.mass.MassColors
 import kotlin.math.roundToInt
 
 /**
- * Кольцо прогресса в стиле Apple Fitness: дуга с круглыми концами от −90° и контентом по центру.
+ * Кольцо прогресса с круглыми концами от −90° и контентом по центру.
  */
 @Composable
 fun ProgressRing(
@@ -67,12 +68,14 @@ fun ProgressRing(
     size: Dp,
     stroke: Dp,
     color: Color,
-    track: Color = Brand.Line,
+    track: Color? = null,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit = {},
 ) {
+    val mc = MassColors.current
+    val trackColor = track ?: mc.line
     val clamped = progress.coerceIn(0f, 1f)
-    val animated by animateFloatAsState(clamped, tween(450), label = "ringProgress")
+    val animated by animateFloatAsState(clamped, tween(350), label = "ringProgress")
     val pct = (clamped * 100).roundToInt()
 
     Box(
@@ -87,7 +90,7 @@ fun ProgressRing(
             val arcSize = Size(this.size.width - strokePx, this.size.height - strokePx)
             val topLeft = Offset(inset, inset)
             drawArc(
-                color = track,
+                color = trackColor,
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -112,7 +115,7 @@ fun ProgressRing(
 }
 
 /**
- * Сегментированная шкала освоения программы (10dp) + лаконичная легенда без нулевых пунктов.
+ * Сегментированная шкала освоения программы (8dp) + спокойная легенда без нулевых пунктов.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -123,29 +126,30 @@ fun MasteryBar(
     unknown: Int,
     modifier: Modifier = Modifier,
 ) {
+    val mc = MassColors.current
     val total = (mastered + learning + gaps + unknown).coerceAtLeast(0)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(10.dp)
+                .height(8.dp)
                 .clip(CircleShape)
-                .background(Brand.Line),
+                .background(mc.surfaceAlt),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (total > 0) {
-                if (mastered > 0) Box(Modifier.weight(mastered.toFloat()).height(10.dp).background(Brand.Ok))
-                if (learning > 0) Box(Modifier.weight(learning.toFloat()).height(10.dp).background(Brand.Theory))
-                if (gaps > 0) Box(Modifier.weight(gaps.toFloat()).height(10.dp).background(Brand.Error))
-                if (unknown > 0) Box(Modifier.weight(unknown.toFloat()).height(10.dp).background(Brand.Line))
+                if (mastered > 0) Box(Modifier.weight(mastered.toFloat()).height(8.dp).background(mc.success))
+                if (learning > 0) Box(Modifier.weight(learning.toFloat()).height(8.dp).background(mc.warning))
+                if (gaps > 0) Box(Modifier.weight(gaps.toFloat()).height(8.dp).background(mc.danger))
+                if (unknown > 0) Box(Modifier.weight(unknown.toFloat()).height(8.dp).background(mc.line))
             }
         }
 
         val items = buildList {
-            if (mastered > 0) add(Triple("Освоено $mastered", Brand.Ok, mastered))
-            if (learning > 0) add(Triple("В процессе $learning", Brand.Theory, learning))
-            if (gaps > 0) add(Triple("Пробелы $gaps", Brand.Error, gaps))
-            if (unknown > 0 && mastered + learning + gaps == 0) add(Triple("Не проверено $unknown", Brand.InkSoft, unknown))
+            if (mastered > 0) add(Triple("Освоено $mastered", mc.success, mastered))
+            if (learning > 0) add(Triple("В процессе $learning", mc.warning, learning))
+            if (gaps > 0) add(Triple("Пробелы $gaps", mc.danger, gaps))
+            if (unknown > 0 && mastered + learning + gaps == 0) add(Triple("Не проверено $unknown", mc.inkMuted, unknown))
         }
         if (items.isNotEmpty()) {
             FlowRow(
@@ -158,7 +162,7 @@ fun MasteryBar(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
-                        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(label, style = MaterialTheme.typography.bodySmall, color = mc.inkSoft)
                     }
                 }
             }
@@ -167,7 +171,7 @@ fun MasteryBar(
 }
 
 /**
- * Главная акцентная карточка экрана с мягким градиентом, кольцом прогресса и контрастной кнопкой.
+ * Спокойная акцентная карточка действия в стиле «Тихая полка».
  */
 @Composable
 fun HeroCard(
@@ -180,35 +184,27 @@ fun HeroCard(
     onCta: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val gradient = Brush.linearGradient(
-        listOf(Brand.Accent, lerp(Brand.Accent, Color.Black, 0.28f)),
-    )
-    val fg = Brand.OnAccent
-    val source = remember { MutableInteractionSource() }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(gradient)
-            .padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+    val mc = MassColors.current
+    MassCard(
+        modifier = modifier,
+        backgroundColor = mc.surface,
+        contentPadding = PaddingValues(18.dp),
     ) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = fg,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = mc.ink,
                 )
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = fg.copy(alpha = 0.85f),
+                    color = mc.inkSoft,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -217,46 +213,32 @@ fun HeroCard(
                 val pct = (progress.coerceIn(0f, 1f) * 100).roundToInt()
                 ProgressRing(
                     progress = progress,
-                    size = 76.dp,
-                    stroke = 8.dp,
-                    color = fg,
-                    track = fg.copy(alpha = 0.22f),
+                    size = 68.dp,
+                    stroke = 6.dp,
+                    color = mc.accent,
+                    track = mc.line,
                 ) {
                     Text(
                         ringLabel ?: "$pct%",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = fg,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = mc.ink,
                     )
                 }
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 54.dp)
-                .pressable(source)
-                .clip(CircleShape)
-                .background(fg)
-                .clickable(interactionSource = source, indication = ripple(), onClick = onCta)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        ) {
-            if (ctaIcon != null) {
-                Icon(painterResource(ctaIcon), contentDescription = null, tint = Brand.Accent, modifier = Modifier.size(18.dp))
-            }
-            Text(
-                ctaText,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = Brand.Accent,
-            )
-        }
+        MassButton(
+            text = ctaText,
+            onClick = onCta,
+            modifier = Modifier.fillMaxWidth(),
+            kind = MassButtonKind.Primary,
+            icon = ctaIcon,
+        )
     }
 }
 
 /**
- * Компактная плитка действия (ставится по две в ряд через Modifier.weight(1f)).
+ * Компактная плитка действия в палитре «Тихая полка».
  */
 @Composable
 fun ActionTile(
@@ -269,15 +251,11 @@ fun ActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val source = remember { MutableInteractionSource() }
-    Column(
-        modifier = modifier
-            .heightIn(min = 136.dp)
-            .pressable(source)
-            .glass(RoundedCornerShape(24.dp))
-            .clickable(interactionSource = source, indication = ripple(), onClick = onClick)
-            .padding(18.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+    val mc = MassColors.current
+    MassCard(
+        modifier = modifier.heightIn(min = 128.dp),
+        onClick = onClick,
+        contentPadding = PaddingValues(16.dp),
     ) {
         Row(
             Modifier.fillMaxWidth(),
@@ -286,36 +264,37 @@ fun ActionTile(
         ) {
             Box(
                 Modifier
-                    .size(44.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(tintSoft),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
             }
             if (!badge.isNullOrBlank()) {
                 Box(
                     Modifier
-                        .clip(CircleShape)
-                        .background(Brand.Ink.copy(alpha = 0.07f))
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(mc.surfaceAlt)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
-                    Text(badge, style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft, maxLines = 1)
+                    Text(badge, style = MaterialTheme.typography.labelSmall, color = mc.inkSoft, maxLines = 1)
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Spacer(Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
+                color = mc.ink,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 caption,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = mc.inkSoft,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -324,7 +303,7 @@ fun ActionTile(
 }
 
 /**
- * Карточка темы для горизонтальной ленты «Что подтянуть» без повторяющихся процентов.
+ * Карточка темы для горизонтальной ленты «Что подтянуть».
  */
 @Composable
 fun TopicFocusCard(
@@ -334,17 +313,14 @@ fun TopicFocusCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val mc = MassColors.current
     val statusColor = topicStatusColor(status)
-    val source = remember { MutableInteractionSource() }
-    Column(
+    MassCard(
         modifier = modifier
             .width(196.dp)
-            .heightIn(min = 128.dp)
-            .pressable(source)
-            .glass(RoundedCornerShape(24.dp))
-            .clickable(interactionSource = source, indication = ripple(), onClick = onClick)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .heightIn(min = 120.dp),
+        onClick = onClick,
+        contentPadding = PaddingValues(14.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -358,7 +334,7 @@ fun TopicFocusCard(
             )
             Text(
                 status.shortLabel(),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelSmall,
                 color = statusColor,
                 maxLines = 1,
             )
@@ -366,6 +342,7 @@ fun TopicFocusCard(
         Text(
             title,
             style = MaterialTheme.typography.titleSmall,
+            color = mc.ink,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -373,7 +350,7 @@ fun TopicFocusCard(
             Text(
                 detail,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = mc.inkSoft,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -385,7 +362,6 @@ private val WEEK_DAY_LABELS = listOf("П", "В", "С", "Ч", "П", "С", "В")
 
 /**
  * Спокойный недельный ритм: 7 точек без цифр и навязчивых «стриков».
- * [active] — индексы активных дней недели (0 = пн … 6 = вс), [today] — текущий день.
  */
 @Composable
 fun WeekDots(
@@ -393,6 +369,7 @@ fun WeekDots(
     today: Int,
     modifier: Modifier = Modifier,
 ) {
+    val mc = MassColors.current
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -408,15 +385,15 @@ fun WeekDots(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isToday) Brand.Accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isToday) mc.accentText else mc.inkMuted,
                 )
                 Box(
                     modifier = Modifier
                         .size(10.dp)
                         .clip(CircleShape)
-                        .background(if (isActive) Brand.Accent else Brand.Line)
+                        .background(if (isActive) mc.accent else mc.line)
                         .then(
-                            if (isToday) Modifier.border(1.5.dp, Brand.Accent, CircleShape) else Modifier,
+                            if (isToday) Modifier.border(1.5.dp, mc.accent, CircleShape) else Modifier,
                         ),
                 )
             }
@@ -433,6 +410,7 @@ fun SectionHeader(
     trailing: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val mc = MassColors.current
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -442,11 +420,30 @@ fun SectionHeader(
             title,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
+            color = mc.ink,
         )
         if (trailing != null) trailing()
         if (action != null && onAction != null) {
-            LinkText(action, onClick = onAction)
+            val interaction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = ripple(),
+                        role = Role.Button,
+                        onClick = onAction,
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = action,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = mc.accentText,
+                )
+            }
         }
     }
 }
@@ -457,10 +454,11 @@ fun BottomBar(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val mc = MassColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = Brand.Paper,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        color = mc.surface,
+        contentColor = mc.ink,
     ) {
         Column(
             Modifier
@@ -468,7 +466,7 @@ fun BottomBar(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            HorizontalDivider(color = Brand.Line)
+            HorizontalDivider(thickness = 1.dp, color = mc.line)
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -480,11 +478,15 @@ fun BottomBar(
     }
 }
 
-internal fun topicStatusColor(status: TopicStatus): Color = when (status) {
-    TopicStatus.MASTERED -> Brand.Ok
-    TopicStatus.LEARNING -> Brand.Theory
-    TopicStatus.GAP -> Brand.Error
-    TopicStatus.NO_DATA -> Brand.InkSoft
+@Composable
+internal fun topicStatusColor(status: TopicStatus): Color {
+    val mc = MassColors.current
+    return when (status) {
+        TopicStatus.MASTERED -> mc.success
+        TopicStatus.LEARNING -> mc.warning
+        TopicStatus.GAP -> mc.danger
+        TopicStatus.NO_DATA -> mc.inkMuted
+    }
 }
 
 internal fun TopicStatus.shortLabel(): String = when (this) {

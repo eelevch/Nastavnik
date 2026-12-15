@@ -11,6 +11,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,18 +29,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ripple
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,13 +52,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,13 +73,16 @@ import app.nastavnik.learn.TopicStatus
 import app.nastavnik.program.ProgramCatalog
 import app.nastavnik.program.SchoolSubject
 import app.nastavnik.ui.Brand
-import app.nastavnik.ui.MascotIcon
-import app.nastavnik.ui.mass.ChunkyButton
-import app.nastavnik.ui.mass.ChunkyCard
-import app.nastavnik.ui.mass.ChunkyStyle
+import app.nastavnik.ui.mass.MassButton
+import app.nastavnik.ui.mass.MassButtonKind
+import app.nastavnik.ui.mass.MassButtonSize
+import app.nastavnik.ui.mass.MassCard
 import app.nastavnik.ui.mass.MassColors
 import app.nastavnik.ui.mass.MassIconButton
+import app.nastavnik.ui.mass.MassSectionHeader
+import app.nastavnik.ui.mass.MassSheet
 import app.nastavnik.ui.mass.TextbookCover
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -87,12 +90,11 @@ import kotlin.math.roundToInt
 private enum class SetupStep { PROFILE, SHELF, DIAGNOSTIC, RESULT }
 
 /**
- * Быстрый 2-шаговый старт массовой редакции:
- * 1) «В каком ты классе?» (1–11 классы + Студент + Для себя) — сразу переходит к полке;
- * 2) «Вот твоя книжная полка» — превью учебников с обложками, можно сменить любой или выбрать «Свою программу» → «Готово».
- * При `startDiagnosticDirectly = true` запускает 3-минутную мини-проверку и показывает карту результатов.
+ * Быстрый 2-шаговый старт массовой редакции («Тихая полка»):
+ * 1) Выбор класса (1–11 + Студент + Для себя);
+ * 2) Книжная полка с готовыми обложками ФПУ и возможностью заменить любой учебник.
+ * Диагностика запускается отдельно из Настроек (`startDiagnosticDirectly = true`).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileSetupScreen(
     startDiagnosticDirectly: Boolean = false,
@@ -127,8 +129,10 @@ fun ProfileSetupScreen(
         val g = Prompts.effectiveMassGrade(grade)
         host.settings.setLearnerGrade(g)
         host.settings.setLearnerGoal(goal)
-        host.programs.ensureDefaultsForGrade(g, experimentalAll = experimentalAll)
         if (markDone) host.settings.setProfileDone(true)
+        scope.launch(Dispatchers.IO) {
+            host.programs.ensureDefaultsForGrade(g, experimentalAll = experimentalAll)
+        }
     }
 
     if (step == SetupStep.DIAGNOSTIC) {
@@ -161,79 +165,72 @@ fun ProfileSetupScreen(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .widthIn(max = 820.dp)
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             if (step != SetupStep.RESULT) {
-                // Верхняя полоса с 2 шагами
                 Row(
-                    Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (step == SetupStep.SHELF) {
-                        MassIconButton(R.drawable.ic_arrow_back, "Назад", size = 40.dp) {
-                            step = SetupStep.PROFILE
-                        }
+                        MassIconButton(
+                            icon = R.drawable.ic_arrow_back,
+                            contentDescription = "Назад",
+                            onClick = { step = SetupStep.PROFILE },
+                        )
                     } else {
-                        Spacer(Modifier.size(40.dp))
+                        Spacer(Modifier.size(48.dp))
                     }
                     Row(
-                        Modifier.weight(1f),
+                        modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     ) {
                         val idx = if (step == SetupStep.PROFILE) 0 else 1
                         for (i in 0..1) {
                             Box(
                                 Modifier
-                                    .width(if (i == idx) 48.dp else 24.dp)
-                                    .height(8.dp)
+                                    .width(if (i == idx) 40.dp else 20.dp)
+                                    .height(5.dp)
                                     .clip(CircleShape)
-                                    .background(if (i <= idx) mc.green else mc.border),
+                                    .background(if (i <= idx) mc.accent else mc.lineStrong),
                             )
                         }
                     }
-                    Spacer(Modifier.size(40.dp))
+                    Spacer(Modifier.size(48.dp))
                 }
 
-                // Маскот + речевое облако
-                val bubbleText = when (step) {
-                    SetupStep.PROFILE -> "Привет! В каком ты классе? Подберу твои учебники на полку."
-                    SetupStep.SHELF -> if (experimentalAll) {
-                        "Включил режим своей программы — добавляй фото конспектов и PDF прямо на странице предмета."
-                    } else {
-                        "Вот твоя книжная полка! Нажми на любой учебник, если у тебя другой автор."
-                    }
-                    else -> ""
-                }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    MascotIcon(sizeDp = 56.dp)
-                    ChunkyCard(
-                        modifier = Modifier.weight(1f),
-                        cornerRadius = 18.dp,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    ) {
-                        Text(
-                            text = bubbleText,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = mc.ink,
-                        )
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (step == SetupStep.PROFILE) "В каком ты классе?" else "Твоя книжная полка",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = mc.ink,
+                    )
+                    Text(
+                        text = when (step) {
+                            SetupStep.PROFILE -> "Подберу учебники из Федерального перечня, чтобы разбирать задания строго по твоей программе."
+                            SetupStep.SHELF -> if (experimentalAll) {
+                                "Включён режим своей программы — фото конспектов и PDF можно добавлять на странице любого предмета."
+                            } else {
+                                "Нажми на обложку, если в школе занимаетесь по другому автору."
+                            }
+                            else -> ""
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = mc.inkSoft,
+                    )
                 }
             }
 
             AnimatedContent(
                 targetState = step,
                 transitionSpec = {
-                    (fadeIn(tween(200)) + slideInHorizontally(tween(220)) { it / 10 })
-                        .togetherWith(fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { -it / 10 })
+                    (fadeIn(tween(190)) + slideInHorizontally(tween(200)) { it / 12 })
+                        .togetherWith(fadeOut(tween(130)) + slideOutHorizontally(tween(150)) { -it / 12 })
                 },
                 label = "profileWizard",
             ) { currentStep ->
@@ -251,49 +248,53 @@ fun ProfileSetupScreen(
                                 experimentalAll = false
                                 host.settings.setLearnerGrade(g)
                                 host.settings.setLearnerGoal(goal)
-                                host.programs.ensureDefaultsForGrade(g, experimentalAll = false)
                                 scope.launch {
-                                    delay(120)
+                                    kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                        host.programs.ensureDefaultsForGrade(g, experimentalAll = false)
+                                    }
+                                    delay(80)
                                     step = SetupStep.SHELF
                                 }
                             }
 
-                            // 1–11 классы (4 в ряд) + широкие кнопки Студент / Для себя
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 (1..11).toList().chunked(4).forEach { rowGrades ->
                                     Row(
-                                        Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         rowGrades.forEach { g ->
                                             val sel = grade == g
-                                            ChunkyCard(
+                                            val interaction = remember { MutableInteractionSource() }
+                                            val shape = RoundedCornerShape(14.dp)
+                                            Column(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .semantics { selected = sel },
-                                                onClick = { pickGrade(g) },
-                                                backgroundColor = if (sel) mc.green else mc.surface,
-                                                borderColor = if (sel) mc.greenEdge else mc.border,
-                                                edgeColor = if (sel) mc.greenEdge else mc.borderEdge,
-                                                cornerRadius = 16.dp,
-                                                contentPadding = PaddingValues(vertical = 14.dp, horizontal = 6.dp),
+                                                    .heightIn(min = 64.dp)
+                                                    .clip(shape)
+                                                    .background(if (sel) mc.accentSoft else mc.surface)
+                                                    .border(1.dp, if (sel) mc.accent else mc.line, shape)
+                                                    .selectable(
+                                                        selected = sel,
+                                                        interactionSource = interaction,
+                                                        indication = ripple(),
+                                                        role = Role.RadioButton,
+                                                        onClick = { pickGrade(g) },
+                                                    )
+                                                    .padding(vertical = 12.dp, horizontal = 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center,
                                             ) {
-                                                Column(
-                                                    Modifier.fillMaxWidth(),
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                                                ) {
-                                                    Text(
-                                                        text = g.toString(),
-                                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
-                                                        color = if (sel) Color.White else mc.ink,
-                                                    )
-                                                    Text(
-                                                        text = "класс",
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                        color = if (sel) Color.White.copy(alpha = 0.88f) else mc.inkSoft,
-                                                    )
-                                                }
+                                                Text(
+                                                    text = g.toString(),
+                                                    style = MaterialTheme.typography.titleLarge,
+                                                    color = if (sel) mc.accentText else mc.ink,
+                                                )
+                                                Text(
+                                                    text = "класс",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (sel) mc.accentText else mc.inkSoft,
+                                                )
                                             }
                                         }
                                         repeat(4 - rowGrades.size) {
@@ -303,19 +304,17 @@ fun ProfileSetupScreen(
                                 }
 
                                 Row(
-                                    Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     listOf(12 to "Студент", 13 to "Для себя").forEach { (g, label) ->
                                         val sel = grade == g
-                                        ChunkyButton(
+                                        MassButton(
                                             text = label,
                                             onClick = { pickGrade(g) },
                                             modifier = Modifier.weight(1f),
-                                            style = if (sel) ChunkyStyle.Filled else ChunkyStyle.Outline,
-                                            color = if (sel) mc.blue else mc.border,
-                                            textColor = if (sel) Color.White else mc.ink,
-                                            minHeight = 52.dp,
+                                            kind = if (sel) MassButtonKind.Secondary else MassButtonKind.Outline,
+                                            size = MassButtonSize.Large,
                                         )
                                     }
                                 }
@@ -325,25 +324,38 @@ fun ProfileSetupScreen(
                         SetupStep.SHELF -> {
                             val effGrade = Prompts.effectiveMassGrade(grade)
                             val shelf = remember(progState, effGrade) { host.programs.shelfSubjects(effGrade) }
+                            val shelfModels = remember(progState, effGrade, shelf) {
+                                shelf.associateWith { s ->
+                                    host.programs.programFor(s, effGrade) to host.programs.resolvedTextbook(s, effGrade)
+                                }
+                            }
 
                             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                val cols = if (maxWidth >= 600.dp) 5 else 3
+                                val isWide = maxWidth >= 600.dp
+                                val minTile = if (isWide) 132.dp else 104.dp
+                                val cols = ((maxWidth + 12.dp) / (minTile + 12.dp)).toInt().coerceIn(3, if (isWide) 5 else 4)
                                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                     shelf.chunked(cols).forEach { rowSubjs ->
                                         Row(
-                                            Modifier.fillMaxWidth(),
+                                            modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
                                             rowSubjs.forEach { subj ->
-                                                val prog = host.programs.programFor(subj, effGrade)
-                                                val book = host.programs.resolvedTextbook(subj, effGrade)
+                                                val (prog, book) = shelfModels[subj]
+                                                    ?: (host.programs.programFor(subj, effGrade) to host.programs.resolvedTextbook(subj, effGrade))
                                                 val isExp = experimentalAll || prog.mode == ProgramMode.EXPERIMENTAL
+                                                val interaction = remember { MutableInteractionSource() }
                                                 Column(
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .clickable { editingSubject = subj },
-                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable(
+                                                            interactionSource = interaction,
+                                                            indication = ripple(),
+                                                            role = Role.Button,
+                                                            onClick = { editingSubject = subj },
+                                                        ),
+                                                    verticalArrangement = Arrangement.spacedBy(5.dp),
                                                 ) {
                                                     TextbookCover(
                                                         subject = subj,
@@ -353,14 +365,14 @@ fun ProfileSetupScreen(
                                                         modifier = Modifier.fillMaxWidth(),
                                                     )
                                                     Text(
-                                                        text = subj.shortTitle,
-                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                        text = app.nastavnik.ui.mass.SubjectStyle.shelfTitle(subj),
+                                                        style = MaterialTheme.typography.titleSmall,
                                                         color = mc.ink,
-                                                        maxLines = 1,
+                                                        maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
                                                     Text(
-                                                        text = if (isExp) "Своя" else book?.firstAuthorSurname.orEmpty(),
+                                                        text = if (isExp) "Своя программа" else book?.firstAuthorSurname.orEmpty(),
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = mc.inkSoft,
                                                         maxLines = 1,
@@ -389,33 +401,34 @@ fun ProfileSetupScreen(
                             val pct = (avgP * 100).roundToInt()
 
                             Column(
-                                Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(18.dp),
                             ) {
                                 Text(
-                                    "Вот твоя карта",
-                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    text = "Итог мини-проверки",
+                                    style = MaterialTheme.typography.titleLarge,
                                     color = mc.ink,
                                 )
                                 ProgressRing(
                                     progress = avgP,
-                                    size = 136.dp,
-                                    stroke = 11.dp,
-                                    color = if (avgP >= 0.7f) mc.green else mc.blue,
+                                    size = 132.dp,
+                                    stroke = 10.dp,
+                                    color = if (avgP >= 0.7f) mc.success else mc.accent,
+                                    track = mc.line,
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text("$pct%", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black), color = mc.ink)
+                                        Text("$pct%", style = MaterialTheme.typography.titleLarge, color = mc.ink)
                                         Text("база", style = MaterialTheme.typography.labelSmall, color = mc.inkSoft)
                                     }
                                 }
 
-                                ChunkyCard(contentPadding = PaddingValues(18.dp)) {
+                                MassCard(contentPadding = PaddingValues(16.dp)) {
                                     MasteryBar(mastered = mastered, learning = learning, gaps = gaps.size, unknown = 0)
                                 }
 
                                 if (gaps.isNotEmpty()) {
-                                    SectionHeader("С чего начнём")
+                                    MassSectionHeader(title = "Что стоит повторить")
                                     LazyRow(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -426,30 +439,28 @@ fun ProfileSetupScreen(
                                             TopicFocusCard(
                                                 title = title,
                                                 status = TopicStatus.GAP,
-                                                detail = "Начнём с неё",
+                                                detail = "Начнём с этой темы",
                                                 onClick = {},
                                             )
                                         }
                                     }
                                 } else {
                                     Text(
-                                        "Отличная база! Пробелов на старте не нашли.",
+                                        text = "Отличная база — пробелов на старте не нашли.",
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = mc.inkSoft,
                                         textAlign = TextAlign.Center,
                                     )
                                 }
 
-                                ChunkyButton(
-                                    text = "Начать заниматься",
+                                MassButton(
+                                    text = "Продолжить",
                                     onClick = {
                                         saveProfile(markDone = true)
                                         onDone()
                                     },
                                     modifier = Modifier.fillMaxWidth(),
-                                    color = mc.green,
-                                    edgeColor = mc.greenEdge,
-                                    icon = R.drawable.ic_arrow,
+                                    kind = MassButtonKind.Primary,
                                 )
                             }
                         }
@@ -468,135 +479,128 @@ fun ProfileSetupScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(mc.surface)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .background(mc.surface),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                HorizontalDivider(thickness = 1.dp, color = mc.line)
                 Column(
-                    modifier = Modifier.widthIn(max = 820.dp).fillMaxWidth(),
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    ChunkyButton(
+                    MassButton(
                         text = "Готово — открыть полку",
                         onClick = {
                             saveProfile(markDone = true)
                             onDone()
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        color = mc.green,
-                        edgeColor = mc.greenEdge,
+                        kind = MassButtonKind.Primary,
                         icon = R.drawable.ic_check,
                     )
-                    Text(
-                        text = if (experimentalAll) "Вернуть обычные учебники ФПУ" else "У меня своя / экспериментальная программа",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = mc.blue,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                experimentalAll = !experimentalAll
+                    MassButton(
+                        text = if (experimentalAll) "Вернуть обычные учебники ФПУ" else "У меня своя программа (без ФПУ)",
+                        onClick = {
+                            experimentalAll = !experimentalAll
+                            scope.launch(Dispatchers.IO) {
                                 host.programs.ensureDefaultsForGrade(effGrade, experimentalAll = experimentalAll)
                             }
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        },
+                        kind = MassButtonKind.Text,
+                        size = MassButtonSize.Medium,
                     )
                 }
             }
         }
     }
 
-    // Быстрая смена учебника прямо на шаге полки онбординга
     editingSubject?.let { subj ->
         val effGrade = Prompts.effectiveMassGrade(grade)
         val options = remember(subj, effGrade) {
-            ProgramCatalog.forGradeAndSubject(effGrade, subj).filterNot { it.adaptive }.take(12)
+            ProgramCatalog.forGradeAndSubject(effGrade, subj).filterNot { it.adaptive }.take(15)
         }
         val currentId = host.programs.programFor(subj, effGrade).catalogBookId
-        ModalBottomSheet(
-            onDismissRequest = { editingSubject = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = mc.bg,
+        MassSheet(
+            onDismiss = { editingSubject = null },
+            title = "Учебник · ${subj.title}",
         ) {
-            Column(
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = "Учебник · ${subj.title}",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = mc.ink,
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    options.forEach { book ->
-                        val sel = book.id == currentId
-                        val shape = RoundedCornerShape(14.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(shape)
-                                .background(if (sel) mc.greenSoft else mc.surface)
-                                .border(2.dp, if (sel) mc.green else mc.border, shape)
-                                .clickable {
+                items(options, key = { it.id }) { book ->
+                    val sel = book.id == currentId
+                    val shape = RoundedCornerShape(14.dp)
+                    val interaction = remember { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .background(if (sel) mc.accentSoft else mc.surface)
+                            .border(1.dp, if (sel) mc.accent else mc.line, shape)
+                            .selectable(
+                                selected = sel,
+                                interactionSource = interaction,
+                                indication = ripple(),
+                                role = Role.RadioButton,
+                                onClick = {
                                     experimentalAll = false
-                                    host.programs.selectTextbook(subj, book.id)
+                                    scope.launch(Dispatchers.IO) {
+                                        host.programs.selectTextbook(subj, book.id)
+                                    }
                                     editingSubject = null
-                                }
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            TextbookCover(
-                                subject = subj,
-                                book = book,
-                                grade = effGrade,
-                                compact = true,
-                                useUserCover = false,
-                                modifier = Modifier.width(42.dp),
+                                },
                             )
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    book.title,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = mc.ink,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    book.authors,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = mc.inkSoft,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (sel) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_check),
-                                    contentDescription = null,
-                                    tint = mc.greenEdge,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        TextbookCover(
+                            subject = subj,
+                            book = book,
+                            grade = effGrade,
+                            compact = true,
+                            useUserCover = false,
+                            modifier = Modifier.width(44.dp),
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = book.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = mc.ink,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = book.authors,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = mc.inkSoft,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (sel) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_check),
+                                contentDescription = null,
+                                tint = mc.accentText,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
             }
         }
     }
 }
 
-/** Компактный чип выбора (используется в SettingsScreen для редактирования профиля). */
+/** Компактный чип выбора (используется в SettingsScreen Сириуса для редактирования профиля). */
 @Composable
 internal fun SelectChip(
     text: String,

@@ -1,11 +1,19 @@
 package app.nastavnik.ui.learn
 
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,9 +42,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,10 +57,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,7 +75,7 @@ import app.nastavnik.ai.ChatRequest
 import app.nastavnik.ai.ChatTurn
 import app.nastavnik.ai.ImagePart
 import app.nastavnik.ai.Prompts
-import app.nastavnik.ai.Role
+import app.nastavnik.ai.Role as AiRole
 import app.nastavnik.app
 import app.nastavnik.capture.ImageUtils
 import app.nastavnik.data.Conversation
@@ -72,13 +83,15 @@ import app.nastavnik.data.Message
 import app.nastavnik.learn.CoachPrompt
 import app.nastavnik.learn.ProgramMode
 import app.nastavnik.program.SchoolSubject
-import app.nastavnik.ui.MascotIcon
 import app.nastavnik.ui.RichText
-import app.nastavnik.ui.mass.ChunkyCard
+import app.nastavnik.ui.mass.MassButton
+import app.nastavnik.ui.mass.MassButtonKind
+import app.nastavnik.ui.mass.MassButtonSize
 import app.nastavnik.ui.mass.MassColors
+import app.nastavnik.ui.mass.MassErrorBox
 import app.nastavnik.ui.mass.MassIconButton
+import app.nastavnik.ui.mass.MassTextField
 import app.nastavnik.ui.mass.SubjectStyle
-import app.nastavnik.ui.mass.TextbookCover
 import app.nastavnik.ui.rememberImporters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -93,16 +106,19 @@ private const val COACH_RESTORE_WINDOW_MS = 48L * 60 * 60 * 1000
 private const val COACH_TIMEOUT_MS = 90_000L
 
 private data class CoachMessage(
-    val role: Role,
+    val role: AiRole,
     val text: String,
     val hadPhoto: Boolean = false,
+    val photoPreviewBytes: ByteArray? = null,
     val solvedMilestone: Boolean = false,
     val condition: String? = null,
     val dbId: Long = 0L,
 )
 
 /**
- * Пошаговый ИИ-коуч для честного выполнения ДЗ и самостоятельного изучения тем по учебнику ученика.
+ * Пошаговый ИИ-наставник («Тихая полка»):
+ * ответы наставника — чистый текст на бумажном фоне без пузыря, сообщения ученика — справа в `accentSoft` с миниатюрой фото,
+ * поле ввода защищено `.imePadding()`, индикатор печати с кнопкой «Остановить» и автосохранение в Room.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -181,8 +197,8 @@ fun GuidedCoachScreen(
         activeConversationId = conv.id
         messages.clear()
         rows.forEach { row ->
-            val role = if (row.role == Role.USER.wire) Role.USER else Role.ASSISTANT
-            if (role == Role.USER) {
+            val role = if (row.role == AiRole.USER.wire) AiRole.USER else AiRole.ASSISTANT
+            if (role == AiRole.USER) {
                 val (vis, cond) = CoachPrompt.decodeStoredUserMessage(row.text)
                 messages += CoachMessage(role = role, text = vis, hadPhoto = row.hadImage, condition = cond, dbId = row.id)
             } else {
@@ -217,12 +233,12 @@ fun GuidedCoachScreen(
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val w = info.size.width
                 val h = info.size.height
-                val k = minOf(1f, 1400f / max(w, h))
+                val k = minOf(1f, 1280f / max(w, h).coerceAtLeast(1))
                 if (k < 1f) {
                     decoder.setTargetSize((w * k).toInt().coerceAtLeast(1), (h * k).toInt().coerceAtLeast(1))
                 }
             }
-            val bytes = ImageUtils.toJpeg(bmp, 84)
+            val bytes = ImageUtils.toJpeg(bmp, 82)
             bmp.recycle()
             bytes
         }.getOrNull()
@@ -235,7 +251,7 @@ fun GuidedCoachScreen(
                 val bytes = decodePhotoToJpeg(first)
                 if (bytes != null) {
                     pendingPhotoBytes = bytes
-                    pendingPhotoLabel = "Фото прикреплено (${bytes.size / 1024} КБ)"
+                    pendingPhotoLabel = "Фото прикреплено · ${bytes.size / 1024} КБ"
                     errorMsg = null
                 } else {
                     errorMsg = "Не удалось прочитать снимок"
@@ -267,7 +283,12 @@ fun GuidedCoachScreen(
         retryText = null
 
         val userMsgIndex = messages.size
-        messages += CoachMessage(role = Role.USER, text = userPrompt, hadPhoto = photo != null)
+        messages += CoachMessage(
+            role = AiRole.USER,
+            text = userPrompt,
+            hadPhoto = photo != null,
+            photoPreviewBytes = photo,
+        )
         busy = true
 
         val job = scope.launch {
@@ -321,7 +342,7 @@ fun GuidedCoachScreen(
                     messages[userMsgIndex] = messages[userMsgIndex].copy(condition = parsed.condition)
                 }
                 messages += CoachMessage(
-                    role = Role.ASSISTANT,
+                    role = AiRole.ASSISTANT,
                     text = finalBody,
                     solvedMilestone = parsed.solved,
                 )
@@ -341,7 +362,7 @@ fun GuidedCoachScreen(
                     host.db.messages().insert(
                         Message(
                             conversationId = convId,
-                            role = Role.USER.wire,
+                            role = AiRole.USER.wire,
                             text = storedUserText,
                             hadImage = photo != null,
                             createdAt = now,
@@ -351,7 +372,7 @@ fun GuidedCoachScreen(
                     host.db.messages().insert(
                         Message(
                             conversationId = convId,
-                            role = Role.ASSISTANT.wire,
+                            role = AiRole.ASSISTANT.wire,
                             text = storedAssistantText,
                             createdAt = now + 1,
                         ),
@@ -373,7 +394,7 @@ fun GuidedCoachScreen(
                     }
                 }
                 scrollState.animateScrollTo(scrollState.maxValue + 600)
-            } catch (e: TimeoutCancellationException) {
+            } catch (_: TimeoutCancellationException) {
                 if (userMsgIndex < messages.size) messages.removeAt(userMsgIndex)
                 if (photo != null) {
                     pendingPhotoBytes = photo
@@ -422,7 +443,7 @@ fun GuidedCoachScreen(
             val bytes = decodePhotoToJpeg(initialPhotoUri)
             if (bytes != null) {
                 pendingPhotoBytes = bytes
-                pendingPhotoLabel = "Фото прикреплено (${bytes.size / 1024} КБ)"
+                pendingPhotoLabel = "Фото прикреплено · ${bytes.size / 1024} КБ"
             }
             consumed = true
         }
@@ -438,47 +459,56 @@ fun GuidedCoachScreen(
     }
 
     Column(
-        Modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(mc.bg)
             .statusBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Компактная шапка: назад + чип предмета с мини-обложкой + сброс
+        // 1. Шапка: Назад · Чип предмета · Новый разбор
         Row(
-            Modifier
-                .widthIn(max = 840.dp)
+            modifier = Modifier
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            MassIconButton(R.drawable.ic_arrow_back, "Назад", onClick = onBack)
+            MassIconButton(
+                icon = R.drawable.ic_arrow_back,
+                contentDescription = "Назад",
+                onClick = onBack,
+            )
 
             Box(Modifier.weight(1f)) {
-                val shape = RoundedCornerShape(14.dp)
+                val shape = RoundedCornerShape(12.dp)
+                val interaction = remember { MutableInteractionSource() }
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(shape)
                         .background(mc.surface)
-                        .border(2.dp, mc.border, shape)
-                        .clickable { subjectMenuOpen = true }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .border(1.dp, mc.line, shape)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = ripple(),
+                            role = Role.DropdownList,
+                            onClick = { subjectMenuOpen = true },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TextbookCover(
-                        subject = selectedSubject,
-                        book = activeBook,
-                        grade = grade,
-                        experimental = subjectProgram.mode == ProgramMode.EXPERIMENTAL,
-                        compact = true,
-                        modifier = Modifier.width(24.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(SubjectStyle.color(selectedSubject)),
                     )
                     Column(Modifier.weight(1f, fill = false)) {
                         Text(
                             text = selectedSubject.title,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            style = MaterialTheme.typography.titleSmall,
                             color = mc.ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -501,8 +531,8 @@ fun GuidedCoachScreen(
                     }
                     Icon(
                         painter = painterResource(R.drawable.ic_chevron),
-                        contentDescription = "Сменить предмет",
-                        tint = mc.inkSoft,
+                        contentDescription = null,
+                        tint = mc.inkMuted,
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -516,17 +546,17 @@ fun GuidedCoachScreen(
                             text = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Box(
                                         Modifier
-                                            .size(10.dp)
+                                            .size(8.dp)
                                             .clip(CircleShape)
                                             .background(SubjectStyle.color(subj)),
                                     )
                                     Text(
                                         text = subj.title,
-                                        fontWeight = if (subj == selectedSubject) FontWeight.Bold else FontWeight.Normal,
+                                        fontWeight = if (subj == selectedSubject) FontWeight.SemiBold else FontWeight.Normal,
                                     )
                                 }
                             },
@@ -551,9 +581,9 @@ fun GuidedCoachScreen(
                             },
                         )
                     }
-                    HorizontalDivider()
+                    HorizontalDivider(color = mc.line)
                     DropdownMenuItem(
-                        text = { Text("Открыть страницу предмета →", color = mc.blue, fontWeight = FontWeight.Bold) },
+                        text = { Text("Страница предмета →", color = mc.accentText, fontWeight = FontWeight.SemiBold) },
                         onClick = {
                             subjectMenuOpen = false
                             onOpenProgram(selectedSubject)
@@ -563,124 +593,170 @@ fun GuidedCoachScreen(
             }
 
             if (messages.isNotEmpty() || busy) {
-                MassIconButton(R.drawable.ic_refresh, "Новый разбор") {
-                    activeJob?.cancel()
-                    activeConversationId = null
-                    messages.clear()
-                    errorMsg = null
-                    retryText = null
-                }
+                MassButton(
+                    text = "Новый разбор",
+                    onClick = {
+                        activeJob?.cancel()
+                        activeConversationId = null
+                        messages.clear()
+                        errorMsg = null
+                        retryText = null
+                    },
+                    kind = MassButtonKind.Text,
+                    size = MassButtonSize.Medium,
+                )
             }
         }
 
-        HorizontalDivider(thickness = 2.dp, color = mc.border)
+        HorizontalDivider(thickness = 1.dp, color = mc.line)
 
-        // Область диалога
+        // 2. Лента диалога
         Column(
             modifier = Modifier
                 .weight(1f)
-                .widthIn(max = 840.dp)
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (!aiReady) {
-                AiConnectBanner(
-                    onMoreProviders = onOpenSettings,
-                )
+                AiConnectBanner(onMoreProviders = onOpenSettings)
             }
 
-            if (messages.isEmpty()) {
-                ChunkyCard(contentPadding = PaddingValues(14.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        MascotIcon(sizeDp = 42.dp)
-                        Text(
-                            text = "Сфоткай условие или черновик — разберём по шагам без готовых ответов.",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = mc.ink,
-                        )
-                    }
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+            if (messages.isEmpty() && !busy) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    val topicTitle = activeTopicLabel.ifBlank { selectedSubject.title }
-                    CoachPromptChip("Объясни «$topicTitle»") {
-                        sendToCoach("Объясни тему «$topicTitle» на пальцах: главная идея, 1 короткий пример и частая ловушка, а потом дай мне 1 вопрос на понимание.")
+                    Text(
+                        text = "Разберём задание вместе",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = mc.ink,
+                    )
+                    val programHint = when {
+                        activeTopicLabel.isNotBlank() -> "Опираюсь на тему «$activeTopicLabel» и не забегаю в будущие главы."
+                        activeBook != null -> "Опираюсь на учебник «${activeBook.title}» (${activeBook.firstAuthorSurname})."
+                        else -> "Введу по шагам, без готового ответа — чтобы тема осталась в голове."
                     }
-                    CoachPromptChip("С чего начать задачу?") {
-                        inputText = "Помоги начать задачу (без ответа): "
-                    }
-                    CoachPromptChip("Сфоткать черновик") {
-                        photoImporters.camera()
+                    Text(
+                        text = programHint,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = mc.inkSoft,
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val topicRef = activeTopicLabel.ifBlank { selectedSubject.title }
+                        CoachStarterChip("Объясни тему урока") {
+                            sendToCoach("Объясни тему «$topicRef» простыми словами по нашему учебнику: главная идея, один пример и вопрос на проверку.")
+                        }
+                        CoachStarterChip("Проверь моё решение") {
+                            photoImporters.camera()
+                        }
+                        CoachStarterChip("Дай похожую задачу") {
+                            sendToCoach("Придумай одну тренировочную задачу по теме «$topicRef» строго по нашей программе и не давай ответ — решим вместе.")
+                        }
                     }
                 }
             } else {
                 messages.forEach { msg ->
-                    val isUser = msg.role == Role.USER
-                    Column(
-                        Modifier.fillMaxWidth(),
-                        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .widthIn(max = 640.dp)
-                                .clip(
-                                    RoundedCornerShape(
-                                        topStart = 20.dp,
-                                        topEnd = 20.dp,
-                                        bottomStart = if (isUser) 20.dp else 6.dp,
-                                        bottomEnd = if (isUser) 6.dp else 20.dp,
-                                    ),
-                                )
-                                .background(if (isUser) mc.blue else mc.surface)
-                                .then(
-                                    if (!isUser) Modifier.border(2.dp, mc.border, RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp))
-                                    else Modifier,
-                                )
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                    if (msg.role == AiRole.USER) {
+                        // Сообщение ученика: справа, карточка `accentSoft` с миниатюрой фото
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
                         ) {
-                            if (msg.hadPhoto) {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 520.dp)
+                                    .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
+                                    .background(mc.accentSoft)
+                                    .border(1.dp, mc.accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (msg.photoPreviewBytes != null) {
+                                    val thumb = remember(msg.photoPreviewBytes) {
+                                        runCatching {
+                                            BitmapFactory.decodeByteArray(msg.photoPreviewBytes, 0, msg.photoPreviewBytes.size)
+                                                ?.asImageBitmap()
+                                        }.getOrNull()
+                                    }
+                                    if (thumb != null) {
+                                        Image(
+                                            bitmap = thumb,
+                                            contentDescription = "Прикреплённое фото",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .height(120.dp)
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp)),
+                                        )
+                                    }
+                                } else if (msg.hadPhoto) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_image),
+                                            contentDescription = null,
+                                            tint = mc.accentText,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = "Приложено фото задания",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = mc.accentText,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = msg.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = mc.ink,
+                                )
+                            }
+                        }
+                    } else {
+                        // Ответ наставника: на всю ширину колонки прямо на спокойном фоне `bg`, без пузыря
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Наставник",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = mc.inkMuted,
+                            )
+                            RichText(
+                                text = msg.text,
+                            )
+                            if (msg.solvedMilestone) {
                                 Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(mc.successSoft)
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(
-                                        painterResource(R.drawable.ic_camera),
+                                        painter = painterResource(R.drawable.ic_check),
                                         contentDescription = null,
-                                        tint = if (isUser) Color.White else mc.blue,
-                                        modifier = Modifier.size(15.dp),
+                                        tint = mc.success,
+                                        modifier = Modifier.size(14.dp),
                                     )
                                     Text(
-                                        "Снимок задачи / черновика",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isUser) Color.White.copy(alpha = 0.88f) else mc.blue,
+                                        text = "Решено самостоятельно",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = mc.success,
                                     )
-                                }
-                            }
-                            if (isUser) {
-                                Text(msg.text, style = MaterialTheme.typography.bodyMedium, color = Color.White)
-                            } else {
-                                RichText(text = msg.text, sizePx = 16)
-                            }
-                            if (msg.solvedMilestone) {
-                                Row(
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .background(mc.greenSoft)
-                                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = mc.greenEdge, modifier = Modifier.size(14.dp))
-                                    Text("Решено самостоятельно!", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = mc.greenEdge)
                                 }
                             }
                         }
@@ -692,50 +768,47 @@ fun GuidedCoachScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    LinearProgressIndicator(Modifier.weight(1f), color = mc.green)
-                    CoachPromptChip("Остановить") {
-                        activeJob?.cancel()
-                    }
+                    TypingDotsIndicator()
+                    MassButton(
+                        text = "Остановить",
+                        onClick = { activeJob?.cancel() },
+                        kind = MassButtonKind.Outline,
+                        size = MassButtonSize.Medium,
+                    )
                 }
             }
+
             errorMsg?.let { err ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(mc.redSoft)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(err, style = MaterialTheme.typography.bodySmall, color = mc.red, modifier = Modifier.weight(1f))
-                    if (retryText != null || pendingPhotoBytes != null) {
-                        CoachPromptChip("Повторить") {
-                            sendToCoach(retryText?.ifEmpty { null })
-                        }
-                    }
-                }
+                MassErrorBox(
+                    message = err,
+                    onRetry = if (retryText != null || pendingPhotoBytes != null) {
+                        { sendToCoach(retryText?.ifEmpty { null }) }
+                    } else {
+                        null
+                    },
+                )
             }
-            Spacer(Modifier.height(6.dp))
+
+            Spacer(Modifier.height(4.dp))
         }
 
-        // Нижняя панель ввода
+        // 3. Нижний композер с `.imePadding()` и `navigationBarsPadding()`
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(mc.surface),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            HorizontalDivider(thickness = 2.dp, color = mc.border)
+            HorizontalDivider(thickness = 1.dp, color = mc.line)
             Column(
                 modifier = Modifier
-                    .widthIn(max = 840.dp)
+                    .widthIn(max = 720.dp)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (messages.isNotEmpty() && !busy) {
@@ -743,15 +816,15 @@ fun GuidedCoachScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        CoachPromptChip("Объясни проще") {
+                        CoachStarterChip("Объясни проще") {
                             sendToCoach("Объясни этот шаг проще, на маленьком примере с другими числами.")
                         }
-                        CoachPromptChip("Какое правило?") {
+                        CoachStarterChip("Какое правило?") {
                             sendToCoach("Напомни формулу или правило из нашей темы, которое здесь применяется, но сам шаг оставь мне.")
                         }
-                        CoachPromptChip("Фото черновика") {
+                        CoachStarterChip("Фото черновика") {
                             photoImporters.camera()
                         }
                     }
@@ -759,66 +832,93 @@ fun GuidedCoachScreen(
 
                 if (pendingPhotoLabel != null) {
                     Row(
-                        Modifier
+                        modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(mc.blueSoft)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .background(mc.accentSoft)
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(painterResource(R.drawable.ic_image), contentDescription = null, tint = mc.blue, modifier = Modifier.size(18.dp))
-                            Text(pendingPhotoLabel!!, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = mc.blueEdge)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_image),
+                                contentDescription = null,
+                                tint = mc.accentText,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = pendingPhotoLabel!!,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = mc.accentText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        Icon(
-                            painterResource(R.drawable.ic_close),
+                        MassIconButton(
+                            icon = R.drawable.ic_close,
                             contentDescription = "Убрать фото",
-                            tint = mc.blueEdge,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable {
-                                    pendingPhotoBytes = null
-                                    pendingPhotoLabel = null
-                                },
+                            tint = mc.accentText,
+                            backgroundColor = mc.accentSoft,
+                            bordered = false,
+                            onClick = {
+                                pendingPhotoBytes = null
+                                pendingPhotoLabel = null
+                            },
                         )
                     }
                 }
 
                 Row(
-                    Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    MassIconButton(R.drawable.ic_camera, "Снять ДЗ", size = 44.dp) {
-                        photoImporters.camera()
-                    }
-                    MassIconButton(R.drawable.ic_image, "Из галереи", size = 44.dp) {
-                        photoImporters.gallery()
-                    }
-                    OutlinedTextField(
+                    MassIconButton(
+                        icon = R.drawable.ic_camera,
+                        contentDescription = "Сфотографировать задание",
+                        onClick = { photoImporters.camera() },
+                    )
+                    MassIconButton(
+                        icon = R.drawable.ic_image,
+                        contentDescription = "Выбрать фото из галереи",
+                        onClick = { photoImporters.gallery() },
+                    )
+                    MassTextField(
                         value = inputText,
                         onValueChange = { inputText = it },
                         modifier = Modifier.weight(1f),
+                        singleLine = false,
                         maxLines = 3,
-                        placeholder = { Text("Условие ДЗ или вопрос…") },
-                        shape = RoundedCornerShape(16.dp),
+                        placeholder = "Условие или вопрос…",
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { sendToCoach() }),
                     )
                     val canSend = !busy && (inputText.isNotBlank() || pendingPhotoBytes != null)
+                    val sendInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
+                            .minimumInteractiveComponentSize()
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(if (canSend) mc.green else mc.border)
-                            .clickable(enabled = canSend) { sendToCoach() },
+                            .background(if (canSend) mc.accent else mc.surfaceAlt)
+                            .clickable(
+                                enabled = canSend,
+                                interactionSource = sendInteraction,
+                                indication = ripple(),
+                                role = Role.Button,
+                                onClick = { sendToCoach() },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            painterResource(R.drawable.ic_send),
+                            painter = painterResource(R.drawable.ic_send),
                             contentDescription = "Отправить",
-                            tint = if (canSend) Color.White else mc.inkSoft,
+                            tint = if (canSend) mc.onAccent else mc.inkMuted,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -829,23 +929,67 @@ fun GuidedCoachScreen(
 }
 
 @Composable
-private fun CoachPromptChip(text: String, onClick: () -> Unit) {
+private fun CoachStarterChip(text: String, onClick: () -> Unit) {
     val mc = MassColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(12.dp)
     Box(
         modifier = Modifier
-            .clip(CircleShape)
+            .minimumInteractiveComponentSize()
+            .clip(shape)
             .background(mc.surface)
-            .border(2.dp, mc.border, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .border(1.dp, mc.line, shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-            color = mc.blue,
-            maxLines = 1,
+            style = MaterialTheme.typography.labelMedium,
+            color = mc.accentText,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
+@Composable
+private fun TypingDotsIndicator() {
+    val mc = MassColors.current
+    val transition = rememberInfiniteTransition(label = "typing")
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.padding(vertical = 8.dp),
+    ) {
+        for (i in 0..2) {
+            val alpha by transition.animateFloat(
+                initialValue = 0.25f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 540, delayMillis = i * 160),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "dot_$i",
+            )
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .alpha(alpha)
+                    .clip(CircleShape)
+                    .background(mc.accent),
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = "Думаю…",
+            style = MaterialTheme.typography.bodySmall,
+            color = mc.inkSoft,
+        )
+    }
+}

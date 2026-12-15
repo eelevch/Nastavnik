@@ -208,7 +208,11 @@ fun NotebookScreen(
     fun askMentor(text: String, kind: AskKind) {
         val reason = context.app.settings.notReadyReason()
         if (reason != null) {
-            quickProblem = "$reason. Открой настройки → «Нейросеть»."
+            quickProblem = if (app.nastavnik.BuildConfig.MASS) {
+                "$reason. Открой «Настройки» → «ИИ-наставник»."
+            } else {
+                "$reason. Открой настройки → «Нейросеть»."
+            }
             return
         }
         quickProblem = null

@@ -18,22 +18,23 @@
 - [x] **CHECKPOINT 1**: все коммиты Фазы 1 проверены юнит-тестами и собраны (mass + sirius), ветка запушена в origin
 
 ## Фаза 2: дизайн-система v2 «Тихая полка»
-- [ ] `MassTokens` + `MassPalette` + `MassTheme` + Onest-типографика + компоненты в `MassKit.kt`
-- [ ] `MassTokensContrastTest` (WCAG AA ≥ 4.5:1 в светлой и тёмной темах)
+- [x] `MassTokens` + `MassPalette` + `MassTheme` + Onest-типографика + компоненты в `MassKit.kt`
+- [x] `MassTokensContrastTest` (WCAG AA ≥ 4.5:1 в светлой и тёмной темах)
 
 ## Фаза 3: переработка экранов и доступность
-- [ ] `StudyHomeScreen` (Учёба)
-- [ ] `SubjectScreen`
-- [ ] `TextbookPickerScreen`
-- [ ] `GuidedCoachScreen` + `CoachHistoryScreen` (заменить временный placeholder в `MassRoot`)
-- [ ] `MassNotebooksScreen` (Тетради)
-- [ ] `MeScreen` (Я)
-- [ ] `MassSettingsScreen`
-- [ ] `ProfileSetupScreen`
-- [ ] `PracticeScreen`, `KnowledgeMapScreen`, `MathLabScreen`
-- [ ] Масс-правки текстов в `CleanScreen`, `HistoryScreen`, `NotebookScreen` и рестайлинг `ImportingScreen` под `MassKit`
-- [ ] Проход доступности (48dp, семантика, `font_scale = 1.3`, 0 хитов `ExtraBold`/`Chunky*`/`paperBackdrop`)
-- [ ] **CHECKPOINT 2**: release APK + набор скриншотов + push + передача в plan mode
+- [x] `StudyHomeScreen` (Учёба)
+- [x] `SubjectScreen`
+- [x] `TextbookPickerScreen`
+- [x] `GuidedCoachScreen` + `CoachHistoryScreen` (подключён в `MassRoot`)
+- [x] `MassNotebooksScreen` (Тетради)
+- [x] `MeScreen` (Я)
+- [x] `MassSettingsScreen`
+- [x] `ProfileSetupScreen`
+- [x] `PracticeScreen`, `KnowledgeMapScreen`, `MathLabScreen`
+- [x] Масс-правки текстов в `CleanScreen`, `HistoryScreen`, `NotebookScreen` и рестайлинг `ImportingScreen` под `MassKit`
+- [x] Прогрессивное аппаратное размытие `MassBottomBar` (`36.dp` `BlurEffect`, как в `TabRowBar` Сириуса)
+- [x] Проход доступности (48dp, семантика, 0 хитов `ExtraBold`/`Chunky*`/`paperBackdrop`)
+- [x] **CHECKPOINT 2**: release APK + полный набор живых скриншотов + push в `eelevch/Nastavnik-Mass` (private) и `origin/feature/mass-overhaul`
 
 ## Фаза 4: многоэтапное тестирование
 - [ ] Юнит-тесты всех модулей

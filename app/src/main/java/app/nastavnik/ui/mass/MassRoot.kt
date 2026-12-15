@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -23,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.app
 import app.nastavnik.program.SchoolSubject
 import app.nastavnik.ui.CleanScreen
@@ -54,6 +56,7 @@ fun MassRoot(
 ) {
     val context = LocalContext.current
     val host = context.app
+    val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
     val top = stack.top
     val topIndex = stack.size - 1
     val slidePx = with(LocalDensity.current) { 8.dp.roundToPx() }
@@ -96,28 +99,17 @@ fun MassRoot(
         }
     }
 
-    val legacyGo: (String) -> Unit = { screen ->
-        when (screen) {
-            MainActivity.SCREEN_REVIEW -> push(MassRoute.Review)
-            MainActivity.SCREEN_MAP -> push(MassRoute.Map)
-            MainActivity.SCREEN_HISTORY -> push(MassRoute.CleanHistory)
-            MainActivity.SCREEN_SETTINGS -> push(MassRoute.Settings)
-            MainActivity.SCREEN_PRACTICE -> push(MassRoute.Practice())
-            MainActivity.SCREEN_COACH -> push(MassRoute.Coach())
-            MainActivity.SCREEN_NOTEBOOKS -> goHome(MassTab.NOTEBOOKS)
-            MainActivity.SCREEN_HOMEWORK -> goHome(MassTab.NOTEBOOKS)
-            MainActivity.SCREEN_CLEAN -> push(MassRoute.Clean)
-            MainActivity.SCREEN_CLEAN_TEST -> push(MassRoute.CleanTest)
-            MainActivity.SCREEN_HOME -> goHome(MassTab.STUDY)
-            else -> Unit
-        }
-    }
-
     BackHandler(enabled = true) {
         pop()
     }
 
-    AnimatedContent(
+    val isDark = when (settings.themeMode) {
+        "DARK" -> true
+        "LIGHT" -> false
+        else -> isSystemInDarkTheme()
+    }
+    MassTheme(dark = isDark, textScale = settings.textScale) {
+        AnimatedContent(
         targetState = topIndex to top,
         contentKey = { (i, r) -> "$i:${r.encode()}" },
         transitionSpec = {
@@ -145,7 +137,6 @@ fun MassRoot(
                             onMutateStack { replaceTop(MassRoute.Home(newTab)) }
                         },
                         resumeTick = resumeTick,
-                        go = legacyGo,
                         openNotebook = { nbId -> push(MassRoute.Notebook(nbId)) },
                         openSubject = { subj -> push(MassRoute.Subject(subj.id)) },
                         openCoach = { subj, prompt, photoUri ->
@@ -157,6 +148,14 @@ fun MassRoot(
                                 ),
                             )
                         },
+                        openCoachConversation = { convId ->
+                            push(MassRoute.Coach(conversationId = convId))
+                        },
+                        openReview = { push(MassRoute.Review) },
+                        openMap = { push(MassRoute.Map) },
+                        openCoachHistory = { push(MassRoute.CoachHistory) },
+                        openCleanHistory = { push(MassRoute.CleanHistory) },
+                        openSettings = { push(MassRoute.Settings) },
                     )
 
                     is MassRoute.Subject -> {
@@ -179,8 +178,6 @@ fun MassRoot(
                             },
                             onOpenLab = { labId -> push(MassRoute.Lab(labId)) },
                             onOpenMap = { push(MassRoute.Map) },
-                            onRunDiagnostic = { push(MassRoute.Profile(direct = true)) },
-                            onOpenHomework = { goHome(MassTab.NOTEBOOKS) },
                             onOpenNotebook = { nbId -> push(MassRoute.Notebook(nbId)) },
                         )
                     }
@@ -255,7 +252,6 @@ fun MassRoot(
 
                     MassRoute.Settings -> MassSettingsScreen(
                         onBack = pop,
-                        onAdvanced = { /* Расширенные настройки Сириуса скрыты в массовой редакции. */ },
                         onRunDiagnostic = { push(MassRoute.Profile(direct = true)) },
                     )
 
@@ -292,14 +288,17 @@ fun MassRoot(
                         onBack = pop,
                     )
 
-                    // TODO(Phase 3): CoachHistoryScreen
-                    MassRoute.CoachHistory -> HistoryScreen(
+                    MassRoute.CoachHistory -> CoachHistoryScreen(
                         onBack = pop,
-                        onCleanReady = { push(MassRoute.Clean) },
+                        onOpenConversation = { id, subjId ->
+                            push(MassRoute.Coach(subjectId = subjId, conversationId = id))
+                        },
+                        onStartNewCoach = { push(MassRoute.Coach()) },
                     )
                 }
             }
         }
+    }
     }
 }
 

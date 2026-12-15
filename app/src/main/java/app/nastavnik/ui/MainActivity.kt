@@ -30,10 +30,12 @@ import app.nastavnik.ui.learn.PracticeMode
 import app.nastavnik.ui.learn.PracticeScreen
 import app.nastavnik.ui.learn.ProfileSetupScreen
 import app.nastavnik.ui.mass.MassBackStack
+import app.nastavnik.ui.mass.MassColors
 import app.nastavnik.ui.mass.MassRoot
 import app.nastavnik.ui.mass.MassRoute
 import app.nastavnik.ui.mass.MassShell
 import app.nastavnik.ui.mass.MassTab
+import app.nastavnik.ui.mass.MassTheme
 import app.nastavnik.ui.mass.SubjectScreen
 import app.nastavnik.ui.mass.TextbookPickerScreen
 import androidx.compose.foundation.layout.padding
@@ -58,6 +60,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
@@ -352,8 +355,6 @@ class MainActivity : ComponentActivity() {
                                 go(SCREEN_LAB)
                             },
                             onOpenMap = { go(SCREEN_MAP) },
-                            onRunDiagnostic = startDiagnosticFromSettings,
-                            onOpenHomework = { go(SCREEN_HOMEWORK) },
                             onOpenNotebook = openNotebook,
                         )
                         SCREEN_TEXTBOOK_PICKER -> TextbookPickerScreen(
@@ -397,10 +398,6 @@ class MainActivity : ComponentActivity() {
                         SCREEN_ONBOARDING -> OnboardingScreen(resumeTick, onDone = { screen = SCREEN_HOME; moveTaskToBack(true) }, onSkip = { screen = SCREEN_HOME })
                         SCREEN_SETTINGS -> if (BuildConfig.MASS) MassSettingsScreen(
                             onBack = home,
-                            onAdvanced = { openAi ->
-                                advancedAi = openAi
-                                go(SCREEN_SETTINGS_ADVANCED)
-                            },
                             onRunDiagnostic = startDiagnosticFromSettings,
                         ) else SettingsScreen(
                             onBack = home,
@@ -446,7 +443,6 @@ class MainActivity : ComponentActivity() {
                                 tab = massTab,
                                 onTab = { massTab = it },
                                 resumeTick = resumeTick,
-                                go = go,
                                 openNotebook = openNotebook,
                                 openSubject = { subj ->
                                     activeSubject = subj
@@ -458,6 +454,12 @@ class MainActivity : ComponentActivity() {
                                     coachInitialPhoto = photoUri
                                     go(SCREEN_COACH)
                                 },
+                                openCoachConversation = { go(SCREEN_COACH) },
+                                openReview = { go(SCREEN_REVIEW) },
+                                openMap = { go(SCREEN_MAP) },
+                                openCoachHistory = { go(SCREEN_HISTORY) },
+                                openCleanHistory = { go(SCREEN_HISTORY) },
+                                openSettings = { go(SCREEN_SETTINGS) },
                             )
                         }
                         else if (tablet) TabletShell(
@@ -830,10 +832,22 @@ class MainActivity : ComponentActivity() {
 /** Пока из присланных фото или PDF готовятся страницы. */
 @Composable
 private fun ImportingScreen() {
-    Box(Modifier.fillMaxSize().paperBackdrop(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            CircularProgressIndicator(color = Brand.Accent, trackColor = Brand.Accent.copy(alpha = 0.12f))
-            Text("Готовлю страницы тетради…", style = MaterialTheme.typography.titleMedium)
+    if (BuildConfig.MASS) {
+        MassTheme {
+            val mc = MassColors.current
+            Box(Modifier.fillMaxSize().background(mc.bg), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    CircularProgressIndicator(color = mc.accent, trackColor = mc.accentSoft)
+                    Text("Готовлю страницы тетради…", style = MaterialTheme.typography.titleMedium, color = mc.ink)
+                }
+            }
+        }
+    } else {
+        Box(Modifier.fillMaxSize().paperBackdrop(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                CircularProgressIndicator(color = Brand.Accent, trackColor = Brand.Accent.copy(alpha = 0.12f))
+                Text("Готовлю страницы тетради…", style = MaterialTheme.typography.titleMedium)
+            }
         }
     }
 }

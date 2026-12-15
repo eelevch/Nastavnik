@@ -18,6 +18,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -90,12 +92,16 @@ import app.nastavnik.math.GeneratedTask
 import app.nastavnik.math.Misconception
 import app.nastavnik.math.TaskBank
 import app.nastavnik.math.TaskDiagnoser
-import app.nastavnik.ui.Brand
-import app.nastavnik.ui.InkButton
-import app.nastavnik.ui.RoundIconButton
-import app.nastavnik.ui.SoftButton
-import app.nastavnik.ui.glass
-import app.nastavnik.ui.paperBackdrop
+import app.nastavnik.ui.mass.MassButton
+import app.nastavnik.ui.mass.MassButtonKind
+import app.nastavnik.ui.mass.MassCard
+import app.nastavnik.ui.mass.MassChip
+import app.nastavnik.ui.mass.MassColors
+import app.nastavnik.ui.mass.MassEmptyState
+import app.nastavnik.ui.mass.MassErrorBox
+import app.nastavnik.ui.mass.MassIconButton
+import app.nastavnik.ui.mass.MassSectionHeader
+import app.nastavnik.ui.mass.MassSkeleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -134,9 +140,9 @@ internal fun keypadLastRow(answer: Answer): List<String> = when (answer) {
 }
 
 /**
- * Экран решения задач:
+ * Экран решения задач в палитре «Тихая полка»:
  * - Верхняя панель: закрыть, сегментированный прогресс, счётчик «3/7» и кнопка «Поделиться»;
- * - Центр: чистый воздух, крупное условие с настоящими дробями и чертёж/график;
+ * - Центр: спокойная бумага, крупное условие с настоящими дробями и чертёж/график;
  * - Низ: встроенная математическая клавиатура (без системной QWERTY) или выезжающий VerdictPanel с правом второй попытки.
  */
 @Composable
@@ -151,6 +157,7 @@ fun PracticeScreen(
     val host = context.app
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val mc = MassColors.current
 
     var loading by remember(mode) { mutableStateOf(true) }
     var loadError by remember(mode) { mutableStateOf<String?>(null) }
@@ -424,7 +431,7 @@ fun PracticeScreen(
                 }
                 val req = ChatRequest(
                     modelId = s.model,
-                    system = "Ты — добрый и понятный наставник по математике. Объясняй коротко и по сути на русском языке.",
+                    system = "Ты — добрый и понятный школьный наставник по математике. Объясняй коротко и по сути на русском языке.",
                     turns = listOf(ChatTurn(Role.USER, prompt)),
                     maxTokens = 600,
                     fast = true,
@@ -435,8 +442,8 @@ fun PracticeScreen(
                 aiExplanation = comp.text.trim()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                aiError = e.message ?: "Не удалось получить объяснение от ИИ."
+            } catch (_: Exception) {
+                aiError = "Не удалось получить объяснение. Проверь подключение к интернету или настройки ИИ."
             } finally {
                 aiBusy = false
             }
@@ -461,20 +468,23 @@ fun PracticeScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .paperBackdrop()
+            .background(mc.bg)
             .statusBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Верхняя панель: закрыть, сегментированный прогресс (с подписью диагностики внутри колонки), счётчик, «Поделиться»
         Row(
             Modifier
-                .widthIn(max = 760.dp)
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            RoundIconButton(R.drawable.ic_close, "Закрыть", onBack)
+            MassIconButton(
+                icon = R.drawable.ic_close,
+                contentDescription = "Закрыть",
+                onClick = onBack,
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -483,7 +493,7 @@ fun PracticeScreen(
                     Text(
                         "Мини-проверка",
                         style = MaterialTheme.typography.labelMedium,
-                        color = Brand.InkSoft,
+                        color = mc.inkSoft,
                     )
                 }
                 SegmentedStepBar(
@@ -495,43 +505,80 @@ fun PracticeScreen(
             Text(
                 "$currentStepNum/$totalSteps",
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = mc.inkSoft,
             )
             val taskForShare = currentTask
             if (mode !is PracticeMode.DiagnosticRun && taskForShare != null) {
-                RoundIconButton(R.drawable.ic_share, "Поделиться задачей") {
-                    val code = TaskBank.code(taskForShare)
-                    val text = "Задача из «Наставника»:\n${taskForShare.statement}\n\nКод: $code\nВ приложении: главная → «Ввести код задачи»."
-                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, text)
-                    }
-                    context.startActivity(Intent.createChooser(sendIntent, "Поделиться задачей"))
-                }
+                MassIconButton(
+                    icon = R.drawable.ic_share,
+                    contentDescription = "Поделиться задачей",
+                    onClick = {
+                        val code = TaskBank.code(taskForShare)
+                        val text = "Задача из «Наставника»:\n${taskForShare.statement}\n\nКод задачи: $code"
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Поделиться задачей"))
+                    },
+                )
             }
         }
 
         when {
             loading -> {
-                Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MassSkeleton(height = 24.dp, cornerRadius = 8.dp)
+                    MassSkeleton(height = 96.dp, cornerRadius = 16.dp)
                 }
             }
             loadError != null -> {
                 Column(
                     Modifier
                         .weight(1f)
-                        .widthIn(max = 760.dp)
+                        .widthIn(max = 720.dp)
                         .fillMaxWidth()
-                        .padding(24.dp),
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Text(loadError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge)
-                    SoftButton("Вернуться", Modifier.fillMaxWidth(), onClick = onBack)
+                    MassErrorBox(
+                        message = loadError!!,
+                        onRetry = { sessionReloadTick++ },
+                    )
+                    MassButton(
+                        text = "Вернуться",
+                        modifier = Modifier.fillMaxWidth(),
+                        kind = MassButtonKind.Outline,
+                        onClick = onBack,
+                    )
+                }
+            }
+            currentTask == null -> {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                ) {
+                    MassEmptyState(
+                        icon = R.drawable.ic_target,
+                        title = "Задачи не выбраны",
+                        body = "Попробуй перезапустить тренировку или выбрать другую тему.",
+                        actionText = "Назад",
+                        onAction = onBack,
+                    )
                 }
             }
             else -> {
-                val task = currentTask ?: return
+                val task = currentTask!!
                 val topicTitle = Curriculum.get(task.topicId)?.title ?: task.topicId
                 val theoryCard = remember(task.topicId) { TopicTheory.get(task.topicId) }
 
@@ -543,14 +590,13 @@ fun PracticeScreen(
                     )
                 }
 
-                // Центральная область: чистый воздух, крупное условие с дробями, чертёж/график
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .widthIn(max = 760.dp)
+                        .widthIn(max = 720.dp)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Row(
@@ -560,16 +606,16 @@ fun PracticeScreen(
                         Text(
                             "$topicTitle · ${levelLabel(task.level).lowercase()}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Brand.InkSoft,
+                            color = mc.inkSoft,
                         )
                         if (currentReason == PlanReason.RECHECK) {
                             Box(
                                 Modifier
-                                    .clip(CircleShape)
-                                    .background(Brand.TheorySoft)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(mc.warningSoft)
                                     .padding(horizontal = 8.dp, vertical = 2.dp),
                             ) {
-                                Text("Повтор ошибки", style = MaterialTheme.typography.labelSmall, color = Brand.Theory)
+                                Text("Повтор ошибки", style = MaterialTheme.typography.labelSmall, color = mc.warning)
                             }
                         }
                     }
@@ -582,28 +628,28 @@ fun PracticeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (theoryCard != null) {
-                                HelperToggleChip(
+                                MassChip(
                                     icon = R.drawable.ic_book,
-                                    label = "Суть · 30 сек",
-                                    active = showTheorySheet,
+                                    text = "Суть · 30 сек",
+                                    selected = showTheorySheet,
                                     onClick = { showTheorySheet = true },
                                 )
                             }
                             if (task.steps.isNotEmpty()) {
-                                HelperToggleChip(
+                                MassChip(
                                     icon = R.drawable.ic_bulb,
-                                    label = "По шагам",
-                                    active = showGuidedSteps,
+                                    text = "По шагам",
+                                    selected = showGuidedSteps,
                                     onClick = {
                                         showGuidedSteps = !showGuidedSteps
                                         if (showGuidedSteps) usedGuidedSteps = true
                                     },
                                 )
                             }
-                            HelperToggleChip(
+                            MassChip(
                                 icon = R.drawable.ic_pen,
-                                label = "Черновик",
-                                active = showScratchpad,
+                                text = "Черновик",
+                                selected = showScratchpad,
                                 onClick = {
                                     showScratchpad = !showScratchpad
                                     if (showScratchpad) keypadOpenWithScratchpad = false
@@ -619,6 +665,7 @@ fun PracticeScreen(
                             lineHeight = 32.sp,
                             fontWeight = FontWeight.Medium,
                         ),
+                        color = mc.ink,
                     )
 
                     task.figure?.let { fig ->
@@ -651,13 +698,14 @@ fun PracticeScreen(
                     Spacer(Modifier.height(8.dp))
                 }
 
-                // Нижняя закреплённая панель ввода со своей математической клавиатурой (до вердикта)
                 if (verdict == null) {
                     val showKeypadGrid = !showScratchpad || keypadOpenWithScratchpad
                     BottomBar {
                         Box(
                             Modifier
+                                .widthIn(max = 720.dp)
                                 .fillMaxWidth()
+                                .align(Alignment.CenterHorizontally)
                                 .clickable(enabled = !showKeypadGrid) { keypadOpenWithScratchpad = true },
                         ) {
                             AnswerDisplay(
@@ -668,46 +716,55 @@ fun PracticeScreen(
                         }
 
                         if (showKeypadGrid) {
-                            MathKeypad(
-                                answer = task.answer,
-                                onKey = { key ->
-                                    unparsedError = null
-                                    answerInput = when (key) {
-                                        "⌫" -> answerInput.dropLast(1)
-                                        "C" -> ""
-                                        ";" -> if (answerInput == "∅") "; " else "$answerInput; "
-                                        "∅" -> "∅"
-                                        else -> if (answerInput == "∅") key else answerInput + key
-                                    }
-                                },
-                                onClear = {
-                                    unparsedError = null
-                                    answerInput = ""
-                                },
-                            )
-
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxWidth()
+                                    .align(Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                SoftButton(
-                                    text = "Не знаю",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { submitAnswer(gaveUp = true) },
+                                MathKeypad(
+                                    answer = task.answer,
+                                    onKey = { key ->
+                                        unparsedError = null
+                                        answerInput = when (key) {
+                                            "⌫" -> answerInput.dropLast(1)
+                                            "C" -> ""
+                                            ";" -> if (answerInput == "∅") "; " else "$answerInput; "
+                                            "∅" -> "∅"
+                                            else -> if (answerInput == "∅") key else answerInput + key
+                                        }
+                                    },
+                                    onClear = {
+                                        unparsedError = null
+                                        answerInput = ""
+                                    },
                                 )
-                                InkButton(
-                                    text = "Проверить",
-                                    modifier = Modifier.weight(2f),
-                                    enabled = answerInput.isNotBlank(),
-                                    icon = R.drawable.ic_check,
-                                    onClick = { submitAnswer(gaveUp = false) },
-                                )
+
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    MassButton(
+                                        text = "Не знаю",
+                                        modifier = Modifier.weight(1f),
+                                        kind = MassButtonKind.Outline,
+                                        onClick = { submitAnswer(gaveUp = true) },
+                                    )
+                                    MassButton(
+                                        text = "Проверить",
+                                        modifier = Modifier.weight(2f),
+                                        enabled = answerInput.isNotBlank(),
+                                        icon = R.drawable.ic_check,
+                                        kind = MassButtonKind.Primary,
+                                        onClick = { submitAnswer(gaveUp = false) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // Выезжающая снизу панель вердикта (вторая попытка или финальный разбор)
                 AnimatedVisibility(
                     visible = verdict != null,
                     enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
@@ -728,8 +785,8 @@ fun PracticeScreen(
                                 showHint = false
                             },
                             onRevealSolution = {
-                                val mc = (v as? TaskVerdict.TryAgain)?.mc
-                                verdict = if (mc != null) TaskVerdict.MisconceptionFound(mc) else TaskVerdict.Wrong(gaveUp = false)
+                                val mcFound = (v as? TaskVerdict.TryAgain)?.mc
+                                verdict = if (mcFound != null) TaskVerdict.MisconceptionFound(mcFound) else TaskVerdict.Wrong(gaveUp = false)
                                 showFullSteps = true
                             },
                             aiReady = aiReady,
@@ -753,17 +810,18 @@ private fun AnswerDisplay(
     placeholder: String,
     error: String?,
 ) {
-    val shape = RoundedCornerShape(18.dp)
-    val borderColor = if (error != null) Brand.Error else Brand.Line
+    val mc = MassColors.current
+    val shape = RoundedCornerShape(14.dp)
+    val borderColor = if (error != null) mc.danger else mc.lineStrong
     val borderWidth = if (error != null) 1.5.dp else 1.dp
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 58.dp)
+                .heightIn(min = 56.dp)
                 .clip(shape)
-                .background(Brand.Glass)
+                .background(mc.bg)
                 .border(borderWidth, borderColor, shape)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -774,19 +832,20 @@ private fun AnswerDisplay(
                         .width(2.dp)
                         .height(22.dp)
                         .clip(CircleShape)
-                        .background(Brand.Accent),
+                        .background(mc.accent),
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
                     placeholder,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = Brand.InkSoft,
+                    color = mc.inkMuted,
                     maxLines = 1,
                 )
             } else {
                 MathText(
                     text = value,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+                    color = mc.ink,
                 )
                 Spacer(Modifier.width(3.dp))
                 Box(
@@ -794,7 +853,7 @@ private fun AnswerDisplay(
                         .width(2.dp)
                         .height(24.dp)
                         .clip(CircleShape)
-                        .background(Brand.Accent),
+                        .background(mc.accent),
                 )
             }
         }
@@ -802,7 +861,7 @@ private fun AnswerDisplay(
             Text(
                 error,
                 style = MaterialTheme.typography.bodySmall,
-                color = Brand.Error,
+                color = mc.danger,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
@@ -816,6 +875,7 @@ private fun MathKeypad(
     onKey: (String) -> Unit,
     onClear: () -> Unit,
 ) {
+    val mc = MassColors.current
     val haptics = LocalHapticFeedback.current
     val rows = remember(answer) {
         listOf(
@@ -838,14 +898,14 @@ private fun MathKeypad(
                 row.forEach { key ->
                     val weight = if (row.size == 3 && key == "0") 2f else 1f
                     val desc = keyContentDescription(key)
-                    val shape = RoundedCornerShape(16.dp)
+                    val shape = RoundedCornerShape(14.dp)
                     Box(
                         modifier = Modifier
                             .weight(weight)
-                            .height(52.dp)
+                            .height(50.dp)
                             .clip(shape)
-                            .background(Brand.Glass)
-                            .border(1.dp, Brand.Line, shape)
+                            .background(mc.surfaceAlt)
+                            .border(1.dp, mc.line, shape)
                             .semantics { contentDescription = desc }
                             .combinedClickable(
                                 onClick = {
@@ -865,14 +925,14 @@ private fun MathKeypad(
                             Icon(
                                 painter = painterResource(R.drawable.ic_backspace),
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
+                                tint = mc.ink,
                                 modifier = Modifier.size(22.dp),
                             )
                         } else {
                             Text(
                                 text = key,
                                 style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = mc.ink,
                             )
                         }
                     }
@@ -895,6 +955,7 @@ private fun keyContentDescription(key: String): String = when (key) {
 
 @Composable
 private fun SegmentedStepBar(total: Int, currentIndex: Int, modifier: Modifier = Modifier) {
+    val mc = MassColors.current
     Row(
         modifier = modifier.height(6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -902,9 +963,9 @@ private fun SegmentedStepBar(total: Int, currentIndex: Int, modifier: Modifier =
     ) {
         for (i in 0 until total) {
             val color = when {
-                i < currentIndex -> Brand.Accent
-                i == currentIndex -> Brand.Accent.copy(alpha = 0.55f)
-                else -> Brand.Line
+                i < currentIndex -> mc.accent
+                i == currentIndex -> mc.accent.copy(alpha = 0.55f)
+                else -> mc.line
             }
             Box(
                 Modifier
@@ -936,17 +997,18 @@ private fun VerdictPanel(
     isLast: Boolean,
     onNext: () -> Unit,
 ) {
-    val bg = when (verdict) {
-        TaskVerdict.Correct -> Brand.OkSoft
-        is TaskVerdict.TryAgain -> if (verdict.mc != null) Brand.ErrorSoft else Brand.TheorySoft
-        is TaskVerdict.MisconceptionFound -> Brand.ErrorSoft
-        is TaskVerdict.Wrong -> Brand.TheorySoft
+    val mc = MassColors.current
+    val badgeBg = when (verdict) {
+        TaskVerdict.Correct -> mc.successSoft
+        is TaskVerdict.TryAgain -> if (verdict.mc != null) mc.dangerSoft else mc.warningSoft
+        is TaskVerdict.MisconceptionFound -> mc.dangerSoft
+        is TaskVerdict.Wrong -> mc.warningSoft
     }
     val meaningColor = when (verdict) {
-        TaskVerdict.Correct -> Brand.Ok
-        is TaskVerdict.TryAgain -> if (verdict.mc != null) Brand.Error else Brand.Theory
-        is TaskVerdict.MisconceptionFound -> Brand.Error
-        is TaskVerdict.Wrong -> Brand.Theory
+        TaskVerdict.Correct -> mc.success
+        is TaskVerdict.TryAgain -> if (verdict.mc != null) mc.danger else mc.warning
+        is TaskVerdict.MisconceptionFound -> mc.danger
+        is TaskVerdict.Wrong -> mc.warning
     }
     val iconRes = when (verdict) {
         TaskVerdict.Correct -> R.drawable.ic_check
@@ -963,27 +1025,32 @@ private fun VerdictPanel(
 
     Column(
         modifier = Modifier
-            .widthIn(max = 760.dp)
+            .widthIn(max = 720.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .background(bg)
+            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .background(mc.surface)
+            .border(1.dp, mc.line, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Заголовок с круглым значком в смысловом цвете
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(badgeBg)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 Modifier
-                    .size(40.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(meaningColor),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(painterResource(iconRes), contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(painterResource(iconRes), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (showFoundLabel) {
@@ -991,13 +1058,12 @@ private fun VerdictPanel(
                 }
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = meaningColor,
                 )
             }
         }
 
-        // Прокручиваемая часть объяснения и шагов
         Column(
             Modifier
                 .fillMaxWidth()
@@ -1010,71 +1076,90 @@ private fun VerdictPanel(
                     Text(
                         verdict.mc?.explanation ?: "Проверь знаки и порядок действий — ошибка где-то в вычислениях.",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = mc.ink,
                     )
                     if (!showHint && task.steps.isNotEmpty()) {
-                        SoftButton("Подсказка", Modifier.fillMaxWidth(), icon = R.drawable.ic_bulb, onClick = onToggleHint)
+                        MassButton(
+                            text = "Подсказка",
+                            modifier = Modifier.fillMaxWidth(),
+                            kind = MassButtonKind.Outline,
+                            icon = R.drawable.ic_bulb,
+                            onClick = onToggleHint,
+                        )
                     }
                     AnimatedVisibility(visible = showHint && task.steps.isNotEmpty()) {
-                        MathText("Подсказка: ${task.steps.first()}", style = MaterialTheme.typography.bodyMedium)
+                        MathText("Подсказка: ${task.steps.first()}", style = MaterialTheme.typography.bodyMedium, color = mc.ink)
                     }
                 }
                 else -> {
                     if (verdict is TaskVerdict.MisconceptionFound) {
-                        Text(verdict.mc.explanation, style = MaterialTheme.typography.bodyMedium)
+                        Text(verdict.mc.explanation, style = MaterialTheme.typography.bodyMedium, color = mc.ink)
                     }
                     if (verdict !is TaskVerdict.Correct) {
                         MathText(
                             "Правильный ответ: ${task.answer.canonicalText()}",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = mc.ink,
                         )
                     }
 
                     val showHintBtn = verdict is TaskVerdict.Wrong && !verdict.gaveUp && !showHint && !showFullSteps && task.steps.isNotEmpty()
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (showHintBtn) {
-                            SoftButton("Подсказка", Modifier.weight(1f), icon = R.drawable.ic_bulb, onClick = onToggleHint)
+                            MassButton(
+                                text = "Подсказка",
+                                modifier = Modifier.weight(1f),
+                                kind = MassButtonKind.Outline,
+                                icon = R.drawable.ic_bulb,
+                                onClick = onToggleHint,
+                            )
                         }
-                        SoftButton(
+                        MassButton(
                             text = when {
                                 showFullSteps -> "Скрыть решение"
                                 showHintBtn -> "Решение"
                                 else -> "Показать решение"
                             },
                             modifier = Modifier.weight(1f),
+                            kind = MassButtonKind.Outline,
                             onClick = onToggleSteps,
                         )
                     }
 
                     AnimatedVisibility(visible = showHint && !showFullSteps && task.steps.isNotEmpty()) {
-                        MathText("Подсказка: ${task.steps.first()}", style = MaterialTheme.typography.bodyMedium)
+                        MathText("Подсказка: ${task.steps.first()}", style = MaterialTheme.typography.bodyMedium, color = mc.ink)
                     }
 
                     AnimatedVisibility(visible = showFullSteps) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            HorizontalDivider(color = meaningColor.copy(alpha = 0.2f))
+                            HorizontalDivider(thickness = 1.dp, color = mc.line)
                             task.steps.forEachIndexed { idx, step ->
-                                MathText("${idx + 1}. $step", style = MaterialTheme.typography.bodyMedium)
+                                MathText("${idx + 1}. $step", style = MaterialTheme.typography.bodyMedium, color = mc.ink)
                             }
                         }
                     }
 
                     if (aiReady && verdict !is TaskVerdict.Correct) {
                         if (aiExplanation == null && !aiBusy) {
-                            SoftButton("Объяснить подробнее (ИИ)", Modifier.fillMaxWidth(), icon = R.drawable.ic_sparkle, onClick = onAskAi)
+                            MassButton(
+                                text = "Объяснить подробнее (ИИ)",
+                                modifier = Modifier.fillMaxWidth(),
+                                kind = MassButtonKind.Secondary,
+                                icon = R.drawable.ic_sparkle,
+                                onClick = onAskAi,
+                            )
                         }
-                        if (aiBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        aiError?.let { Text(it, color = Brand.Error, style = MaterialTheme.typography.bodySmall) }
+                        if (aiBusy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = mc.accent, trackColor = mc.accentSoft)
+                        aiError?.let {
+                            MassErrorBox(message = it, onRetry = onAskAi)
+                        }
                         aiExplanation?.let { exp ->
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Brand.Glass)
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            MassCard(
+                                backgroundColor = mc.surfaceAlt,
+                                contentPadding = PaddingValues(14.dp),
                             ) {
-                                Text("Объяснение наставника", style = MaterialTheme.typography.labelLarge, color = Brand.Accent)
-                                Text(exp, style = MaterialTheme.typography.bodyMedium)
+                                Text("Объяснение наставника", style = MaterialTheme.typography.labelLarge, color = mc.accentText)
+                                Text(exp, style = MaterialTheme.typography.bodyMedium, color = mc.ink)
                             }
                         }
                     }
@@ -1083,23 +1168,24 @@ private fun VerdictPanel(
         }
 
         if (verdict is TaskVerdict.TryAgain) {
-            InkButton(
+            MassButton(
                 text = "Исправить ответ",
                 modifier = Modifier.fillMaxWidth(),
-                color = Brand.Accent,
+                kind = MassButtonKind.Primary,
                 onClick = onRetry,
             )
-            SoftButton(
+            MassButton(
                 text = "Показать ответ и решение",
                 modifier = Modifier.fillMaxWidth(),
+                kind = MassButtonKind.Outline,
                 onClick = onRevealSolution,
             )
         } else {
-            InkButton(
+            MassButton(
                 text = if (isLast) "Завершить" else "Дальше",
                 modifier = Modifier.fillMaxWidth(),
                 icon = R.drawable.ic_arrow,
-                color = meaningColor,
+                kind = MassButtonKind.Primary,
                 onClick = onNext,
             )
         }
@@ -1114,14 +1200,15 @@ private fun SessionSummaryScreen(
     onPracticeTopic: (String) -> Unit,
     onAgain: () -> Unit,
 ) {
+    val mc = MassColors.current
     val total = records.size
     val ok = records.count { it.correct }
     val ratio = if (total > 0) ok.toFloat() / total else 0f
     val pct = (ratio * 100).roundToInt()
     val ringColor = when {
-        ratio >= 0.75f -> Brand.Ok
-        ratio >= 0.4f -> Brand.Theory
-        else -> Brand.Accent
+        ratio >= 0.75f -> mc.success
+        ratio >= 0.4f -> mc.warning
+        else -> mc.accent
     }
     val foundMistakes = records.mapNotNull { it.misconception }.groupingBy { it.title }.eachCount()
     val changedTopics = records.filter { it.statusBefore != it.statusAfter }
@@ -1137,33 +1224,33 @@ private fun SessionSummaryScreen(
         .mapNotNull { Curriculum.get(it.key) }
         .firstOrNull { it.generators.isNotEmpty() }
 
-    Box(Modifier.fillMaxSize().paperBackdrop(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().background(mc.bg), contentAlignment = Alignment.TopCenter) {
         Column(
             modifier = Modifier
-                .widthIn(max = 760.dp)
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Text(
                 "Тренировка завершена",
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = mc.ink,
             )
 
-            // Большое кольцо итогов
             ProgressRing(
                 progress = ratio,
-                size = 148.dp,
-                stroke = 12.dp,
+                size = 140.dp,
+                stroke = 10.dp,
                 color = ringColor,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("$pct%", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), color = ringColor)
-                    Text("$ok из $total", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("$ok из $total", style = MaterialTheme.typography.bodySmall, color = mc.inkSoft)
                 }
             }
 
@@ -1175,35 +1262,29 @@ private fun SessionSummaryScreen(
                     else -> "Нашли важные точки роста — теперь тренировка будет бить точно в цель."
                 },
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = mc.inkSoft,
                 textAlign = TextAlign.Center,
             )
 
             if (foundMistakes.isNotEmpty()) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader("Найденные ошибки")
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .glass(RoundedCornerShape(24.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MassSectionHeader(title = "Найденные ошибки")
+                    MassCard(contentPadding = PaddingValues(16.dp)) {
                         foundMistakes.entries.sortedByDescending { it.value }.forEachIndexed { idx, (title, count) ->
-                            if (idx > 0) HorizontalDivider(color = Brand.Line)
+                            if (idx > 0) HorizontalDivider(thickness = 1.dp, color = mc.line)
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Box(
-                                    Modifier.size(34.dp).clip(CircleShape).background(Brand.ErrorSoft),
+                                    Modifier.size(34.dp).clip(CircleShape).background(mc.dangerSoft),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(painterResource(R.drawable.ic_bulb), contentDescription = null, tint = Brand.Error, modifier = Modifier.size(18.dp))
+                                    Icon(painterResource(R.drawable.ic_bulb), contentDescription = null, tint = mc.danger, modifier = Modifier.size(18.dp))
                                 }
-                                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                Text("${count}×", style = MaterialTheme.typography.labelLarge, color = Brand.Error)
+                                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = mc.ink)
+                                Text("${count}×", style = MaterialTheme.typography.labelLarge, color = mc.danger)
                             }
                         }
                     }
@@ -1211,26 +1292,20 @@ private fun SessionSummaryScreen(
             }
 
             if (changedTopics.isNotEmpty()) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader("Карта знаний")
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .glass(RoundedCornerShape(24.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MassSectionHeader(title = "Карта знаний")
+                    MassCard(contentPadding = PaddingValues(16.dp)) {
                         changedTopics.forEachIndexed { idx, rec ->
-                            if (idx > 0) HorizontalDivider(color = Brand.Line)
+                            if (idx > 0) HorizontalDivider(thickness = 1.dp, color = mc.line)
                             val topicName = Curriculum.get(rec.topicId)?.title ?: rec.topicId
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(topicName, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                Text(topicName, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = mc.ink)
                                 Text(rec.statusBefore.shortLabel(), style = MaterialTheme.typography.labelSmall, color = topicStatusColor(rec.statusBefore))
-                                Text("→", style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft)
+                                Text("→", style = MaterialTheme.typography.labelSmall, color = mc.inkMuted)
                                 Text(rec.statusAfter.shortLabel(), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = topicStatusColor(rec.statusAfter))
                             }
                         }
@@ -1239,18 +1314,36 @@ private fun SessionSummaryScreen(
             }
 
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                InkButton("На главную", Modifier.fillMaxWidth(), icon = R.drawable.ic_home, onClick = onHome)
+                MassButton(
+                    text = "Готово",
+                    modifier = Modifier.fillMaxWidth(),
+                    kind = MassButtonKind.Primary,
+                    onClick = onHome,
+                )
                 if (weakestErrorTopic != null) {
-                    SoftButton(
+                    MassButton(
                         text = "Закрепить: ${weakestErrorTopic.title}",
                         modifier = Modifier.fillMaxWidth(),
+                        kind = MassButtonKind.Secondary,
                         icon = R.drawable.ic_target,
                         onClick = { onPracticeTopic(weakestErrorTopic.id) },
                     )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SoftButton("Карта знаний", Modifier.weight(1f), icon = R.drawable.ic_chart, onClick = onMap)
-                    SoftButton("Ещё раз", Modifier.weight(1f), icon = R.drawable.ic_refresh, onClick = onAgain)
+                    MassButton(
+                        text = "Карта знаний",
+                        modifier = Modifier.weight(1f),
+                        kind = MassButtonKind.Outline,
+                        icon = R.drawable.ic_chart,
+                        onClick = onMap,
+                    )
+                    MassButton(
+                        text = "Ещё раз",
+                        modifier = Modifier.weight(1f),
+                        kind = MassButtonKind.Outline,
+                        icon = R.drawable.ic_refresh,
+                        onClick = onAgain,
+                    )
                 }
             }
         }
@@ -1264,41 +1357,18 @@ private fun levelLabel(level: Int): String = when (level) {
 }
 
 @Composable
-private fun HelperToggleChip(
-    icon: Int,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-) {
-    val bg = if (active) Brand.AccentSoft else Brand.Glass
-    val border = if (active) Brand.Accent else Brand.Line
-    val fg = if (active) Brand.Accent else MaterialTheme.colorScheme.onSurface
-    Row(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(bg)
-            .border(1.dp, border, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(painterResource(icon), contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium), color = fg)
-    }
-}
-
-@Composable
 private fun GuidedStepsCard(
     hints: List<String>,
     shownCount: Int,
     onNextStep: () -> Unit,
 ) {
+    val mc = MassColors.current
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Brand.TheorySoft)
+            .clip(RoundedCornerShape(16.dp))
+            .background(mc.warningSoft)
+            .border(1.dp, mc.warning.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1310,21 +1380,22 @@ private fun GuidedStepsCard(
             Text(
                 "Ведение по шагам без спойлера ответа",
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = Brand.Theory,
+                color = mc.warning,
             )
             Text(
                 "$shownCount/${hints.size}",
                 style = MaterialTheme.typography.labelSmall,
-                color = Brand.Theory,
+                color = mc.warning,
             )
         }
         hints.take(shownCount).forEachIndexed { i, stepText ->
-            MathText("Шаг ${i + 1}. $stepText", style = MaterialTheme.typography.bodyMedium)
+            MathText("Шаг ${i + 1}. $stepText", style = MaterialTheme.typography.bodyMedium, color = mc.ink)
         }
         if (shownCount < hints.size) {
-            SoftButton(
+            MassButton(
                 text = "Следующий шаг (${shownCount + 1}/${hints.size})",
                 modifier = Modifier.fillMaxWidth(),
+                kind = MassButtonKind.Outline,
                 icon = R.drawable.ic_arrow,
                 onClick = onNextStep,
             )
@@ -1332,7 +1403,7 @@ private fun GuidedStepsCard(
             Text(
                 "Финальное вычисление сделай сам и введи ответ ниже.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = mc.inkSoft,
             )
         }
     }
@@ -1345,55 +1416,64 @@ private fun ScratchpadCard(
     onUndo: () -> Unit,
     onClear: () -> Unit,
 ) {
+    val mc = MassColors.current
     var activePoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
-    val inkColor = Brand.Accent
-    val gridColor = Brand.Line
-    val bgColor = Brand.Paper.copy(alpha = 0.85f)
+    val inkColor = mc.accent
+    val gridColor = mc.line
+    val bgColor = mc.bg
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .glass(RoundedCornerShape(18.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    MassCard(contentPadding = PaddingValues(12.dp)) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 "Черновик · пиши пальцем",
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.labelMedium,
-                color = Brand.InkSoft,
+                color = mc.inkSoft,
                 maxLines = 1,
             )
-            Text(
-                "Назад",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = if (strokes.isNotEmpty()) Brand.Accent else Brand.InkSoft.copy(alpha = 0.4f),
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.clickable(enabled = strokes.isNotEmpty(), onClick = onUndo),
-            )
-            Text(
-                "Очистить",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = if (strokes.isNotEmpty()) Brand.Error else Brand.InkSoft.copy(alpha = 0.4f),
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.clickable(enabled = strokes.isNotEmpty(), onClick = onClear),
-            )
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = strokes.isNotEmpty(), onClick = onUndo)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "Назад",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (strokes.isNotEmpty()) mc.accentText else mc.inkMuted.copy(alpha = 0.45f),
+                    maxLines = 1,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = strokes.isNotEmpty(), onClick = onClear)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "Очистить",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (strokes.isNotEmpty()) mc.danger else mc.inkMuted.copy(alpha = 0.45f),
+                    maxLines = 1,
+                )
+            }
         }
 
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(190.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(bgColor)
-                .border(1.dp, gridColor, RoundedCornerShape(14.dp))
+                .border(1.dp, gridColor, RoundedCornerShape(12.dp))
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()

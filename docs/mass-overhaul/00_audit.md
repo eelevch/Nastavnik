@@ -47,7 +47,7 @@
 | UI-11 | UI | `ui/learn/MassSettingsScreen.kt`, `ui/SettingsScreen.kt`, `ui/AppearanceScreen.kt` | «Расширенные настройки» и «Оформление» ведут в экраны Сириуса с нерабочими опциями | open | Фаза 3: убрать `SETTINGS_ADVANCED` и `APPEARANCE` из маршрутов mass |
 | UI-12 | UI | `ui/CleanScreen.kt:80,179-181`, `ui/HistoryScreen.kt:114`, `ui/NotebookScreen.kt:211`, `ui/learn/PracticeScreen.kt:503` | Упоминание удалённой плавающей кнопки, неверное название пункта настроек и несуществующего «кода задачи» | open | Фаза 3: правки текстов под `BuildConfig.MASS` и в `PracticeScreen` |
 | UI-13 | UI | `ui/mass/SubjectScreen.kt:470,508` | «Свой PDF» и материалы открывают общий `HomeworkScreen` вместо тетради | open | Фаза 3: открытие прикреплённого PDF/фото как тетради |
-| UI-14 | UI | `ui/mass/MassKit.kt` | Контрастность Duolingo-кнопок 2.09:1 – 2.98:1 (ниже WCAG AA 4.5:1) | open | Фаза 2: новая дизайн-система «Тихая полка» + JVM-тест `MassTokensContrastTest` |
+| UI-14 | UI | `ui/mass/MassKit.kt` | Контрастность Duolingo-кнопок 2.09:1 – 2.98:1 (ниже WCAG AA 4.5:1) | fixed | Фаза 2: дизайн-система «Тихая полка» (`MassTokens`) + автотест `MassTokensContrastTest` (все пары ≥ 4.67:1) |
 | UI-15 | UI | `ui/mass/MassKit.kt:325`, `SubjectScreen.kt:533`, `TextbookPickerScreen.kt:126`, `GuidedCoachScreen.kt:589` | Зоны нажатия < 48dp (44dp, 18dp, 20dp, ссылки без отступов) | open | Фаза 2/3: `minimumInteractiveComponentSize()` / ≥ 48dp везде |
 | UI-16 | UI | `ui/mass/MassKit.kt`, `StudyHomeScreen.kt`, `SubjectScreen.kt` | Нет `selectable`/`toggleable` семантики, двойная озвучка таббара, `indication=null` без ripple | open | Фаза 2/3: корректные роли, `contentDescription = null` у иконок с текстом, ripple |
 | UI-17 | UI | `ui/mass/MassKit.kt`, `SubjectScreen.kt`, `MassSettingsScreen.kt` | `maxLines=1` режет длинные русские заголовки и кнопки при крупном шрифте | open | Фаза 2/3: до 2 строк и проверка на `font_scale = 1.3` |
@@ -65,7 +65,7 @@
 | UI-22 | UI | `ui/mass/StudyHomeScreen.kt:400` | Захардкожено «27 всего» | open | Фаза 3: использовать `SchoolSubject.entries.size` |
 | UI-23 | UI | `ui/learn/PracticeScreen.kt:186`, `KnowledgeMapScreen.kt:77` | `aiReady` не обновляется после подключения ИИ | fixed | Фаза 1F: переведены на `settings.aiReady` StateFlow |
 | UI-24 | UI | `ui/learn/GuidedCoachScreen.kt:105-106` | Неиспользуемые параметры `onOpenLab`/`onOpenPractice` | fixed | Фаза 1D: удалены неиспользуемые параметры |
-| UI-25 | UI | `ui/mass/SubjectScreen.kt`, `MassSettingsScreen.kt` | M3-диалоги и поля используют цвета `Brand` вместо `MassPalette` | open | Фаза 2: `MassTheme` оборачивает `MassRoot` |
+| UI-25 | UI | `ui/mass/SubjectScreen.kt`, `MassSettingsScreen.kt` | M3-диалоги и поля используют цвета `Brand` вместо `MassPalette` | fixed | Фаза 2: `MassTheme` оборачивает `MassRoot` с полным `ColorScheme` и `MassTypography` |
 | UI-26 | UI | `ui/learn/MassSettingsScreen.kt:326` | Переключатель «Режим экрана» не влияет на `MassShell` | open | Фаза 3: убрать из mass |
 | SEC-m1 | SEC | `app/src/main/AndroidManifest.xml:26-66` | `<queries>` для LAUNCHER/HOME/SEND в mass | wontfix | Зафиксировать в ограничениях; удаление через manifest merger требует проверки совместимости |
 | SEC-m2 | SEC | `app/build.gradle.kts` | Локальная release-сборка без секретов подписывается `debug.keystore` | wontfix | Проверить и явно задокументировать в `04_readiness.md` (решение по ключу подписи — за пользователем) |

@@ -1,12 +1,14 @@
 package app.nastavnik.ui.learn
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -14,13 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,25 +45,27 @@ import app.nastavnik.learn.Topic
 import app.nastavnik.learn.TopicState
 import app.nastavnik.learn.TopicStatus
 import app.nastavnik.math.Misconception
-import app.nastavnik.ui.Brand
-import app.nastavnik.ui.InkButton
-import app.nastavnik.ui.ScreenScaffold
-import app.nastavnik.ui.Segmented
-import app.nastavnik.ui.SoftButton
-import app.nastavnik.ui.glass
+import app.nastavnik.ui.mass.MassButton
+import app.nastavnik.ui.mass.MassButtonKind
+import app.nastavnik.ui.mass.MassCard
+import app.nastavnik.ui.mass.MassChip
+import app.nastavnik.ui.mass.MassColors
+import app.nastavnik.ui.mass.MassScaffold
+import app.nastavnik.ui.mass.MassSectionHeader
+import app.nastavnik.ui.mass.MassSheet
+import app.nastavnik.ui.mass.MassTopBar
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Персональная карта знаний:
- * - Верхняя сводка с кольцом 88dp, счётчиком проверенных тем и шкалой MasteryBar;
- * - Секции с сортировкой (сначала проверенные: Пробел → В процессе → Освоено, затем непроверенные);
- * - Компактные строки с кольцом 32dp и коротким текстом статуса (без шумных длинных полос и пилюль);
- * - Детальный bottom sheet с кольцом 64dp, блокерами (GapTracer) и частыми ошибками.
+ * Персональная карта знаний по математике в эстетике «Тихая полка»:
+ * - Верхняя сводка с кольцом прогресса, счётчиком проверенных тем и шкалой MasteryBar;
+ * - Секции с сортировкой (Пробел → В процессе → Освоено → Не проверено);
+ * - Детальный шит темы с кольцом, трассировкой пробелов (GapTracer) и частыми ошибками.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun KnowledgeMapScreen(
     onBack: () -> Unit,
@@ -73,6 +74,7 @@ fun KnowledgeMapScreen(
 ) {
     val context = LocalContext.current
     val host = context.app
+    val mc = MassColors.current
     val grade = remember { host.settings.learnerGrade() }
     val aiReady by host.settings.aiReady.collectAsStateWithLifecycle()
     val states by remember { host.learning.observeStates() }.collectAsStateWithLifecycle(initialValue = emptyMap())
@@ -109,78 +111,95 @@ fun KnowledgeMapScreen(
         }
     }
 
-    ScreenScaffold(title = "Карта знаний", onBack = onBack) {
-        // Единая шапка с кольцом 88dp, шкалой MasteryBar и фильтром класса
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .glass(RoundedCornerShape(26.dp))
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+    MassScaffold(
+        topBar = {
+            MassTopBar(
+                title = "Карта знаний",
+                subtitle = "Математика · проверенные темы и пробелы",
+                onBack = onBack,
+            )
+        },
+    ) {
+        MassCard(contentPadding = PaddingValues(18.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 val pct = (overallP * 100).roundToInt()
                 ProgressRing(
                     progress = overallP,
-                    size = 88.dp,
-                    stroke = 9.dp,
-                    color = if (overallP >= 0.75f) Brand.Ok else Brand.Accent,
+                    size = 80.dp,
+                    stroke = 7.dp,
+                    color = if (overallP >= 0.75f) mc.success else mc.accent,
                 ) {
                     Text(
                         if (testedStates.isEmpty()) "—" else "$pct%",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = mc.ink,
                     )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         "Проверено ${testedStates.size} из ${visibleTopics.size} тем",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = mc.ink,
                     )
                     Text(
                         when {
-                            testedStates.isEmpty() -> "Начни с тренировки или мини-проверки — карта заполнится сама."
-                            gapCount > 0 -> "Фокус на пробелах — они показаны первыми в каждом разделе."
-                            else -> "Пробелов нет — отличный темп!"
+                            testedStates.isEmpty() -> "Реши несколько задач или пройди мини-проверку — карта заполнится автоматически."
+                            gapCount > 0 -> "Темы с пробелами подняты вверх каждого раздела."
+                            else -> "Пробелов не найдено — хороший темп!"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = mc.inkSoft,
                     )
                 }
             }
-            MasteryBar(mastered = masteredCount, learning = learningCount, gaps = gapCount, unknown = unknownCount)
+            MasteryBar(
+                mastered = masteredCount,
+                learning = learningCount,
+                gaps = gapCount,
+                unknown = unknownCount,
+            )
         }
 
         if (grade in 5..12) {
             val gradeLabel = if (grade == 12) "Программа вуза" else "$grade класс"
-            Segmented(
-                options = listOf(false to gradeLabel, true to "Все темы"),
-                selected = showAll,
-                onSelect = { showAll = it },
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MassChip(
+                    text = gradeLabel,
+                    selected = !showAll,
+                    onClick = { showAll = false },
+                )
+                MassChip(
+                    text = "Все темы",
+                    selected = showAll,
+                    onClick = { showAll = true },
+                )
+            }
         }
 
-        // Разделы программы
         bySection.forEach { (section, list) ->
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader(section.title)
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .glass(RoundedCornerShape(24.dp))
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                ) {
-                    list.forEachIndexed { idx, topic ->
-                        if (idx > 0) HorizontalDivider(color = Brand.Line)
-                        TopicMapRow(
-                            topic = topic,
-                            state = states[topic.id],
-                            now = now,
-                            onClick = { selectedTopic = topic },
-                        )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MassSectionHeader(
+                    title = section.title,
+                    badge = "${list.size}",
+                )
+                MassCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+                    Column {
+                        list.forEachIndexed { idx, topic ->
+                            if (idx > 0) HorizontalDivider(thickness = 1.dp, color = mc.line)
+                            TopicMapRow(
+                                topic = topic,
+                                state = states[topic.id],
+                                now = now,
+                                onClick = { selectedTopic = topic },
+                            )
+                        }
                     }
                 }
             }
@@ -188,17 +207,12 @@ fun KnowledgeMapScreen(
     }
 
     selectedTopic?.let { topic ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var mcStats by remember(topic.id) { mutableStateOf<List<Pair<Misconception, Int>>>(emptyList()) }
         LaunchedEffect(topic.id) {
             mcStats = host.learning.misconceptionStats(topic.id)
         }
 
-        ModalBottomSheet(
-            onDismissRequest = { selectedTopic = null },
-            sheetState = sheetState,
-            containerColor = Brand.Paper,
-        ) {
+        MassSheet(onDismiss = { selectedTopic = null }) {
             val st = states[topic.id]
             val status = Mastery.status(st, now)
             val tested = st != null && st.attempts > 0
@@ -206,158 +220,154 @@ fun KnowledgeMapScreen(
             val pct = (pVal * 100).roundToInt()
             val blockers = remember(topic.id, states) { GapTracer.blockers(topic.id, states, now) }
 
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // Заголовок темы + кольцо 64dp
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ProgressRing(
+                    progress = pVal,
+                    size = 64.dp,
+                    stroke = 6.dp,
+                    color = if (tested) topicStatusColor(status) else mc.line,
                 ) {
-                    ProgressRing(
-                        progress = pVal,
-                        size = 64.dp,
-                        stroke = 6.5.dp,
-                        color = if (tested) topicStatusColor(status) else Brand.Line,
-                    ) {
-                        Text(
-                            if (tested) "$pct%" else "—",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = if (tested) topicStatusColor(status) else Brand.InkSoft,
-                        )
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(topic.title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
-                        Text(
-                            buildString {
-                                append(topic.section.title)
-                                append(" · ")
-                                append(gradeRangeText(topic.grades))
-                                if (tested) {
-                                    val dateStr = SimpleDateFormat("d MMM", Locale.forLanguageTag("ru")).format(Date(st!!.lastAt))
-                                    append(" · ${st.correct}/${st.attempts} · $dateStr")
-                                }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        if (tested) "$pct%" else "—",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = if (tested) topicStatusColor(status) else mc.inkMuted,
+                    )
                 }
-
-                // Трассировка пробелов: «Чтобы понять X, сначала закрепи Y»
-                if (blockers.isNotEmpty()) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Brand.ErrorSoft)
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            "Чтобы понять эту тему, сначала закрепи:",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Brand.Error,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            blockers.forEach { blocker ->
-                                Row(
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Brand.Glass)
-                                        .clickable { selectedTopic = blocker }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(blocker.title, style = MaterialTheme.typography.labelLarge)
-                                    Icon(painterResource(R.drawable.ic_arrow), contentDescription = null, tint = Brand.Error, modifier = Modifier.size(14.dp))
-                                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        topic.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = mc.ink,
+                    )
+                    Text(
+                        buildString {
+                            append(topic.section.title)
+                            append(" · ")
+                            append(gradeRangeText(topic.grades))
+                            if (tested) {
+                                val dateStr = SimpleDateFormat("d MMM", Locale.forLanguageTag("ru")).format(Date(st!!.lastAt))
+                                append(" · ${st.correct}/${st.attempts} · $dateStr")
                             }
-                        }
-                    }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = mc.inkSoft,
+                    )
                 }
+            }
 
-                // Предпосылки
-                if (topic.prereqs.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("На что опирается тема", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        topic.prereqs.mapNotNull { Curriculum.get(it) }.forEach { pre ->
-                            val preStatus = Mastery.status(states[pre.id], now)
+            if (blockers.isNotEmpty()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(mc.dangerSoft)
+                        .border(1.dp, mc.danger.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        "Чтобы понять эту тему, сначала закрепи:",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = mc.danger,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        blockers.forEach { blocker ->
                             Row(
                                 Modifier
-                                    .fillMaxWidth()
                                     .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { selectedTopic = pre }
-                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                    .background(mc.surface)
+                                    .border(1.dp, mc.line, RoundedCornerShape(12.dp))
+                                    .clickable { selectedTopic = blocker }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text(pre.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    preStatus.shortLabel(),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = topicStatusColor(preStatus),
-                                )
+                                Text(blocker.title, style = MaterialTheme.typography.labelLarge, color = mc.ink)
+                                Icon(painterResource(R.drawable.ic_arrow), contentDescription = null, tint = mc.danger, modifier = Modifier.size(14.dp))
                             }
                         }
                     }
                 }
+            }
 
-                // Частые ошибки в теме
-                if (mcStats.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Частые ошибки в этой теме", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        mcStats.take(3).forEach { (mc, count) ->
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(Brand.Error))
-                                Text("${mc.title} (${count}×)", style = MaterialTheme.typography.bodySmall)
-                            }
+            if (topic.prereqs.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("На что опирается тема", style = MaterialTheme.typography.labelLarge, color = mc.inkSoft)
+                    topic.prereqs.mapNotNull { Curriculum.get(it) }.forEach { pre ->
+                        val preStatus = Mastery.status(states[pre.id], now)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { selectedTopic = pre }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(pre.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = mc.ink)
+                            Text(
+                                preStatus.shortLabel(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = topicStatusColor(preStatus),
+                            )
                         }
                     }
                 }
+            }
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (topic.generators.isNotEmpty()) {
-                        InkButton(
-                            text = "Тренировать тему",
-                            modifier = Modifier.fillMaxWidth(),
-                            icon = R.drawable.ic_target,
-                            onClick = {
-                                val id = topic.id
-                                selectedTopic = null
-                                onPracticeTopic(id)
-                            },
-                        )
+            if (mcStats.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Частые ошибки в этой теме", style = MaterialTheme.typography.labelLarge, color = mc.inkSoft)
+                    mcStats.take(3).forEach { (mis, count) ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(mc.danger))
+                            Text("${mis.title} (${count}×)", style = MaterialTheme.typography.bodySmall, color = mc.ink)
+                        }
                     }
-                    if (aiReady) {
-                        SoftButton(
-                            text = "Спросить наставника",
-                            modifier = Modifier.fillMaxWidth(),
-                            icon = R.drawable.ic_notebook,
-                            onClick = {
-                                val t = topic
-                                selectedTopic = null
-                                onAskMentor(t)
-                            },
-                        )
-                    } else if (topic.generators.isEmpty()) {
-                        Text(
-                            "Тренажёр по этой теме скоро появится. Пока можно закрепить темы, на которые она опирается.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (topic.generators.isNotEmpty()) {
+                    MassButton(
+                        text = "Тренировать тему",
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = R.drawable.ic_target,
+                        kind = MassButtonKind.Primary,
+                        onClick = {
+                            val id = topic.id
+                            selectedTopic = null
+                            onPracticeTopic(id)
+                        },
+                    )
+                }
+                if (aiReady) {
+                    MassButton(
+                        text = "Спросить наставника",
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = R.drawable.ic_bulb,
+                        kind = if (topic.generators.isNotEmpty()) MassButtonKind.Outline else MassButtonKind.Primary,
+                        onClick = {
+                            val t = topic
+                            selectedTopic = null
+                            onAskMentor(t)
+                        },
+                    )
+                } else if (topic.generators.isEmpty()) {
+                    Text(
+                        "Тренажёр по этой теме скоро появится. Пока можно закрепить темы, на которые она опирается.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = mc.inkSoft,
+                    )
                 }
             }
         }
@@ -371,6 +381,7 @@ private fun TopicMapRow(
     now: Long,
     onClick: () -> Unit,
 ) {
+    val mc = MassColors.current
     val status = Mastery.status(state, now)
     val tested = state != null && state.attempts > 0
     val pVal = if (tested) Mastery.decayed(state!!, now).toFloat() else 0f
@@ -379,7 +390,7 @@ private fun TopicMapRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
+            .heightIn(min = 56.dp)
             .clickable(onClick = onClick)
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -389,18 +400,19 @@ private fun TopicMapRow(
             progress = pVal,
             size = 34.dp,
             stroke = 3.5.dp,
-            color = if (tested) statusColor else Brand.Line,
+            color = if (tested) statusColor else mc.line,
         ) {
             Text(
                 if (tested) "${(pVal * 100).roundToInt()}" else "—",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = if (tested) MaterialTheme.colorScheme.onSurface else Brand.InkSoft,
+                color = if (tested) mc.ink else mc.inkMuted,
             )
         }
         Text(
             topic.title,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyLarge,
+            color = mc.ink,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )

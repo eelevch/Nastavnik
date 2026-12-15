@@ -1,9 +1,7 @@
 package app.nastavnik.ui.mass
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,30 +9,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,34 +35,43 @@ import app.nastavnik.R
 import app.nastavnik.ai.Prompts
 import app.nastavnik.app
 import app.nastavnik.learn.ProgramRepo
-import app.nastavnik.ui.MainActivity
-import app.nastavnik.ui.MascotIcon
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Вкладка «Я»: профиль ученика, карточки, карта знаний, домашка по PDF, чистовики, ИИ-наставник и настройки.
+ * Вкладка «Я» массовой редакции («Тихая полка»):
+ * класс с быстрым изменением, карточки для повторения, карта знаний, история разборов, чистовики и настройки.
  */
 @Composable
 fun MeScreen(
     resumeTick: Int,
-    go: (String) -> Unit,
-    onConnectAi: () -> Unit,
+    onOpenReview: () -> Unit,
+    onOpenMap: () -> Unit,
+    onOpenCoachHistory: () -> Unit,
+    onOpenCleanHistory: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val context = LocalContext.current
     val host = context.app
+    val scope = rememberCoroutineScope()
     val mc = MassColors.current
 
     val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
     val progState by host.programs.flow.collectAsStateWithLifecycle()
     val grade = Prompts.effectiveMassGrade(settings.learnerGrade)
-    val aiReady by host.settings.aiReady.collectAsStateWithLifecycle()
     val summary = remember(progState, grade) { host.programs.shortProgramSummary(grade) }
 
     var dueCards by remember { mutableIntStateOf(0) }
+    var coachCount by remember { mutableIntStateOf(0) }
+    var showGradeSheet by remember { mutableStateOf(false) }
+
     LaunchedEffect(resumeTick) {
-        dueCards = withContext(Dispatchers.IO) {
-            runCatching { host.db.cards().dueCount(System.currentTimeMillis()) }.getOrDefault(0)
+        withContext(Dispatchers.IO) {
+            dueCards = runCatching { host.db.cards().dueCount(System.currentTimeMillis()) }.getOrDefault(0)
+            coachCount = runCatching {
+                host.db.conversations().all().count { it.subject.startsWith("coach:") }
+            }.getOrDefault(0)
         }
     }
 
@@ -77,198 +79,124 @@ fun MeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(mc.bg)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 840.dp)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .widthIn(max = 720.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
                 text = "Я",
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                style = MaterialTheme.typography.displaySmall,
                 color = mc.ink,
             )
 
-            // Карточка профиля
-            ChunkyCard(
-                onClick = { go(MainActivity.SCREEN_SETTINGS) },
-                backgroundColor = mc.blueSoft,
-                borderColor = mc.blue.copy(alpha = 0.45f),
-                edgeColor = mc.blueEdge.copy(alpha = 0.4f),
+            // Карточка профиля (класс + учебники + «Изменить»)
+            MassCard(
+                onClick = { showGradeSheet = true },
                 contentPadding = PaddingValues(16.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    MascotIcon(sizeDp = 54.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Text(
-                            text = ProgramRepo.gradeFullLabel(grade).replaceFirstChar { it.uppercase() },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            text = ProgramRepo.gradeFullLabel(grade),
+                            style = MaterialTheme.typography.titleLarge,
                             color = mc.ink,
                         )
                         Text(
                             text = summary,
                             style = MaterialTheme.typography.bodySmall,
                             color = mc.inkSoft,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(mc.surface)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = "Сменить",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = mc.blue,
-                        )
-                    }
-                }
-            }
-
-            // Пункты меню
-            MeMenuRow(
-                icon = R.drawable.ic_cards,
-                badgeColor = mc.orange,
-                title = "Карточки",
-                subtitle = if (dueCards > 0) "К повторению: $dueCards" else "Интервальное повторение",
-                pillText = if (dueCards > 0) dueCards.toString() else null,
-                pillBg = mc.orangeSoft,
-                pillFg = mc.orangeEdge,
-                onClick = { go(MainActivity.SCREEN_REVIEW) },
-            )
-
-            MeMenuRow(
-                icon = R.drawable.ic_chart,
-                badgeColor = mc.blue,
-                title = "Карта знаний",
-                subtitle = "Освоенные темы и пробелы по математике",
-                onClick = { go(MainActivity.SCREEN_MAP) },
-            )
-
-            MeMenuRow(
-                icon = R.drawable.ic_pdf,
-                badgeColor = mc.teal,
-                title = "Домашка по PDF",
-                subtitle = "Открыть задачу из прикреплённого учебника",
-                onClick = { go(MainActivity.SCREEN_HOMEWORK) },
-            )
-
-            MeMenuRow(
-                icon = R.drawable.ic_history,
-                badgeColor = mc.purple,
-                title = "Чистовики и история",
-                subtitle = "Сохранённые конспекты и прошлые разборы",
-                onClick = { go(MainActivity.SCREEN_HISTORY) },
-            )
-
-            MeMenuRow(
-                icon = R.drawable.ic_sparkle,
-                badgeColor = mc.green,
-                title = "ИИ-наставник",
-                subtitle = if (aiReady) "${settings.provider.shortTitle} · ${settings.model}" else "Подключить бесплатно по Сбер ID",
-                pillText = if (aiReady) "Готов" else "Войти",
-                pillBg = if (aiReady) mc.greenSoft else mc.orangeSoft,
-                pillFg = if (aiReady) mc.greenEdge else mc.orangeEdge,
-                onClick = { if (aiReady) go(MainActivity.SCREEN_SETTINGS) else onConnectAi() },
-            )
-
-            MeMenuRow(
-                icon = R.drawable.ic_tune,
-                badgeColor = mc.inkSoft,
-                title = "Настройки",
-                subtitle = "Класс, тема, размер текста и резервная копия",
-                onClick = { go(MainActivity.SCREEN_SETTINGS) },
-            )
-
-            Spacer(Modifier.height(10.dp))
-        }
-    }
-}
-
-@Composable
-private fun MeMenuRow(
-    icon: Int,
-    badgeColor: Color,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    pillText: String? = null,
-    pillBg: Color = Color.Transparent,
-    pillFg: Color = Color.Unspecified,
-) {
-    val mc = MassColors.current
-    ChunkyCard(
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        cornerRadius = 18.dp,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(badgeColor),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(icon),
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = mc.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = mc.inkSoft,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (!pillText.isNullOrBlank()) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(pillBg)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = pillText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = pillFg,
+                    MassButton(
+                        text = "Изменить",
+                        onClick = { showGradeSheet = true },
+                        kind = MassButtonKind.Text,
+                        size = MassButtonSize.Medium,
                     )
                 }
             }
-            Icon(
-                painter = painterResource(R.drawable.ic_chevron),
-                contentDescription = null,
-                tint = mc.inkSoft,
-                modifier = Modifier.size(18.dp),
-            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MassListRow(
+                    title = "Повторение карточек",
+                    subtitle = if (dueCards > 0) "К повторению сегодня: $dueCards" else "Определения, правила и формулы из конспектов",
+                    icon = R.drawable.ic_cards,
+                    iconTint = mc.warning,
+                    iconBg = mc.warningSoft,
+                    badgeText = if (dueCards > 0) dueCards.toString() else null,
+                    badgeBg = mc.warningSoft,
+                    badgeFg = mc.warning,
+                    onClick = onOpenReview,
+                )
+
+                MassListRow(
+                    title = "Карта знаний",
+                    subtitle = "Освоенные темы и пробелы по математике",
+                    icon = R.drawable.ic_chart,
+                    iconTint = mc.accentText,
+                    iconBg = mc.accentSoft,
+                    onClick = onOpenMap,
+                )
+
+                MassListRow(
+                    title = "История разборов",
+                    subtitle = if (coachCount > 0) "Сохранённых диалогов: $coachCount" else "Прошлые разборы заданий с наставником",
+                    icon = R.drawable.ic_bulb,
+                    iconTint = mc.accentText,
+                    iconBg = mc.surfaceAlt,
+                    onClick = onOpenCoachHistory,
+                )
+
+                MassListRow(
+                    title = "Чистовики",
+                    subtitle = "Оформленные конспекты и PDF по снимкам тетрадей",
+                    icon = R.drawable.ic_history,
+                    iconTint = mc.inkSoft,
+                    iconBg = mc.surfaceAlt,
+                    onClick = onOpenCleanHistory,
+                )
+
+                MassListRow(
+                    title = "Настройки",
+                    subtitle = "Класс, ИИ-наставник, тема, размер текста и резервная копия",
+                    icon = R.drawable.ic_tune,
+                    iconTint = mc.inkSoft,
+                    iconBg = mc.surfaceAlt,
+                    onClick = onOpenSettings,
+                )
+            }
+
+            Spacer(Modifier.navigationBarsPadding().height(92.dp))
         }
+    }
+
+    if (showGradeSheet) {
+        GradePickerSheet(
+            currentGrade = grade,
+            onSelect = { newGrade ->
+                host.settings.setLearnerGrade(newGrade)
+                scope.launch(Dispatchers.IO) {
+                    host.programs.ensureDefaultsForGrade(newGrade)
+                }
+                showGradeSheet = false
+            },
+            onDismiss = { showGradeSheet = false },
+        )
     }
 }

@@ -4,11 +4,13 @@ import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,20 +20,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,11 +49,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.nastavnik.R
 import app.nastavnik.learn.TheoryCard
-import app.nastavnik.ui.Brand
-import app.nastavnik.ui.InkButton
-import app.nastavnik.ui.ScreenScaffold
-import app.nastavnik.ui.SoftButton
-import app.nastavnik.ui.glass
+import app.nastavnik.ui.mass.MassButton
+import app.nastavnik.ui.mass.MassButtonKind
+import app.nastavnik.ui.mass.MassCard
+import app.nastavnik.ui.mass.MassChip
+import app.nastavnik.ui.mass.MassColors
+import app.nastavnik.ui.mass.MassScaffold
+import app.nastavnik.ui.mass.MassSheet
+import app.nastavnik.ui.mass.MassTopBar
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
@@ -91,7 +92,15 @@ fun MathLabScreen(
         mutableStateOf(MATH_LABS.firstOrNull { it.id == initialLabId }?.id ?: "parabola")
     }
 
-    ScreenScaffold(title = "Живые лаборатории", onBack = onBack) {
+    MassScaffold(
+        topBar = {
+            MassTopBar(
+                title = "Живые лаборатории",
+                subtitle = "Двигай коэффициенты и смотри, как меняется график",
+                onBack = onBack,
+            )
+        },
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -99,21 +108,11 @@ fun MathLabScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MATH_LABS.forEach { spec ->
-                val selected = spec.id == activeLabId
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (selected) Brand.Accent else Brand.Glass)
-                        .border(1.dp, if (selected) Brand.Accent else Brand.Line, CircleShape)
-                        .clickable { activeLabId = spec.id }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                ) {
-                    Text(
-                        text = spec.shortTitle,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (selected) Brand.OnAccent else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                MassChip(
+                    text = spec.shortTitle,
+                    selected = spec.id == activeLabId,
+                    onClick = { activeLabId = spec.id },
+                )
             }
         }
 
@@ -129,8 +128,10 @@ fun MathLabScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ParabolaLabContent(onPractice: () -> Unit) {
+    val mc = MassColors.current
     var a by rememberSaveable { mutableFloatStateOf(1f) }
     var b by rememberSaveable { mutableFloatStateOf(-2f) }
     var c by rememberSaveable { mutableFloatStateOf(-3f) }
@@ -140,32 +141,27 @@ private fun ParabolaLabContent(onPractice: () -> Unit) {
     val y0 = a * x0 * x0 + b * x0 + c
     val challengeDone = a < -0.1f && abs(d) < 0.05f
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .glass(RoundedCornerShape(24.dp))
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Row(
+    MassCard(contentPadding = PaddingValues(18.dp)) {
+        FlowRow(
             Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = formatQuadraticFormula(a, b, c),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = mc.ink,
             )
             val (badgeBg, badgeFg, badgeText) = when {
-                d > 0.05f -> Triple(Brand.OkSoft, Brand.Ok, "D = ${fmtNum(d)} · 2 корня")
-                abs(d) <= 0.05f -> Triple(Brand.TheorySoft, Brand.Theory, "D = 0 · 1 корень")
-                else -> Triple(Brand.ErrorSoft, Brand.Error, "D = ${fmtNum(d)} · нет корней")
+                d > 0.05f -> Triple(mc.successSoft, mc.success, "D = ${fmtNum(d)} · 2 корня")
+                abs(d) <= 0.05f -> Triple(mc.warningSoft, mc.warning, "D = 0 · 1 корень")
+                else -> Triple(mc.dangerSoft, mc.danger, "D = ${fmtNum(d)} · нет корней")
             }
             Box(
                 Modifier
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(badgeBg)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text(badgeText, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = badgeFg)
             }
@@ -221,9 +217,10 @@ private fun ParabolaLabContent(onPractice: () -> Unit) {
             doneText = "Отлично! При a < 0 и D = 0 вершина параболы лежит прямо на оси Ox.",
         )
 
-        SoftButton(
+        MassButton(
             text = "Потренировать квадратные уравнения",
             modifier = Modifier.fillMaxWidth(),
+            kind = MassButtonKind.Outline,
             icon = R.drawable.ic_target,
             onClick = onPractice,
         )
@@ -232,21 +229,22 @@ private fun ParabolaLabContent(onPractice: () -> Unit) {
 
 @Composable
 private fun ParabolaCanvas(a: Float, b: Float, c: Float, d: Float, x0: Float, y0: Float) {
-    val accent = Brand.Accent
-    val ok = Brand.Ok
-    val theory = Brand.Theory
-    val ink = Brand.Ink
-    val inkSoft = Brand.InkSoft
-    val line = Brand.Line
-    val bg = Brand.Paper.copy(alpha = 0.65f)
+    val mc = MassColors.current
+    val accent = mc.accent
+    val ok = mc.success
+    val theory = mc.warning
+    val ink = mc.ink
+    val inkSoft = mc.inkSoft
+    val line = mc.line
+    val bg = mc.bg
 
     Canvas(
         Modifier
             .fillMaxWidth()
             .height(248.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(bg)
-            .border(1.dp, line, RoundedCornerShape(18.dp)),
+            .border(1.dp, line, RoundedCornerShape(14.dp)),
     ) {
         val pad = 20.dp.toPx()
         val xMin = -6f
@@ -259,7 +257,6 @@ private fun ParabolaCanvas(a: Float, b: Float, c: Float, d: Float, x0: Float, y0
         fun sx(x: Float) = pad + (x - xMin) / (xMax - xMin) * w
         fun sy(y: Float) = pad + h - (y - yMin) / (yMax - yMin) * h
 
-        // Grid
         for (gx in -6..6) {
             drawLine(line, Offset(sx(gx.toFloat()), pad), Offset(sx(gx.toFloat()), pad + h), 1f)
         }
@@ -267,12 +264,10 @@ private fun ParabolaCanvas(a: Float, b: Float, c: Float, d: Float, x0: Float, y0
             drawLine(line, Offset(pad, sy(gy.toFloat())), Offset(pad + w, sy(gy.toFloat())), 1f)
         }
 
-        // Axes
         val axisColor = inkSoft.copy(alpha = 0.75f)
         drawLine(axisColor, Offset(pad, sy(0f)), Offset(pad + w, sy(0f)), 1.6.dp.toPx())
         drawLine(axisColor, Offset(sx(0f), pad), Offset(sx(0f), pad + h), 1.6.dp.toPx())
 
-        // Axis of symmetry x = x0
         if (x0 in xMin..xMax) {
             drawLine(
                 color = theory.copy(alpha = 0.65f),
@@ -283,7 +278,6 @@ private fun ParabolaCanvas(a: Float, b: Float, c: Float, d: Float, x0: Float, y0
             )
         }
 
-        // Curve
         val path = Path()
         var penDown = false
         val steps = 160
@@ -311,15 +305,13 @@ private fun ParabolaCanvas(a: Float, b: Float, c: Float, d: Float, x0: Float, y0
             isFakeBoldText = true
         }
 
-        // Oy intercept (0; c)
         if (c in yMin..yMax) {
             drawCircle(color = theory, radius = 4.5.dp.toPx(), center = Offset(sx(0f), sy(c)))
         }
 
-        // Vertex
         if (x0 in xMin..xMax && y0 in yMin..yMax) {
             val vp = Offset(sx(x0), sy(y0))
-            drawCircle(color = Color.White, radius = 6.dp.toPx(), center = vp)
+            drawCircle(color = bg, radius = 6.dp.toPx(), center = vp)
             drawCircle(color = accent, radius = 4.5.dp.toPx(), center = vp)
             drawContext.canvas.nativeCanvas.drawText(
                 "В(${fmtNum(x0)}; ${fmtNum(y0)})",
@@ -329,14 +321,13 @@ private fun ParabolaCanvas(a: Float, b: Float, c: Float, d: Float, x0: Float, y0
             )
         }
 
-        // Roots
         if (d >= -0.05f) {
             val safeD = d.coerceAtLeast(0f)
             val roots = if (safeD < 0.03f) listOf(x0) else listOf((-b - sqrt(safeD)) / (2f * a), (-b + sqrt(safeD)) / (2f * a))
             roots.forEach { r ->
                 if (r in xMin..xMax) {
                     val rp = Offset(sx(r), sy(0f))
-                    drawCircle(color = Color.White, radius = 6.5.dp.toPx(), center = rp)
+                    drawCircle(color = bg, radius = 6.5.dp.toPx(), center = rp)
                     drawCircle(color = ok, radius = 4.8.dp.toPx(), center = rp)
                 }
             }
@@ -346,17 +337,12 @@ private fun ParabolaCanvas(a: Float, b: Float, c: Float, d: Float, x0: Float, y0
 
 @Composable
 private fun LineLabContent(onPractice: () -> Unit) {
+    val mc = MassColors.current
     var k by rememberSaveable { mutableFloatStateOf(1.5f) }
     var b by rememberSaveable { mutableFloatStateOf(-1f) }
     val challengeDone = abs(k + 1f) < 0.05f && abs(b - 3f) < 0.05f
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .glass(RoundedCornerShape(24.dp))
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+    MassCard(contentPadding = PaddingValues(18.dp)) {
         val signB = when {
             abs(b) < 0.05f -> ""
             b > 0 -> " + ${fmtNum(b)}"
@@ -365,23 +351,24 @@ private fun LineLabContent(onPractice: () -> Unit) {
         Text(
             text = "y = ${fmtNum(k)}x$signB",
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            color = mc.ink,
         )
 
-        val accent = Brand.Accent
-        val ok = Brand.Ok
-        val theory = Brand.Theory
-        val ink = Brand.Ink
-        val inkSoft = Brand.InkSoft
-        val line = Brand.Line
-        val bg = Brand.Paper.copy(alpha = 0.65f)
+        val accent = mc.accent
+        val ok = mc.success
+        val theory = mc.warning
+        val ink = mc.ink
+        val inkSoft = mc.inkSoft
+        val line = mc.line
+        val bg = mc.bg
 
         Canvas(
             Modifier
                 .fillMaxWidth()
                 .height(236.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(bg)
-                .border(1.dp, line, RoundedCornerShape(18.dp)),
+                .border(1.dp, line, RoundedCornerShape(14.dp)),
         ) {
             val pad = 20.dp.toPx()
             val minV = -6f
@@ -399,7 +386,6 @@ private fun LineLabContent(onPractice: () -> Unit) {
             drawLine(axisColor, Offset(pad, sy(0f)), Offset(pad + w, sy(0f)), 1.6.dp.toPx())
             drawLine(axisColor, Offset(sx(0f), pad), Offset(sx(0f), pad + h), 1.6.dp.toPx())
 
-            // Slope step triangle from x=0 to x=1
             if (b in minV..maxV && (b + k) in minV..maxV) {
                 val p0 = Offset(sx(0f), sy(b))
                 val pMid = Offset(sx(1f), sy(b))
@@ -409,7 +395,6 @@ private fun LineLabContent(onPractice: () -> Unit) {
                 drawLine(theory, pMid, p1, 2.dp.toPx(), pathEffect = dash)
             }
 
-            // Line segment clipped across [-6, 6]
             val pts = ArrayList<Offset>()
             for (i in 0..120) {
                 val x = minV + (maxV - minV) * i / 120f
@@ -427,7 +412,7 @@ private fun LineLabContent(onPractice: () -> Unit) {
             }
             if (b in minV..maxV) {
                 val py = Offset(sx(0f), sy(b))
-                drawCircle(Color.White, 6.dp.toPx(), py)
+                drawCircle(bg, 6.dp.toPx(), py)
                 drawCircle(theory, 4.6.dp.toPx(), py)
                 drawContext.canvas.nativeCanvas.drawText("(0; ${fmtNum(b)})", py.x + 8.dp.toPx(), py.y - 6.dp.toPx(), labelPaint)
             }
@@ -435,7 +420,7 @@ private fun LineLabContent(onPractice: () -> Unit) {
                 val xRoot = -b / k
                 if (xRoot in minV..maxV) {
                     val px = Offset(sx(xRoot), sy(0f))
-                    drawCircle(Color.White, 6.dp.toPx(), px)
+                    drawCircle(bg, 6.dp.toPx(), px)
                     drawCircle(ok, 4.6.dp.toPx(), px)
                 }
             }
@@ -469,20 +454,23 @@ private fun LineLabContent(onPractice: () -> Unit) {
             doneText = "Точно! При k = −1 и b = 3 прямая y = −x + 3 проходит через (0; 3) и (3; 0).",
         )
 
-        SoftButton(
+        MassButton(
             text = "Потренировать линейную функцию",
             modifier = Modifier.fillMaxWidth(),
+            kind = MassButtonKind.Outline,
             icon = R.drawable.ic_target,
             onClick = onPractice,
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TriangleLabContent(
     onPracticePythagoras: () -> Unit,
     onPracticeArea: () -> Unit,
 ) {
+    val mc = MassColors.current
     var legA by rememberSaveable { mutableFloatStateOf(6f) }
     var legB by rememberSaveable { mutableFloatStateOf(8f) }
 
@@ -495,47 +483,42 @@ private fun TriangleLabContent(
     val area = 0.5f * aInt * bInt
     val challengeDone = isPythagoreanTriple && !(setOf(aInt, bInt) == setOf(3, 4))
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .glass(RoundedCornerShape(24.dp))
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Row(
+    MassCard(contentPadding = PaddingValues(18.dp)) {
+        FlowRow(
             Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = "c = √(${aInt}² + ${bInt}²) = ${if (isPythagoreanTriple) "$hypInt" else fmtNum(hyp)}",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = mc.ink,
             )
             if (isPythagoreanTriple) {
                 Box(
                     Modifier
-                        .clip(CircleShape)
-                        .background(Brand.OkSoft)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(mc.successSoft)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Text("Пифагорова тройка!", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = Brand.Ok)
+                    Text("Пифагорова тройка!", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = mc.success)
                 }
             }
         }
 
-        val accent = Brand.Accent
-        val fill = Brand.AccentSoft
-        val ink = Brand.Ink
-        val line = Brand.Line
-        val bg = Brand.Paper.copy(alpha = 0.65f)
+        val accent = mc.accent
+        val fill = mc.accentSoft
+        val ink = mc.ink
+        val line = mc.line
+        val bg = mc.bg
 
         Canvas(
             Modifier
                 .fillMaxWidth()
                 .height(220.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(bg)
-                .border(1.dp, line, RoundedCornerShape(18.dp)),
+                .border(1.dp, line, RoundedCornerShape(14.dp)),
         ) {
             val pad = 38.dp.toPx()
             val availW = (size.width - 2 * pad).coerceAtLeast(30f)
@@ -559,7 +542,6 @@ private fun TriangleLabContent(
             drawPath(path, fill)
             drawPath(path, accent, style = Stroke(width = 2.6.dp.toPx(), join = StrokeJoin.Round))
 
-            // Right angle marker at C
             val sq = 14.dp.toPx()
             val ra = Path().apply {
                 moveTo(pC.x + sq, pC.y)
@@ -612,14 +594,27 @@ private fun TriangleLabContent(
         )
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SoftButton("Пифагор", Modifier.weight(1f), icon = R.drawable.ic_triangle, onClick = onPracticePythagoras)
-            SoftButton("Площадь", Modifier.weight(1f), icon = R.drawable.ic_target, onClick = onPracticeArea)
+            MassButton(
+                text = "Пифагор",
+                modifier = Modifier.weight(1f),
+                kind = MassButtonKind.Outline,
+                icon = R.drawable.ic_triangle,
+                onClick = onPracticePythagoras,
+            )
+            MassButton(
+                text = "Площадь",
+                modifier = Modifier.weight(1f),
+                kind = MassButtonKind.Outline,
+                icon = R.drawable.ic_target,
+                onClick = onPracticeArea,
+            )
         }
     }
 }
 
 @Composable
 private fun ExpLogLabContent(onPractice: () -> Unit) {
+    val mc = MassColors.current
     val bases = listOf(0.5f, 1.5f, 2f, 3f)
     var base by rememberSaveable { mutableFloatStateOf(2f) }
     var xVal by rememberSaveable { mutableFloatStateOf(1.5f) }
@@ -627,22 +622,17 @@ private fun ExpLogLabContent(onPractice: () -> Unit) {
     val yExp = base.toDouble().pow(xVal.toDouble()).toFloat()
     val challengeDone = base < 1f
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .glass(RoundedCornerShape(24.dp))
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+    MassCard(contentPadding = PaddingValues(18.dp)) {
         Text(
             text = "Основание a = ${fmtNum(base)}: y = aˣ и y = logₐ(x)",
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = mc.ink,
         )
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             bases.forEach { bOpt ->
                 val sel = abs(base - bOpt) < 0.05f
-                SelectChip(
+                MassChip(
                     text = "a = ${fmtNum(bOpt)}",
                     selected = sel,
                     modifier = Modifier.weight(1f),
@@ -651,20 +641,20 @@ private fun ExpLogLabContent(onPractice: () -> Unit) {
             }
         }
 
-        val accent = Brand.Accent
-        val ok = Brand.Ok
-        val theory = Brand.Theory
-        val inkSoft = Brand.InkSoft
-        val line = Brand.Line
-        val bg = Brand.Paper.copy(alpha = 0.65f)
+        val accent = mc.accent
+        val ok = mc.success
+        val theory = mc.warning
+        val inkSoft = mc.inkSoft
+        val line = mc.line
+        val bg = mc.bg
 
         Canvas(
             Modifier
                 .fillMaxWidth()
                 .height(236.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(bg)
-                .border(1.dp, line, RoundedCornerShape(18.dp)),
+                .border(1.dp, line, RoundedCornerShape(14.dp)),
         ) {
             val pad = 20.dp.toPx()
             val minV = -3f
@@ -682,7 +672,6 @@ private fun ExpLogLabContent(onPractice: () -> Unit) {
             drawLine(axisColor, Offset(pad, sy(0f)), Offset(pad + w, sy(0f)), 1.6.dp.toPx())
             drawLine(axisColor, Offset(sx(0f), pad), Offset(sx(0f), pad + h), 1.6.dp.toPx())
 
-            // Mirror line y = x
             drawLine(
                 color = theory.copy(alpha = 0.6f),
                 start = Offset(sx(minV), sy(minV)),
@@ -691,7 +680,6 @@ private fun ExpLogLabContent(onPractice: () -> Unit) {
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
             )
 
-            // y = a^x
             val expPath = Path()
             var expStarted = false
             for (i in 0..140) {
@@ -703,7 +691,6 @@ private fun ExpLogLabContent(onPractice: () -> Unit) {
             }
             drawPath(expPath, accent, style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
 
-            // y = log_a(x)
             val logPath = Path()
             var logStarted = false
             val lnBase = ln(base.toDouble())
@@ -716,7 +703,6 @@ private fun ExpLogLabContent(onPractice: () -> Unit) {
             }
             drawPath(logPath, ok, style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
 
-            // Symmetric pair (xVal; yExp) <-> (yExp; xVal)
             if (xVal in minV..maxV && yExp in minV..maxV) {
                 val p1 = Offset(sx(xVal), sy(yExp))
                 val p2 = Offset(sx(yExp), sy(xVal))
@@ -739,19 +725,20 @@ private fun ExpLogLabContent(onPractice: () -> Unit) {
             body = if (base > 1f) {
                 "Синяя кривая — степень y = aˣ (всегда проходит через (0; 1)), зелёная — логарифм y = logₐ(x) (всегда проходит через (1; 0)). При a > 1 обе функции растут."
             } else {
-                "При 0 < a < 1 обе функции УБЫВАЮТ! Именно поэтому в логарифмических неравенствах с основанием меньше 1 знак неравенства переворачивается."
+                "При 0 < a < 1 обе функции убывают. Именно поэтому в логарифмических неравенствах с основанием меньше 1 знак неравенства переворачивается."
             },
         )
 
         LabChallengeBox(
             done = challengeDone,
             prompt = "Мини-эксперимент: переключи основание на a = 0,5 и посмотри, почему знак неравенства при a < 1 меняется на противоположный.",
-            doneText = "Видно глазами: при a = 0,5 большему x соответствует МЕНЬШИЙ log₀,₅(x)!",
+            doneText = "Видно глазами: при a = 0,5 большему x соответствует меньший log₀,₅(x)!",
         )
 
-        SoftButton(
+        MassButton(
             text = "Потренировать логарифмы",
             modifier = Modifier.fillMaxWidth(),
+            kind = MassButtonKind.Outline,
             icon = R.drawable.ic_target,
             onClick = onPractice,
         )
@@ -766,17 +753,18 @@ private fun LabSliderRow(
     steps: Int,
     onChange: (Float) -> Unit,
 ) {
+    val mc = MassColors.current
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = mc.ink)
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
             valueRange = range,
             steps = steps,
             colors = SliderDefaults.colors(
-                thumbColor = Brand.Accent,
-                activeTrackColor = Brand.Accent,
-                inactiveTrackColor = Brand.Line,
+                thumbColor = mc.accent,
+                activeTrackColor = mc.accent,
+                inactiveTrackColor = mc.lineStrong,
             ),
         )
     }
@@ -784,29 +772,32 @@ private fun LabSliderRow(
 
 @Composable
 private fun LabInfoBox(title: String, body: String) {
+    val mc = MassColors.current
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Brand.Paper.copy(alpha = 0.7f))
-            .border(1.dp, Brand.Line, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(mc.surfaceAlt)
+            .border(1.dp, mc.line, RoundedCornerShape(14.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Brand.Accent)
-        Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(title, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = mc.accentText)
+        Text(body, style = MaterialTheme.typography.bodySmall, color = mc.inkSoft)
     }
 }
 
 @Composable
 private fun LabChallengeBox(done: Boolean, prompt: String, doneText: String) {
-    val bg = if (done) Brand.OkSoft else Brand.TheorySoft
-    val fg = if (done) Brand.Ok else Brand.Theory
+    val mc = MassColors.current
+    val bg = if (done) mc.successSoft else mc.warningSoft
+    val fg = if (done) mc.success else mc.warning
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(bg)
+            .border(1.dp, fg.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -828,7 +819,7 @@ private fun LabChallengeBox(done: Boolean, prompt: String, doneText: String) {
         Text(
             text = if (done) doneText else prompt,
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (done) FontWeight.SemiBold else FontWeight.Normal),
-            color = MaterialTheme.colorScheme.onSurface,
+            color = mc.ink,
             modifier = Modifier.weight(1f),
         )
     }
@@ -862,9 +853,8 @@ private fun fmtNum(v: Float): String {
 }
 
 /**
- * Общая шторка «Суть за 30 секунд» человеческим языком («на пальцах»), вызываемая из тренировки, главного экрана и учебника.
+ * Общая шторка «Суть за 30 секунд» человеческим языком («на пальцах») в палитре «Тихая полка».
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TheoryBottomSheet(
     card: TheoryCard,
@@ -872,98 +862,85 @@ fun TheoryBottomSheet(
     onOpenLab: ((String) -> Unit)? = null,
     onPracticeTopic: ((String) -> Unit)? = null,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Brand.Paper,
-    ) {
+    val mc = MassColors.current
+    MassSheet(onDismiss = onDismiss) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(mc.accentSoft)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text("Суть · 30 сек", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = mc.accentText)
+            }
+            Text(card.title, style = MaterialTheme.typography.titleLarge, color = mc.ink)
+        }
+
+        Text(card.idea, style = MaterialTheme.typography.bodyLarge, color = mc.ink)
+
+        MassCard(
+            backgroundColor = mc.surfaceAlt,
+            contentPadding = PaddingValues(14.dp),
+        ) {
+            Text("Правило", style = MaterialTheme.typography.labelLarge, color = mc.accentText)
+            MathText(card.rule, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = mc.ink)
+        }
+
+        MassCard(
+            backgroundColor = mc.surfaceAlt,
+            contentPadding = PaddingValues(14.dp),
+        ) {
+            Text("Пример", style = MaterialTheme.typography.labelLarge, color = mc.success)
+            MathText(card.example, style = MaterialTheme.typography.bodyMedium, color = mc.ink)
+        }
+
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .clip(RoundedCornerShape(14.dp))
+                .background(mc.dangerSoft)
+                .border(1.dp, mc.danger.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(Brand.AccentSoft)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Text("Суть · 30 сек", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = Brand.Accent)
-                }
-                Text(card.title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
-            }
+            Text("Частая ловушка", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = mc.danger)
+            MathText(card.trap, style = MaterialTheme.typography.bodyMedium, color = mc.ink)
+        }
 
-            Text(card.idea, style = MaterialTheme.typography.bodyLarge)
+        val labId = card.labId
+        if (labId != null && onOpenLab != null) {
+            MassButton(
+                text = "Покрутить на живом графике",
+                modifier = Modifier.fillMaxWidth(),
+                kind = MassButtonKind.Outline,
+                icon = R.drawable.ic_axes,
+                onClick = {
+                    onDismiss()
+                    onOpenLab(labId)
+                },
+            )
+        }
 
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .glass(RoundedCornerShape(18.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text("Правило", style = MaterialTheme.typography.labelLarge, color = Brand.Accent)
-                MathText(card.rule, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
-            }
-
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .glass(RoundedCornerShape(18.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text("Пример", style = MaterialTheme.typography.labelLarge, color = Brand.Ok)
-                MathText(card.example, style = MaterialTheme.typography.bodyMedium)
-            }
-
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Brand.ErrorSoft)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text("Частая ловушка", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Brand.Error)
-                MathText(card.trap, style = MaterialTheme.typography.bodyMedium)
-            }
-
-            val labId = card.labId
-            if (labId != null && onOpenLab != null) {
-                SoftButton(
-                    text = "Покрутить на живом графике",
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = R.drawable.ic_axes,
-                    onClick = {
-                        onDismiss()
-                        onOpenLab(labId)
-                    },
-                )
-            }
-
-            if (onPracticeTopic != null) {
-                InkButton(
-                    text = "Решить 5 задач по теме",
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = R.drawable.ic_arrow,
-                    onClick = {
-                        onDismiss()
-                        onPracticeTopic(card.topicId)
-                    },
-                )
-            } else {
-                HorizontalDivider(color = Brand.Line)
-                Spacer(Modifier.height(2.dp))
-                InkButton(
-                    text = "Понятно, к задаче",
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onDismiss,
-                )
-            }
+        if (onPracticeTopic != null) {
+            MassButton(
+                text = "Решить 5 задач по теме",
+                modifier = Modifier.fillMaxWidth(),
+                kind = MassButtonKind.Primary,
+                icon = R.drawable.ic_arrow,
+                onClick = {
+                    onDismiss()
+                    onPracticeTopic(card.topicId)
+                },
+            )
+        } else {
+            HorizontalDivider(thickness = 1.dp, color = mc.line)
+            Spacer(Modifier.height(2.dp))
+            MassButton(
+                text = "Понятно, к задаче",
+                modifier = Modifier.fillMaxWidth(),
+                kind = MassButtonKind.Primary,
+                onClick = onDismiss,
+            )
         }
     }
 }
