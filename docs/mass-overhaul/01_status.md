@@ -13,7 +13,7 @@
 - [x] 1B. Навигация массовой редакции со стеком назад (`MassNav`, `MassRoot`, `MainActivity`, `ProfileSetup`) + тесты
 - [x] 1C. Исправления клиента GigaChat (401 retry, monotonic clock, delete files, usage/model, Semaphore(1), 429) + тесты
 - [x] 1D. Безопасность детей, школьные промпты, устойчивый коуч и история в Room + тесты
-- [ ] 1E. Ограничение стоимости наставника тетради в mass
+- [x] 1E. Ограничение стоимости наставника тетради в mass
 - [ ] 1F. Безопасность и производительность (self-update, SettingsRepo/KeyStoreVault, CloudAccess, SberStudioConnect, Backup, CoverRepo, Room schema, Picker debounce) + тесты
 - [ ] **CHECKPOINT 1**: push + отчёт + передача в plan mode
 

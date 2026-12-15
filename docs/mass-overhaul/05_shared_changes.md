@@ -16,3 +16,4 @@
 | 1D | `app/src/main/java/app/nastavnik/ai/Prompts.kt` | Аддитивные `CHILD_SAFETY`, `MASS_DEFAULT_GRADE`, `MASS_MENTOR_TEMPLATE`, `MASS_CLEAN_TEMPLATE`, `massLearnerPhrase`, `massCleanSystem` | Существующие шаблоны и методы Сириуса не изменены |
 | 1D | `app/src/main/java/app/nastavnik/session/MentorSession.kt`, `CleanSession.kt` | Ветки `if (BuildConfig.MASS)` выбирают школьные шаблоны и игнорируют `customSystemPrompt` | Сириус использует прежние промпты и `customSystemPrompt` |
 | 1D | `app/src/main/java/app/nastavnik/ui/HistoryScreen.kt` | Под `BuildConfig.MASS` скрываются `coach:` диалоги из списка чистовиков/задач | В Сириусе список отображается без фильтрации |
+| 1E | `app/src/main/java/app/nastavnik/ui/NotebookController.kt` | Под `BuildConfig.MASS` контекст наставника ограничен ≤ 1 предыдущей страницей, автопроверка ≥ 120 с и только при изменении версии страницы | В Сириусе поведение не изменено |

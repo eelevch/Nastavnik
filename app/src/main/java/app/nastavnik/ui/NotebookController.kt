@@ -206,6 +206,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     private var saveJob: Job? = null
     private var autoJob: Job? = null
     private var lastAutoAt = 0L
+    private var lastAutoCheckedPageKey: Pair<Long, Long>? = null
 
     val mentor = MentorSession(app, scope, bindToSettings = false) { conv -> rememberConversation(conv) }
 
@@ -905,7 +906,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             )
             saveChatToDisk()
         }
-        val pages = this.pages.size
+        val pages = if (BuildConfig.MASS) 1 else this.pages.size
         mentor.ask(question, kind) { shot(pages) }
     }
 
@@ -1034,11 +1035,15 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
                 delay(80L)
             }
             autoCheckProgress = 0f
-            if (System.currentTimeMillis() - lastAutoAt < AUTO_GAP_MS || mentor.isBusy) return@launch
+            val autoGap = if (BuildConfig.MASS) MASS_AUTO_GAP_MS else AUTO_GAP_MS
+            if (System.currentTimeMillis() - lastAutoAt < autoGap || mentor.isBusy) return@launch
+            val pageKey = pages.getOrNull(index)?.let { it.id to it.version }
+            if (BuildConfig.MASS && pageKey != null && pageKey == lastAutoCheckedPageKey) return@launch
             // Ответ на вопрос студента не перебиваем.
             val a = mentor.state.value.answer
             if (a != null && a.kind != AskKind.WATCH) return@launch
             lastAutoAt = System.currentTimeMillis()
+            if (BuildConfig.MASS && pageKey != null) lastAutoCheckedPageKey = pageKey
             ask(Prompts.WATCH_PROMPT, AskKind.WATCH)
         }
     }
@@ -1139,9 +1144,14 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             cachedMainShot = CachedMainShot(p.id, p.version, prepared.jpeg, geom, scale)
             prepared.jpeg to geom
         }
-        // Остальные страницы — по близости к текущей, в порядке тетради.
-        val others = pages.withIndex().filter { it.index != index && (selectedContextPages == null || it.value.id in selectedContextPages!!) }
-            .sortedBy { abs(it.index - index) }.take(contextLimit).sortedBy { it.index }
+        // Остальные страницы — по близости к текущей, в порядке тетради (в массовой редакции — не более 1 предыдущей).
+        val effectiveLimit = if (BuildConfig.MASS) contextLimit.coerceAtMost(1) else contextLimit
+        val others = pages.withIndex()
+            .filter {
+                val allowedSide = if (BuildConfig.MASS) it.index < index else it.index != index
+                allowedSide && (selectedContextPages == null || it.value.id in selectedContextPages!!)
+            }
+            .sortedBy { abs(it.index - index) }.take(effectiveLimit).sortedBy { it.index }
         val context = others.map { contextImage(it.value) }
         return ShotResult.Ok(jpeg, geometry, null, context)
     }
@@ -1239,6 +1249,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         private const val SAVE_DELAY_MS = 800L
         private const val AUTO_PAUSE_MS = 7_000L
         private const val AUTO_GAP_MS = 40_000L
+        private const val MASS_AUTO_GAP_MS = 120_000L
         private const val CONTEXT_CACHE_BYTES = 24 * 1024 * 1024
     }
 }
