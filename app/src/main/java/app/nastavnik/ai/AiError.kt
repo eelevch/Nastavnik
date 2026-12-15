@@ -96,6 +96,13 @@ object AiErrors {
                 "Запрос слишком большой: попробуй выделить область поменьше или начни новую задачу.",
                 code,
             )
+            code == 429 && (type == "quota_exceeded" || lower.contains("quota_exceeded")) -> AiException(
+                AiException.Kind.BUDGET,
+                msg.ifBlank {
+                    "Дневной лимит бесплатных проверок ИИ исчерпан. Завтра лимит обновится, а тренировки и карта знаний работают без ограничений."
+                },
+                code,
+            )
             code == 429 || type == "rate_limit_error" || type == "resource_exhausted" -> AiException(
                 AiException.Kind.RATE_LIMIT,
                 "Слишком много запросов или исчерпан лимит (429). " +

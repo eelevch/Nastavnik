@@ -25,6 +25,8 @@ android {
         testProguardFiles("proguard-rules.pro")
         buildConfigField("boolean", "STUDENT", "false")
         buildConfigField("String", "APK_NAME", "\"nastavnik.apk\"")
+        val gatewayUrl = (project.findProperty("nastavnikGatewayUrl") as? String)?.trim().orEmpty()
+        buildConfigField("String", "GATEWAY_URL", "\"$gatewayUrl\"")
     }
 
     flavorDimensions += "edition"

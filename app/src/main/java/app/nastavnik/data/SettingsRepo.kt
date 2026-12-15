@@ -8,6 +8,7 @@ import androidx.security.crypto.MasterKey
 import app.nastavnik.BuildConfig
 import app.nastavnik.ai.AiProvider
 import app.nastavnik.ai.AuthMode
+import app.nastavnik.ai.CloudAccess
 import app.nastavnik.ai.ProxyConfig
 import app.nastavnik.ai.ModelPresets
 import app.nastavnik.ai.OpenAiCompatPresets
@@ -321,21 +322,34 @@ class SettingsRepo(private val context: Context) {
         }
     }
 
+    /** Настроил ли пользователь собственного провайдера ИИ (свой ключ или прокси). */
+    fun hasOwnAiConfigured(s: AppSettings = load()): Boolean = when (s.provider) {
+        AiProvider.ANTHROPIC, AiProvider.GEMINI -> hasApiKey(s.provider)
+        AiProvider.OPENAI_COMPAT -> hasApiKey(s.provider) ||
+            (s.openAiBaseUrl.isNotBlank() && "api.openai.com" !in s.openAiBaseUrl && "openrouter.ai" !in s.openAiBaseUrl)
+        AiProvider.ANTHROPIC_COMPAT -> s.anthropicCompatBaseUrl.isNotBlank()
+    }
+
     /**
      * Готов ли выбранный провайдер к работе. null — готов, иначе текст, что сделать.
-     * Прокси и своим серверам ключ может быть не нужен, зато нужен адрес.
+     * В массовой редакции с заданным GATEWAY_URL шлюз используется автоматически, если свой ключ не задан.
      */
-    fun notReadyReason(s: AppSettings = load()): String? = when (s.provider) {
-        AiProvider.ANTHROPIC, AiProvider.GEMINI ->
-            if (hasApiKey(s.provider)) null else "Не задан API-ключ (${s.provider.title})"
-        AiProvider.OPENAI_COMPAT -> when {
-            s.openAiBaseUrl.isBlank() -> "Не задан адрес OpenAI-совместимого сервиса"
-            !hasApiKey(s.provider) && ("api.openai.com" in s.openAiBaseUrl || "openrouter.ai" in s.openAiBaseUrl) ->
-                "Не задан API-ключ (${s.provider.title})"
-            else -> null
+    fun notReadyReason(s: AppSettings = load()): String? {
+        if (CloudAccess.isGatewayActive(BuildConfig.GATEWAY_URL, BuildConfig.MASS, hasOwnAiConfigured(s))) {
+            return null
         }
-        AiProvider.ANTHROPIC_COMPAT ->
-            if (s.anthropicCompatBaseUrl.isBlank()) "Не задан адрес Claude-совместимого прокси" else null
+        return when (s.provider) {
+            AiProvider.ANTHROPIC, AiProvider.GEMINI ->
+                if (hasApiKey(s.provider)) null else "Не задан API-ключ (${s.provider.title})"
+            AiProvider.OPENAI_COMPAT -> when {
+                s.openAiBaseUrl.isBlank() -> "Не задан адрес OpenAI-совместимого сервиса"
+                !hasApiKey(s.provider) && ("api.openai.com" in s.openAiBaseUrl || "openrouter.ai" in s.openAiBaseUrl) ->
+                    "Не задан API-ключ (${s.provider.title})"
+                else -> null
+            }
+            AiProvider.ANTHROPIC_COMPAT ->
+                if (s.anthropicCompatBaseUrl.isBlank()) "Не задан адрес Claude-совместимого прокси" else null
+        }
     }
     fun setStrictness(s: Strictness) = prefs.edit { putString(K_STRICTNESS, s.name) }
     fun setBubbleAlpha(a: Float) = prefs.edit { putFloat(K_ALPHA, a.coerceIn(MIN_ALPHA, MAX_ALPHA)) }
@@ -394,6 +408,14 @@ class SettingsRepo(private val context: Context) {
     }
 
     fun hasApiKey(p: AiProvider = provider()): Boolean = apiKey(p).isNotEmpty()
+
+    @Volatile private var memoryGatewayToken: String? = null
+    fun gatewayToken(): String = (vault.getString(K_GATEWAY_TOKEN) ?: memoryGatewayToken).orEmpty().trim()
+    fun setGatewayToken(token: String) {
+        val clean = token.trim()
+        vault.putString(K_GATEWAY_TOKEN, clean)
+        memoryGatewayToken = clean
+    }
 
     // ---------- расписание ----------
     /** Группа в расписании Сириуса (пусто — не выбрана). */
@@ -646,5 +668,6 @@ class SettingsRepo(private val context: Context) {
         private const val K_LEARNER_GRADE = "learner_grade"
         private const val K_LEARNER_GOAL = "learner_goal"
         private const val K_PROFILE_DONE = "profile_done"
+        private const val K_GATEWAY_TOKEN = "gateway_device_token"
     }
 }

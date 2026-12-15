@@ -8,6 +8,7 @@ import android.webkit.WebView
 import app.nastavnik.ai.AiBackend
 import app.nastavnik.ai.AiProvider
 import app.nastavnik.ai.ClaudeClient
+import app.nastavnik.ai.CloudAccess
 import app.nastavnik.ai.GeminiClient
 import app.nastavnik.ai.MeteredBackend
 import app.nastavnik.ai.OpenAiClient
@@ -48,6 +49,7 @@ class NastavnikApp : Application() {
                 setOfNotNull(
                     settings.load().openAiBaseUrl.let { runCatching { java.net.URI(it).host }.getOrNull() },
                     settings.load().anthropicCompatBaseUrl.let { runCatching { java.net.URI(it).host }.getOrNull() },
+                    BuildConfig.GATEWAY_URL.takeIf { it.isNotBlank() }?.let { runCatching { java.net.URI(it).host }.getOrNull() },
                     if (BuildConfig.DEBUG) settings.debugBaseUrl()?.let { runCatching { java.net.URI(it).host }.getOrNull() } else null,
                     "127.0.0.1",
                     "localhost",
@@ -137,13 +139,22 @@ class NastavnikApp : Application() {
         else -> resources.configuration.smallestScreenWidthDp >= 600
     }
 
-    /** Клиент выбранного в настройках провайдера. */
+    /** Клиент выбранного в настройках провайдера (или шлюз `:gateway` в массовой редакции). */
     fun ai(s: AppSettings = settings.load()): AiBackend = MeteredBackend(
-        when (s.provider) {
-            AiProvider.ANTHROPIC -> claude
-            AiProvider.GEMINI -> gemini
-            AiProvider.OPENAI_COMPAT -> OpenAiClient(http, s.openAiBaseUrl)
-            AiProvider.ANTHROPIC_COMPAT -> ClaudeClient(http, s.anthropicCompatBaseUrl, AiProvider.ANTHROPIC_COMPAT, s.authMode)
+        if (CloudAccess.isGatewayActive(BuildConfig.GATEWAY_URL, BuildConfig.MASS, settings.hasOwnAiConfigured(s))) {
+            CloudAccess.GatewayBackend(
+                http = http,
+                gatewayUrl = BuildConfig.GATEWAY_URL,
+                readToken = { settings.gatewayToken() },
+                writeToken = { settings.setGatewayToken(it) },
+            )
+        } else {
+            when (s.provider) {
+                AiProvider.ANTHROPIC -> claude
+                AiProvider.GEMINI -> gemini
+                AiProvider.OPENAI_COMPAT -> OpenAiClient(http, s.openAiBaseUrl)
+                AiProvider.ANTHROPIC_COMPAT -> ClaudeClient(http, s.anthropicCompatBaseUrl, AiProvider.ANTHROPIC_COMPAT, s.authMode)
+            }
         },
         usage,
     )

@@ -34,7 +34,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Юнит-тесты
-        run: ./gradlew --no-daemon :app:testSiriusDebugUnitTest :app:testMassDebugUnitTest :core:test
+        run: ./gradlew --no-daemon :app:testSiriusDebugUnitTest :app:testMassDebugUnitTest :core:test :gateway:test
 
       - name: Отчёты тестов
         if: always()
