@@ -28,6 +28,7 @@ object Mastery {
     const val GUESS = 0.05
     const val LEARN = 0.15
     const val HALF_LIFE_DAYS = 30.0
+    const val MIN_CORRECT_FOR_MASTERED = 3
     private const val DAY_MS = 24.0 * 3_600_000.0
 
     fun initial(topicId: String): TopicState =
@@ -80,7 +81,8 @@ object Mastery {
         return when {
             p < 0.40 -> TopicStatus.GAP
             p < 0.80 -> TopicStatus.LEARNING
-            else -> TopicStatus.MASTERED
+            state.correct >= MIN_CORRECT_FOR_MASTERED -> TopicStatus.MASTERED
+            else -> TopicStatus.LEARNING
         }
     }
 

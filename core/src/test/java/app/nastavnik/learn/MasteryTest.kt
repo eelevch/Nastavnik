@@ -35,6 +35,19 @@ class MasteryTest {
     }
 
     @Test
+    fun masteredRequiresAtLeastThreeCorrectAnswers() {
+        val t0 = 2_000_000L
+        val afterOne = Mastery.update(Mastery.initial("fractions"), "fractions", correct = true, now = t0)
+        assertEquals(TopicStatus.LEARNING, Mastery.status(afterOne, t0))
+
+        val afterTwo = Mastery.update(afterOne, "fractions", correct = true, now = t0 + 1_000L)
+        assertEquals(TopicStatus.LEARNING, Mastery.status(afterTwo, t0 + 1_000L))
+
+        val afterThree = Mastery.update(afterTwo, "fractions", correct = true, now = t0 + 2_000L)
+        assertEquals(TopicStatus.MASTERED, Mastery.status(afterThree, t0 + 2_000L))
+    }
+
+    @Test
     fun gapTracerFindsNearestBlockersFirst() {
         val now = 5_000_000L
         val states = mapOf(
