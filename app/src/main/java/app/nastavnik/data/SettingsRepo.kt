@@ -21,6 +21,19 @@ import kotlinx.coroutines.flow.conflate
 
 enum class BubbleSide { LEFT, RIGHT }
 
+/** Учебная цель ученика для персонализации плана и промта наставника. */
+enum class LearnerGoal(val id: String, val label: String) {
+    NONE("none", "Для школы и понимания"),
+    OGE("oge", "Подготовка к ОГЭ"),
+    EGE("ege", "Подготовка к ЕГЭ"),
+    UNI("uni", "Учёба в вузе"),
+    ;
+
+    companion object {
+        fun byId(id: String?): LearnerGoal = entries.firstOrNull { it.id == id } ?: NONE
+    }
+}
+
 data class AppSettings(
     /** Какая нейросеть отвечает. */
     val provider: AiProvider,
@@ -84,6 +97,12 @@ data class AppSettings(
     val mentorRequirePermission: Boolean = true,
     /** Показывать живого наставника-компаньона прямо на листе тетради. */
     val showAmbientMentor: Boolean = true,
+    /** Класс/уровень ученика: 0 не задан, 5..11 школа, 12 студент, 13 для себя. */
+    val learnerGrade: Int = 0,
+    /** Цель обучения: NONE / OGE / EGE / UNI. */
+    val learnerGoal: LearnerGoal = LearnerGoal.NONE,
+    /** Завершена ли стартовая настройка профиля ученика (для массовой редакции). */
+    val profileDone: Boolean = false,
 )
 
 /**
@@ -146,6 +165,9 @@ class SettingsRepo(private val context: Context) {
         mentorVisionStyle = mentorVisionStyle(),
         mentorRequirePermission = mentorRequirePermission(),
         showAmbientMentor = showAmbientMentor(),
+        learnerGrade = learnerGrade(),
+        learnerGoal = learnerGoal(),
+        profileDone = profileDone(),
     )
 
     /**
@@ -214,6 +236,15 @@ class SettingsRepo(private val context: Context) {
 
     fun showAmbientMentor(): Boolean = prefs.getBoolean(K_AMBIENT_MENTOR, true)
     fun setShowAmbientMentor(on: Boolean) = prefs.edit { putBoolean(K_AMBIENT_MENTOR, on) }
+
+    fun learnerGrade(): Int = prefs.getInt(K_LEARNER_GRADE, 0)
+    fun setLearnerGrade(grade: Int) = prefs.edit { putInt(K_LEARNER_GRADE, grade.coerceIn(0, 13)) }
+
+    fun learnerGoal(): LearnerGoal = LearnerGoal.byId(prefs.getString(K_LEARNER_GOAL, null))
+    fun setLearnerGoal(goal: LearnerGoal) = prefs.edit { putString(K_LEARNER_GOAL, goal.id) }
+
+    fun profileDone(): Boolean = prefs.getBoolean(K_PROFILE_DONE, false)
+    fun setProfileDone(done: Boolean) = prefs.edit { putBoolean(K_PROFILE_DONE, done) }
 
     /** Поток настроек: выдаёт текущее значение и каждое изменение. */
     fun flow(): Flow<AppSettings> = callbackFlow {
@@ -611,5 +642,8 @@ class SettingsRepo(private val context: Context) {
         private const val K_VISION_STYLE = "mentor_vision_style"
         private const val K_MENTOR_PERMISSION = "mentor_require_permission"
         private const val K_AMBIENT_MENTOR = "show_ambient_mentor"
+        private const val K_LEARNER_GRADE = "learner_grade"
+        private const val K_LEARNER_GOAL = "learner_goal"
+        private const val K_PROFILE_DONE = "profile_done"
     }
 }

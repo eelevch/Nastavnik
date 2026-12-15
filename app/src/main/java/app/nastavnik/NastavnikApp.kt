@@ -21,6 +21,7 @@ import app.nastavnik.data.Updater
 import app.nastavnik.data.UpdateInfo
 import app.nastavnik.network.NetworkPolicy
 import app.nastavnik.ink.Notebooks
+import app.nastavnik.learn.LearningRepo
 import app.nastavnik.session.CleanSession
 import app.nastavnik.study.Alarms
 import app.nastavnik.ui.Palettes
@@ -74,6 +75,9 @@ class NastavnikApp : Application() {
 
     /** Карточки повторения и учебные события для «Прогресса». */
     val study: StudyRepo by lazy { StudyRepo(this) }
+
+    /** Карта знаний, история попыток и планировщик тренировок. */
+    val learning: LearningRepo by lazy { LearningRepo(this) }
 
     /** Статистика точности координат модели и разметка промахов. */
     val coordStats: CoordStats by lazy { CoordStats(this) }
