@@ -11,15 +11,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +29,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -62,14 +67,14 @@ import app.nastavnik.ai.Role
 import app.nastavnik.app
 import app.nastavnik.capture.ImageUtils
 import app.nastavnik.learn.ProgramMode
-import app.nastavnik.learn.ProgramRepo
 import app.nastavnik.program.SchoolSubject
-import app.nastavnik.ui.Brand
 import app.nastavnik.ui.MascotIcon
 import app.nastavnik.ui.RichText
-import app.nastavnik.ui.RoundIconButton
-import app.nastavnik.ui.glass
-import app.nastavnik.ui.paperBackdrop
+import app.nastavnik.ui.mass.ChunkyCard
+import app.nastavnik.ui.mass.MassColors
+import app.nastavnik.ui.mass.MassIconButton
+import app.nastavnik.ui.mass.SubjectStyle
+import app.nastavnik.ui.mass.TextbookCover
 import app.nastavnik.ui.rememberImporters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -85,11 +90,7 @@ private data class CoachMessage(
 )
 
 /**
- * Пошаговый ИИ-коуч для честного выполнения ДЗ и самостоятельного изучения тем по учебнику ученика:
- * - опирается на выбранный учебник ФПУ (до текущей главы включительно) или материалы экспериментального курса;
- * - никогда не выдаёт готовый ответ для списывания — ведёт по одному шагу;
- * - принимает фото условия из учебника и фото рукописного черновика ученика;
- * - включает быструю настройку бесплатного в РФ без VPN Сбер GigaChat прямо на месте, если ИИ ещё не подключён.
+ * Пошаговый ИИ-коуч для честного выполнения ДЗ и самостоятельного изучения тем по учебнику ученика.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -108,31 +109,37 @@ fun GuidedCoachScreen(
     val host = context.app
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+    val mc = MassColors.current
 
     val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
     val grade = settings.learnerGrade.let { if (it <= 0) 9 else it }
-    val subjects = remember(grade) { SchoolSubject.forGrade(grade) }
     val progState by host.programs.flow.collectAsStateWithLifecycle()
 
     LaunchedEffect(grade) {
         host.programs.ensureDefaultsForGrade(grade)
     }
 
+    val shelfSubjects = remember(progState, grade, initialSubject) {
+        val base = host.programs.shelfSubjects(grade)
+        if (initialSubject != null && initialSubject !in base) listOf(initialSubject) + base else base
+    }
+
     var selectedSubjectId by rememberSaveable(initialSubject?.id, grade) {
-        val def = initialSubject?.takeIf { it in subjects } ?: host.programs.primaryMathSubject(grade)
+        val def = initialSubject ?: host.programs.primaryMathSubject(grade)
         mutableStateOf(def.id)
     }
-    val selectedSubject = subjects.firstOrNull { it.id == selectedSubjectId } ?: subjects.first()
+    val selectedSubject = shelfSubjects.firstOrNull { it.id == selectedSubjectId }
+        ?: SchoolSubject.byId(selectedSubjectId)
+        ?: shelfSubjects.first()
+
     val subjectProgram = remember(progState, selectedSubject, grade) {
         host.programs.programFor(selectedSubject, grade)
     }
     val activeBook = remember(progState, selectedSubject, grade) {
         host.programs.resolvedTextbook(selectedSubject, grade)
     }
-    val activeChapter = remember(activeBook, subjectProgram) {
-        activeBook?.chapters?.let { list ->
-            if (list.isEmpty()) null else list[subjectProgram.currentChapter.coerceIn(0, list.lastIndex)]
-        }
+    val activeTopicLabel = remember(progState, selectedSubject, grade) {
+        host.programs.activeTopicLabel(selectedSubject, grade)
     }
 
     val aiReady = host.settings.notReadyReason(settings) == null
@@ -143,6 +150,7 @@ fun GuidedCoachScreen(
     var pendingPhotoLabel by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var subjectMenuOpen by remember { mutableStateOf(false) }
 
     suspend fun decodePhotoToJpeg(uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
         runCatching {
@@ -185,7 +193,7 @@ fun GuidedCoachScreen(
         val photo = pendingPhotoBytes
         if (textToSend.isEmpty() && photo == null) return
         if (!aiReady) {
-            errorMsg = "Сначала подключи бесплатный GigaChat (или свой ключ) в карточке ниже."
+            errorMsg = "Сначала подключи бесплатный ИИ по Сбер ID в карточке выше."
             return
         }
 
@@ -240,7 +248,7 @@ fun GuidedCoachScreen(
                     solvedMilestone = solved,
                 )
                 if (solved) {
-                    val topicHint = activeChapter?.title ?: selectedSubject.title
+                    val topicHint = activeTopicLabel.ifBlank { selectedSubject.title }
                     runCatching {
                         host.learning.recordMentorEvidence(
                             topicText = topicHint,
@@ -286,128 +294,150 @@ fun GuidedCoachScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .paperBackdrop()
+            .background(mc.bg)
             .statusBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Верхняя шапка с выбором предмета и плашкой текущего учебника / главы
-        Column(
+        // Компактная шапка: назад + чип предмета с мини-обложкой + сброс
+        Row(
             Modifier
-                .widthIn(max = 760.dp)
+                .widthIn(max = 840.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                RoundIconButton(R.drawable.ic_arrow_back, "Назад", onBack)
-                Column(Modifier.weight(1f)) {
-                    Text("ИИ-коуч по программе", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
-                    val programTag = if (subjectProgram.mode == ProgramMode.EXPERIMENTAL) {
-                        subjectProgram.customTitle.ifBlank { "Своя программа · материалы уроков" }
-                    } else if (activeBook != null && activeChapter != null) {
-                        "${ProgramRepo.primaryAuthorLabel(activeBook)} · ${activeChapter.number} ${activeChapter.title}"
-                    } else {
-                        selectedSubject.title
-                    }
-                    Row(
-                        modifier = Modifier.clickable { onOpenProgram(selectedSubject) },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+            MassIconButton(R.drawable.ic_arrow_back, "Назад", onClick = onBack)
+
+            Box(Modifier.weight(1f)) {
+                val shape = RoundedCornerShape(14.dp)
+                Row(
+                    modifier = Modifier
+                        .clip(shape)
+                        .background(mc.surface)
+                        .border(2.dp, mc.border, shape)
+                        .clickable { subjectMenuOpen = true }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextbookCover(
+                        subject = selectedSubject,
+                        book = activeBook,
+                        grade = grade,
+                        experimental = subjectProgram.mode == ProgramMode.EXPERIMENTAL,
+                        compact = true,
+                        modifier = Modifier.width(24.dp),
+                    )
+                    Column(Modifier.weight(1f, fill = false)) {
                         Text(
-                            programTag,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Brand.Accent,
+                            text = selectedSubject.title,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = mc.ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = Brand.Accent, modifier = Modifier.size(14.dp))
+                        val subLine = when {
+                            activeTopicLabel.isNotBlank() -> activeTopicLabel
+                            subjectProgram.mode == ProgramMode.EXPERIMENTAL -> subjectProgram.customTitle.ifBlank { "Своя программа" }
+                            activeBook != null -> activeBook.firstAuthorSurname.ifBlank { activeBook.gradeLabel }
+                            else -> ""
+                        }
+                        if (subLine.isNotBlank()) {
+                            Text(
+                                text = subLine,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = mc.inkSoft,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
+                    Icon(
+                        painter = painterResource(R.drawable.ic_chevron),
+                        contentDescription = "Сменить предмет",
+                        tint = mc.inkSoft,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
-                if (messages.isNotEmpty()) {
-                    RoundIconButton(R.drawable.ic_refresh, "Новый разбор") {
-                        messages.clear()
-                        errorMsg = null
+
+                DropdownMenu(
+                    expanded = subjectMenuOpen,
+                    onDismissRequest = { subjectMenuOpen = false },
+                ) {
+                    shelfSubjects.forEach { subj ->
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(SubjectStyle.color(subj)),
+                                    )
+                                    Text(
+                                        text = subj.title,
+                                        fontWeight = if (subj == selectedSubject) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                }
+                            },
+                            onClick = {
+                                selectedSubjectId = subj.id
+                                subjectMenuOpen = false
+                            },
+                        )
                     }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Открыть страницу предмета →", color = mc.blue, fontWeight = FontWeight.Bold) },
+                        onClick = {
+                            subjectMenuOpen = false
+                            onOpenProgram(selectedSubject)
+                        },
+                    )
                 }
             }
 
-            // Лента предметов
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                subjects.forEach { subj ->
-                    val sel = subj.id == selectedSubject.id
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (sel) Brand.Accent else Brand.Glass)
-                            .border(1.dp, if (sel) Brand.Accent else Brand.Line, CircleShape)
-                            .clickable { selectedSubjectId = subj.id }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            subj.shortTitle,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (sel) Brand.OnAccent else MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+            if (messages.isNotEmpty()) {
+                MassIconButton(R.drawable.ic_refresh, "Новый разбор") {
+                    messages.clear()
+                    errorMsg = null
                 }
             }
         }
 
-        // Основная область диалога или стартового экрана
+        HorizontalDivider(thickness = 2.dp, color = mc.border)
+
+        // Область диалога
         Column(
             modifier = Modifier
                 .weight(1f)
-                .widthIn(max = 760.dp)
+                .widthIn(max = 840.dp)
                 .fillMaxWidth()
                 .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!aiReady) {
-                GigaChatQuickSetupCard(
+                AiConnectBanner(
                     onMoreProviders = onOpenSettings,
-                    onOpenOfflinePractice = onOpenPractice,
-                    onOpenOfflineLab = { onOpenLab("parabola") },
                 )
             }
 
             if (messages.isEmpty()) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .glass(RoundedCornerShape(22.dp))
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    MascotIcon(sizeDp = 44.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ChunkyCard(contentPadding = PaddingValues(14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MascotIcon(sizeDp = 42.dp)
                         Text(
-                            "Решаем ДЗ честно — без ГДЗ и списывания",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        )
-                        Text(
-                            buildString {
-                                append("Напиши условие или сфоткай задачу и свой черновик. ")
-                                if (activeBook != null && activeChapter != null && subjectProgram.mode == ProgramMode.TEXTBOOK) {
-                                    append("Я веду тебя строго по учебнику «${activeBook.title}» до главы «${activeChapter.title}» — по одному понятному шагу.")
-                                } else {
-                                    append("Я подскажу первый шаг, проверю твои выкладки и помогу дойти до ответа самому.")
-                                }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "Сфоткай условие или черновик — разберём по шагам без готовых ответов.",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = mc.ink,
                         )
                     }
                 }
@@ -416,18 +446,15 @@ fun GuidedCoachScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val chapterTitle = activeChapter?.title ?: selectedSubject.title
-                    CoachPromptChip("Объясни «$chapterTitle» на пальцах") {
-                        sendToCoach("Объясни тему «$chapterTitle» на пальцах: главная идея, 1 короткий пример и частая ловушка, а потом дай мне 1 вопрос на понимание.")
+                    val topicTitle = activeTopicLabel.ifBlank { selectedSubject.title }
+                    CoachPromptChip("Объясни «$topicTitle»") {
+                        sendToCoach("Объясни тему «$topicTitle» на пальцах: главная идея, 1 короткий пример и частая ловушка, а потом дай мне 1 вопрос на понимание.")
                     }
-                    CoachPromptChip("С чего начать задачу ДЗ?") {
-                        inputText = "Помоги начать задачу ДЗ (не давай ответ): "
+                    CoachPromptChip("С чего начать задачу?") {
+                        inputText = "Помоги начать задачу (без ответа): "
                     }
-                    CoachPromptChip("Сфоткать черновик на проверку") {
+                    CoachPromptChip("Сфоткать черновик") {
                         photoImporters.camera()
-                    }
-                    CoachPromptChip("Фото из галереи") {
-                        photoImporters.gallery()
                     }
                 }
             } else {
@@ -439,7 +466,7 @@ fun GuidedCoachScreen(
                     ) {
                         Column(
                             modifier = Modifier
-                                .widthIn(max = 620.dp)
+                                .widthIn(max = 640.dp)
                                 .clip(
                                     RoundedCornerShape(
                                         topStart = 20.dp,
@@ -448,7 +475,11 @@ fun GuidedCoachScreen(
                                         bottomEnd = if (isUser) 6.dp else 20.dp,
                                     ),
                                 )
-                                .background(if (isUser) Brand.Accent else Brand.Glass)
+                                .background(if (isUser) mc.blue else mc.surface)
+                                .then(
+                                    if (!isUser) Modifier.border(2.dp, mc.border, RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp))
+                                    else Modifier,
+                                )
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
@@ -460,18 +491,18 @@ fun GuidedCoachScreen(
                                     Icon(
                                         painterResource(R.drawable.ic_camera),
                                         contentDescription = null,
-                                        tint = if (isUser) Brand.OnAccent else Brand.Accent,
+                                        tint = if (isUser) Color.White else mc.blue,
                                         modifier = Modifier.size(15.dp),
                                     )
                                     Text(
                                         "Снимок задачи / черновика",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isUser) Brand.OnAccent.copy(alpha = 0.85f) else Brand.Accent,
+                                        color = if (isUser) Color.White.copy(alpha = 0.88f) else mc.blue,
                                     )
                                 }
                             }
                             if (isUser) {
-                                Text(msg.text, style = MaterialTheme.typography.bodyMedium, color = Brand.OnAccent)
+                                Text(msg.text, style = MaterialTheme.typography.bodyMedium, color = Color.White)
                             } else {
                                 RichText(text = msg.text, sizePx = 16)
                             }
@@ -479,13 +510,13 @@ fun GuidedCoachScreen(
                                 Row(
                                     Modifier
                                         .clip(CircleShape)
-                                        .background(Brand.OkSoft)
+                                        .background(mc.greenSoft)
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = Brand.Ok, modifier = Modifier.size(14.dp))
-                                    Text("Решено самостоятельно · учтено в карте знаний", style = MaterialTheme.typography.labelSmall, color = Brand.Ok)
+                                    Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = mc.greenEdge, modifier = Modifier.size(14.dp))
+                                    Text("Решено самостоятельно!", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = mc.greenEdge)
                                 }
                             }
                         }
@@ -494,102 +525,114 @@ fun GuidedCoachScreen(
             }
 
             if (busy) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                LinearProgressIndicator(Modifier.fillMaxWidth(), color = mc.green)
             }
             errorMsg?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = Brand.Error)
+                Text(it, style = MaterialTheme.typography.bodySmall, color = mc.red)
             }
             Spacer(Modifier.height(6.dp))
         }
 
-        // Нижняя панель ввода с быстрыми шагами и кнопками фото черновика
-        BottomBar {
-            if (messages.isNotEmpty() && !busy) {
+        // Нижняя панель ввода
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(mc.surface),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            HorizontalDivider(thickness = 2.dp, color = mc.border)
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 840.dp)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (messages.isNotEmpty() && !busy) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CoachPromptChip("Объясни проще") {
+                            sendToCoach("Объясни этот шаг проще, на маленьком примере с другими числами.")
+                        }
+                        CoachPromptChip("Какое правило?") {
+                            sendToCoach("Напомни формулу или правило из нашей темы, которое здесь применяется, но сам шаг оставь мне.")
+                        }
+                        CoachPromptChip("Фото черновика") {
+                            photoImporters.camera()
+                        }
+                    }
+                }
+
+                if (pendingPhotoLabel != null) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(mc.blueSoft)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(painterResource(R.drawable.ic_image), contentDescription = null, tint = mc.blue, modifier = Modifier.size(18.dp))
+                            Text(pendingPhotoLabel!!, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = mc.blueEdge)
+                        }
+                        Icon(
+                            painterResource(R.drawable.ic_close),
+                            contentDescription = "Убрать фото",
+                            tint = mc.blueEdge,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable {
+                                    pendingPhotoBytes = null
+                                    pendingPhotoLabel = null
+                                },
+                        )
+                    }
+                }
+
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    CoachPromptChip("Не понял этот шаг") {
-                        sendToCoach("Объясни этот шаг проще, на маленьком примере с другими числами.")
-                    }
-                    CoachPromptChip("Какое правило здесь нужно?") {
-                        sendToCoach("Напомни формулу или правило из нашей главы, которое здесь применяется, но сам шаг оставь мне.")
-                    }
-                    CoachPromptChip("Фото моего черновика") {
+                    MassIconButton(R.drawable.ic_camera, "Снять ДЗ", size = 44.dp) {
                         photoImporters.camera()
                     }
-                    CoachPromptChip("Дай похожую задачу") {
-                        sendToCoach("Придумай одну похожую задачу по нашей главе на других числах для самопроверки (без ответа).")
+                    MassIconButton(R.drawable.ic_image, "Из галереи", size = 44.dp) {
+                        photoImporters.gallery()
                     }
-                }
-            }
-
-            if (pendingPhotoLabel != null) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Brand.AccentSoft)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(painterResource(R.drawable.ic_image), contentDescription = null, tint = Brand.Accent, modifier = Modifier.size(18.dp))
-                        Text(pendingPhotoLabel!!, style = MaterialTheme.typography.labelMedium, color = Brand.Accent)
-                    }
-                    Icon(
-                        painterResource(R.drawable.ic_close),
-                        contentDescription = "Убрать фото",
-                        tint = Brand.Accent,
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        modifier = Modifier.weight(1f),
+                        maxLines = 3,
+                        placeholder = { Text("Условие ДЗ или вопрос…") },
+                        shape = RoundedCornerShape(16.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { sendToCoach() }),
+                    )
+                    val canSend = !busy && (inputText.isNotBlank() || pendingPhotoBytes != null)
+                    Box(
                         modifier = Modifier
-                            .size(18.dp)
-                            .clickable {
-                                pendingPhotoBytes = null
-                                pendingPhotoLabel = null
-                            },
-                    )
-                }
-            }
-
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                RoundIconButton(R.drawable.ic_camera, "Снять ДЗ или черновик") {
-                    photoImporters.camera()
-                }
-                RoundIconButton(R.drawable.ic_image, "Выбрать фото из галереи") {
-                    photoImporters.gallery()
-                }
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    modifier = Modifier.weight(1f),
-                    maxLines = 3,
-                    placeholder = { Text("Условие ДЗ, твой шаг или вопрос…") },
-                    shape = RoundedCornerShape(18.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { sendToCoach() }),
-                )
-                val canSend = !busy && (inputText.isNotBlank() || pendingPhotoBytes != null)
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(if (canSend) Brand.Accent else Brand.Line)
-                        .clickable(enabled = canSend) { sendToCoach() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painterResource(R.drawable.ic_send),
-                        contentDescription = "Отправить",
-                        tint = if (canSend) Brand.OnAccent else Brand.InkSoft,
-                        modifier = Modifier.size(20.dp),
-                    )
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(if (canSend) mc.green else mc.border)
+                            .clickable(enabled = canSend) { sendToCoach() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_send),
+                            contentDescription = "Отправить",
+                            tint = if (canSend) Color.White else mc.inkSoft,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }
@@ -598,15 +641,22 @@ fun GuidedCoachScreen(
 
 @Composable
 private fun CoachPromptChip(text: String, onClick: () -> Unit) {
+    val mc = MassColors.current
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(Brand.Glass)
-            .border(1.dp, Brand.Line, CircleShape)
+            .background(mc.surface)
+            .border(2.dp, mc.border, CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
-        Text(text, style = MaterialTheme.typography.labelMedium, color = Brand.Accent)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = mc.blue,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
