@@ -19,8 +19,8 @@ android {
         // Номер сборки GitHub Actions: каждая новая сборка «новее» предыдущей — по нему приложение
         // находит обновление в GitHub Releases и ставит его поверх.
         val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 182
-        versionCode = maxOf(build, 10600)
-        versionName = "1.6.0"
+        versionCode = maxOf(build, 10601)
+        versionName = "1.6.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testProguardFiles("proguard-rules.pro")
         buildConfigField("boolean", "STUDENT", "false")

@@ -25,6 +25,7 @@ import app.nastavnik.geom.IRect
 import app.nastavnik.ink.InkPage
 import app.nastavnik.ink.InkView
 import app.nastavnik.ink.NotebookMeta
+import app.nastavnik.ink.NotebookPdfExporter
 import app.nastavnik.ink.NotebookStore
 import app.nastavnik.ink.SavedChatCodec
 import app.nastavnik.ink.PageRenderer
@@ -828,6 +829,15 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             nbs.store.saveMeta(nm)
             meta = nm
         }
+    }
+
+    /** Сбросить несохранённые штрихи и вернуть снимок метаданных и страниц для экспорта конспекта в PDF. */
+    suspend fun preparePdfExport(): Pair<NotebookMeta, List<InkPage>>? {
+        saveJob?.cancel()
+        flushSaveNow()
+        val m = meta ?: return null
+        if (pages.isEmpty()) return null
+        return m to NotebookPdfExporter.snapshotPages(pages)
     }
 
     /** Уходим из тетради: сохранить страницу и обновить превью. Если конспект пустой — удаляем его. */

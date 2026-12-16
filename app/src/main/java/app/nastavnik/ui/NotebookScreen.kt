@@ -283,8 +283,15 @@ fun NotebookScreen(
     val desk = Brand.Desk.toArgb()
     SideEffect { ctl.ink.setTheme(dark, desk) }
 
+    val pdfExporter = if (!BuildConfig.MASS) rememberNotebookPdfExporter() else null
     if (tips) EditorTips { tips = false; context.app.settings.setEditorTipsShown() }
-    if (pagesOpen) PagesOverview(ctl, onAdd = { ctl.addPage(ctl.page?.paper ?: Paper.GRID) }) { pagesOpen = false }
+    if (pagesOpen) {
+        PagesOverview(
+            ctl = ctl,
+            onAdd = { ctl.addPage(ctl.page?.paper ?: Paper.GRID) },
+            onExportPdf = pdfExporter?.let { exp -> ({ exp.exportController(ctl) }) },
+        ) { pagesOpen = false }
+    }
     TextDialog(ctl)
 
     val mentorGaze: Offset? = when {
@@ -329,6 +336,7 @@ fun NotebookScreen(
                 },
                 onTogglePanel = { panel = !panel },
                 onPages = { pagesOpen = true },
+                onExportPdf = pdfExporter?.let { exp -> ({ exp.exportController(ctl) }) },
                 importers = importers,
             )
             val panelSlideState = animateFloatAsState(
@@ -621,6 +629,7 @@ private fun NotebookTopBar(
     onToggleVoice: () -> Unit,
     onTogglePanel: () -> Unit,
     onPages: () -> Unit,
+    onExportPdf: (() -> Unit)? = null,
     importers: Importers,
 ) {
     var renaming by remember { mutableStateOf(false) }
@@ -781,6 +790,12 @@ private fun NotebookTopBar(
                     MenuItem("Фото или PDF как страница", R.drawable.ic_camera) { moreMenu = false; addMenu = true }
                     MenuItem("Все страницы", R.drawable.ic_pages) { moreMenu = false; onPages() }
                     MenuItem("Бумага…", R.drawable.ic_notebook) { moreMenu = false; paperDialog = true }
+                    if (!BuildConfig.MASS && onExportPdf != null) {
+                        MenuItem("Экспорт в PDF", R.drawable.ic_pdf) {
+                            moreMenu = false
+                            onExportPdf()
+                        }
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MenuItem("Контрольная на время…", R.drawable.ic_timer) { moreMenu = false; examDialog = true }
                     MenuItem((if (ctl.autoCheck) "✓ " else "") + "Проверять, когда остановлюсь", R.drawable.ic_eye) { moreMenu = false; ctl.toggleAutoCheck() }

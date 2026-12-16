@@ -102,6 +102,7 @@ fun NotebooksScreen(
         },
     )
 
+    val pdfExporter = rememberNotebookPdfExporter()
     ScreenScaffold(title = if (readOnly) "Конспекты" else "Тетради", onBack = if (showBack) onBack else null) {
         if (readOnly) {
             // Телефон: тетради приходят с планшета — смотреть можно, писать стилусом — там.
@@ -115,7 +116,15 @@ fun NotebooksScreen(
                 return@ScreenScaffold
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items.forEach { m -> NotebookCard(m, onOpen = { onOpen(m.id) }, onChanged = { reload++ }, readOnly = true) }
+                items.forEach { m ->
+                    NotebookCard(
+                        m = m,
+                        onOpen = { onOpen(m.id) },
+                        onChanged = { reload++ },
+                        readOnly = true,
+                        onExportPdf = { pdfExporter.exportMeta(m) },
+                    )
+                }
             }
             return@ScreenScaffold
         }
@@ -215,7 +224,13 @@ fun NotebooksScreen(
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             filtered.forEach { m ->
-                NotebookCard(m, onOpen = { onOpen(m.id) }, onChanged = { reload++ }, existingSubjects = uniqueSubjects)
+                NotebookCard(
+                    m = m,
+                    onOpen = { onOpen(m.id) },
+                    onChanged = { reload++ },
+                    existingSubjects = uniqueSubjects,
+                    onExportPdf = { pdfExporter.exportMeta(m) },
+                )
             }
         }
     }
@@ -280,7 +295,14 @@ internal fun PaperPreview(p: Paper) {
 private val dateFmt = SimpleDateFormat("d MMMM, HH:mm", Locale("ru"))
 
 @Composable
-private fun NotebookCard(m: NotebookMeta, onOpen: () -> Unit, onChanged: () -> Unit, readOnly: Boolean = false, existingSubjects: List<String> = emptyList()) {
+private fun NotebookCard(
+    m: NotebookMeta,
+    onOpen: () -> Unit,
+    onChanged: () -> Unit,
+    readOnly: Boolean = false,
+    existingSubjects: List<String> = emptyList(),
+    onExportPdf: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val nbs = context.app.notebooks
     val scope = rememberCoroutineScope()
@@ -351,9 +373,27 @@ private fun NotebookCard(m: NotebookMeta, onOpen: () -> Unit, onChanged: () -> U
                     Icon(painterResource(R.drawable.ic_more), contentDescription = "Действия с тетрадью", tint = Brand.Ink, modifier = Modifier.size(20.dp))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
+                    if (onExportPdf != null) {
+                        DropdownMenuItem(text = { Text("Экспорт в PDF") }, onClick = { menu = false; onExportPdf() })
+                    }
                     DropdownMenuItem(text = { Text(if (m.subject.isNotBlank()) "Группа: ${m.subject}" else "Добавить в группу…") }, onClick = { menu = false; choosingSubject = true })
                     DropdownMenuItem(text = { Text("Переименовать") }, onClick = { menu = false; renaming = true })
                     DropdownMenuItem(text = { Text("Удалить") }, onClick = { menu = false; confirm = true })
+                }
+            } else if (onExportPdf != null) {
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable { onExportPdf() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_pdf),
+                        contentDescription = "Экспорт в PDF",
+                        tint = Brand.Ink,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         }

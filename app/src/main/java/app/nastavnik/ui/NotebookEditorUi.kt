@@ -866,9 +866,14 @@ fun TextDialog(ctl: NotebookController) {
 
 // ---------------- обзор страниц ----------------
 
-/** Все страницы тетради сеткой: открыть, переставить, скопировать, удалить. */
+/** Все страницы тетради сеткой: открыть, переставить, скопировать, удалить, экспортировать в PDF. */
 @Composable
-fun PagesOverview(ctl: NotebookController, onAdd: () -> Unit, onDismiss: () -> Unit) {
+fun PagesOverview(
+    ctl: NotebookController,
+    onAdd: () -> Unit,
+    onExportPdf: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
     var confirmDelete by remember { mutableStateOf(false) }
     if (confirmDelete) {
         AlertDialog(
@@ -893,6 +898,13 @@ fun PagesOverview(ctl: NotebookController, onAdd: () -> Unit, onDismiss: () -> U
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Страницы", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                if (!BuildConfig.MASS && onExportPdf != null) {
+                    SoftButton("Экспорт в PDF", icon = R.drawable.ic_pdf) {
+                        onDismiss()
+                        onExportPdf()
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
                 SoftButton("Новая", icon = R.drawable.ic_plus) { onAdd(); onDismiss() }
                 Spacer(Modifier.width(8.dp))
                 RoundIconButton(R.drawable.ic_close, "Закрыть", onDismiss)

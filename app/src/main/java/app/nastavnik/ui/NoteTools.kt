@@ -1,6 +1,9 @@
 package app.nastavnik.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.view.ViewGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -29,6 +32,7 @@ import app.nastavnik.notes.CleanNoteParser
 import app.nastavnik.notes.NoteApps
 import app.nastavnik.notes.NoteExport
 import app.nastavnik.notes.NoteStorage
+import app.nastavnik.notes.PdfExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,6 +62,28 @@ suspend fun exportNote(context: Context, e: CleanNoteEntity, format: ExportForma
     file
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** Подготовить PDF-файл чистовика для экспорта: берёт сохранённый PDF или пересобирает его из JSON. */
+suspend fun exportCleanNotePdf(context: Context, e: CleanNoteEntity): File {
+    val parsed = withContext(Dispatchers.IO) { CleanNoteParser.fromStoredJson(e.json) }
+    val dir = withContext(Dispatchers.IO) { File(context.cacheDir, "export").apply { mkdirs() } }
+    val baseName = NoteStorage.sanitize(NoteStorage.plainTitle(parsed.title).ifBlank { "Конспект" }).take(60)
+    val target = File(dir, "$baseName.pdf")
+    val existing = e.pdfPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+    if (existing != null) {
+        withContext(Dispatchers.IO) { existing.copyTo(target, overwrite = true) }
+        return target
+    }
+    val host = context.findActivity()?.findViewById<ViewGroup>(android.R.id.content)
+        ?: throw IllegalStateException("Окно приложения недоступно для генерации PDF.")
+    return PdfExporter(context).export(host, e.json, dir, baseName).pdf
+}
+
 /** Выбор формата: файл сразу уходит в «Поделиться». */
 @Composable
 fun ExportDialog(note: CleanNoteEntity, onDismiss: () -> Unit, onError: (String) -> Unit) {
@@ -69,6 +95,14 @@ fun ExportDialog(note: CleanNoteEntity, onDismiss: () -> Unit, onError: (String)
         title = { Text("Экспорт конспекта") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                RadioRow(false, "PDF", "Готовый документ A4 с формулами и графиками для печати и отправки") {
+                    onDismiss()
+                    scope.launch {
+                        val outcome = runCatching { exportCleanNotePdf(context, note) }
+                            .fold({ NoteApps.shareFile(context, it, NoteApps.MIME_PDF, note.title) }, { NoteApps.Outcome.Failed("Не получилось: ${it.message}") })
+                        (outcome as? NoteApps.Outcome.Failed)?.let { onError(it.message) }
+                    }
+                }
                 ExportFormat.entries.forEach { f ->
                     RadioRow(false, f.label, f.hint) {
                         onDismiss()
