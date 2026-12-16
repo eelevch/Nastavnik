@@ -139,4 +139,21 @@ class CoachPromptTest {
         assertEquals(5, Prompts.effectiveMassGrade(5))
         assertTrue(Prompts.massLearnerPhrase(0).contains("7 класса"))
     }
+
+    @Test
+    fun autoSubjectModeDoesNotForceAlgebraTextbook() {
+        val autoPrompt = CoachPrompt.buildSystemPrompt(
+            learnerPhrase = Prompts.massLearnerPhrase(8),
+            subject = null,
+            grade = 8,
+            programLines = listOf("Учебник: Макарычев"),
+            learnerLines = listOf("Слабая тема: квадратные уравнения"),
+            hasPhoto = true,
+        )
+        assertTrue(autoPrompt.startsWith(Prompts.CHILD_SAFETY))
+        assertTrue(autoPrompt.contains("Автоматически определи школьный предмет"))
+        assertFalse("Auto mode must not inject fixed textbook lines", autoPrompt.contains("Макарычев"))
+        assertFalse("Auto mode must not hardcode a subject title", autoPrompt.contains("по предмету «Алгебра»"))
+        assertTrue(autoPrompt.contains(CoachPrompt.CONDITION_PREFIX))
+    }
 }

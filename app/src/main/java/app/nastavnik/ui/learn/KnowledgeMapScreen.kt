@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.R
+import app.nastavnik.ai.Prompts
 import app.nastavnik.app
 import app.nastavnik.learn.Curriculum
 import app.nastavnik.learn.GapTracer
@@ -50,6 +51,7 @@ import app.nastavnik.ui.mass.MassButtonKind
 import app.nastavnik.ui.mass.MassCard
 import app.nastavnik.ui.mass.MassChip
 import app.nastavnik.ui.mass.MassColors
+import app.nastavnik.ui.mass.MassGroupCard
 import app.nastavnik.ui.mass.MassScaffold
 import app.nastavnik.ui.mass.MassSectionHeader
 import app.nastavnik.ui.mass.MassSheet
@@ -75,12 +77,13 @@ fun KnowledgeMapScreen(
     val context = LocalContext.current
     val host = context.app
     val mc = MassColors.current
-    val grade = remember { host.settings.learnerGrade() }
+    val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
+    val grade = Prompts.effectiveMassGrade(settings.learnerGrade)
     val aiReady by host.settings.aiReady.collectAsStateWithLifecycle()
     val states by remember { host.learning.observeStates() }.collectAsStateWithLifecycle(initialValue = emptyMap())
     val now = remember(states) { System.currentTimeMillis() }
 
-    var showAll by remember { mutableStateOf(grade == 0 || grade == 13) }
+    var showAll by remember(grade) { mutableStateOf(grade == 13) }
     var selectedTopic by remember { mutableStateOf<Topic?>(null) }
 
     val visibleTopics = remember(showAll, grade) {
@@ -164,7 +167,13 @@ fun KnowledgeMapScreen(
             )
         }
 
-        if (grade in 5..12) {
+        if (grade in 1..4) {
+            Text(
+                text = "Показаны базовые темы школьного курса математики (начиная с 5 класса).",
+                style = MaterialTheme.typography.bodySmall,
+                color = mc.inkSoft,
+            )
+        } else if (grade in 5..12) {
             val gradeLabel = if (grade == 12) "Программа вуза" else "$grade класс"
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -189,17 +198,15 @@ fun KnowledgeMapScreen(
                     title = section.title,
                     badge = "${list.size}",
                 )
-                MassCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-                    Column {
-                        list.forEachIndexed { idx, topic ->
-                            if (idx > 0) HorizontalDivider(thickness = 1.dp, color = mc.line)
-                            TopicMapRow(
-                                topic = topic,
-                                state = states[topic.id],
-                                now = now,
-                                onClick = { selectedTopic = topic },
-                            )
-                        }
+                MassGroupCard {
+                    list.forEachIndexed { idx, topic ->
+                        if (idx > 0) HorizontalDivider(thickness = 1.dp, color = mc.line)
+                        TopicMapRow(
+                            topic = topic,
+                            state = states[topic.id],
+                            now = now,
+                            onClick = { selectedTopic = topic },
+                        )
                     }
                 }
             }
@@ -263,9 +270,9 @@ fun KnowledgeMapScreen(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(mc.dangerSoft)
-                        .border(1.dp, mc.danger.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                        .border(1.dp, mc.danger.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -392,7 +399,7 @@ private fun TopicMapRow(
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -12,25 +13,35 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +78,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import app.nastavnik.BuildConfig
 import app.nastavnik.NastavnikApp
 import app.nastavnik.R
 import app.nastavnik.ai.AiException
@@ -73,13 +86,18 @@ import app.nastavnik.ai.AiProvider
 import app.nastavnik.ai.GigaChatClient
 import app.nastavnik.ai.ModelPresets
 import app.nastavnik.app
-import app.nastavnik.ui.MascotIcon
+import app.nastavnik.ui.Brand
+import app.nastavnik.ui.mass.LocalMassPalette
 import app.nastavnik.ui.mass.MassButton
 import app.nastavnik.ui.mass.MassButtonKind
 import app.nastavnik.ui.mass.MassButtonSize
 import app.nastavnik.ui.mass.MassCard
 import app.nastavnik.ui.mass.MassColors
+import app.nastavnik.ui.mass.MassErrorBox
 import app.nastavnik.ui.mass.MassIconButton
+import app.nastavnik.ui.mass.MassMascot
+import app.nastavnik.ui.mass.MassTextField
+import app.nastavnik.ui.mass.MassTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -190,16 +208,17 @@ fun AiConnectBanner(
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(mc.accentSoft),
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(mc.accentSoft)
+                    .border(1.dp, mc.accent.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_sparkle),
                     contentDescription = null,
                     tint = mc.accentText,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -214,6 +233,10 @@ fun AiConnectBanner(
                     color = mc.inkSoft,
                 )
             }
+        }
+
+        errorText?.let { err ->
+            MassErrorBox(message = err)
         }
 
         Row(
@@ -441,16 +464,18 @@ fun SberStudioConnectDialog(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val mc = MassColors.current
-    val latestOnKeyDetected by rememberUpdatedState(onKeyDetected)
-    val latestOnFinishedSuccess by rememberUpdatedState(onFinishedSuccess)
-
+    val isDark = LocalMassPalette.current?.dark ?: Brand.dark
     var loadProgress by remember { mutableIntStateOf(0) }
     var currentUrl by remember { mutableStateOf(GigaChatClient.STUDIO_URL) }
     var stage by remember { mutableStateOf("login") }
     var localHint by remember { mutableStateOf<String?>(null) }
+    var webLoadError by remember { mutableStateOf<String?>(null) }
+    var manualKeyDraft by remember { mutableStateOf("") }
     var lastAutoSubmittedKey by remember { mutableStateOf("") }
     var menuOpen by remember { mutableStateOf(false) }
+
+    val latestOnKeyDetected by rememberUpdatedState(onKeyDetected)
+    val latestOnFinishedSuccess by rememberUpdatedState(onFinishedSuccess)
 
     val clipboardManager = remember(context) {
         context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -512,6 +537,9 @@ fun SberStudioConnectDialog(
             onCopiedInJs = { copied ->
                 mainHandler.post { tryAutoPickup(copied) }
             },
+            onLoadError = { msg ->
+                mainHandler.post { webLoadError = msg }
+            },
         ).also { it.loadUrl(GigaChatClient.STUDIO_URL) }
     }
 
@@ -545,63 +573,266 @@ fun SberStudioConnectDialog(
         onDismissRequest = { if (!connecting) onDismiss() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
+            decorFitsSystemWindows = true,
         ),
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = mc.bg,
-            contentColor = mc.ink,
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding(),
-                ) {
-                    Row(
+        MassTheme(dark = isDark) {
+            val mc = MassColors.current
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = mc.bg,
+                contentColor = mc.ink,
+            ) {
+                Box(Modifier.fillMaxSize()) {
+                    Column(
                         Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding(),
                     ) {
-                        MassIconButton(
-                            icon = R.drawable.ic_close,
-                            contentDescription = "Закрыть",
-                            onClick = { if (!connecting) onDismiss() },
-                        )
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            StepBar(activeStep = activeStep)
-                            Text(
-                                text = stepHint,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = mc.inkSoft,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Box {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(mc.surface)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             MassIconButton(
-                                icon = R.drawable.ic_more,
-                                contentDescription = "Ещё",
-                                onClick = { menuOpen = true },
+                                icon = R.drawable.ic_close,
+                                contentDescription = "Закрыть",
+                                onClick = { if (!connecting) onDismiss() },
                             )
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Обновить страницу") },
-                                    onClick = {
-                                        menuOpen = false
-                                        webView.reload()
-                                    },
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                StepBar(activeStep = activeStep)
+                                Text(
+                                    text = stepHint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = mc.inkSoft,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Открыть в браузере") },
+                            }
+                            Box {
+                                MassIconButton(
+                                    icon = R.drawable.ic_more,
+                                    contentDescription = "Ещё",
+                                    onClick = { menuOpen = true },
+                                )
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Обновить страницу") },
+                                        onClick = {
+                                            menuOpen = false
+                                            webLoadError = null
+                                            webView.reload()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Открыть в браузере") },
+                                        onClick = {
+                                            menuOpen = false
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GigaChatClient.STUDIO_URL)))
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        if ((loadProgress in 1..99 && webLoadError == null) || connecting) {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = mc.accent,
+                                trackColor = mc.line,
+                            )
+                        } else {
+                            HorizontalDivider(thickness = 1.dp, color = mc.line)
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .clipToBounds(),
+                        ) {
+                            if (webLoadError == null) {
+                                AndroidView(
+                                    factory = {
+                                        webView.apply {
+                                            layoutParams = ViewGroup.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                if (loadProgress < 45) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(mc.bg),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier.padding(24.dp),
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(28.dp),
+                                                strokeWidth = 2.5.dp,
+                                                color = mc.accent,
+                                                trackColor = mc.line,
+                                            )
+                                            Text(
+                                                text = "Открываю вход по Сбер ID…",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = mc.ink,
+                                            )
+                                            Text(
+                                                text = "Если страница грузится дольше пары секунд, можно войти в обычном браузере — ключ подхватится сам.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = mc.inkSoft,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                            MassButton(
+                                                text = "Открыть в браузере",
+                                                kind = MassButtonKind.Outline,
+                                                size = MassButtonSize.Medium,
+                                                icon = R.drawable.ic_open,
+                                                onClick = {
+                                                    runCatching {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GigaChatClient.STUDIO_URL)))
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    MassCard(contentPadding = PaddingValues(16.dp)) {
+                                        Text(
+                                            text = "Открой Sber Studio в своём браузере",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = mc.ink,
+                                        )
+                                        Text(
+                                            text = webLoadError!! + "\n\nВойди по Сбер ID в обычном браузере (Яндекс, Chrome или Салют) и скопируй ключ GigaChat API — «Наставник» подхватит его автоматически при возврате.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = mc.inkSoft,
+                                        )
+                                        MassButton(
+                                            text = "Открыть Sber Studio в браузере",
+                                            kind = MassButtonKind.Primary,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            icon = R.drawable.ic_open,
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GigaChatClient.STUDIO_URL)))
+                                                }
+                                            },
+                                        )
+                                        MassButton(
+                                            text = "Попробовать снова здесь",
+                                            kind = MassButtonKind.Outline,
+                                            size = MassButtonSize.Medium,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            onClick = {
+                                                webLoadError = null
+                                                webView.loadUrl(GigaChatClient.STUDIO_URL)
+                                            },
+                                        )
+                                    }
+
+                                    MassCard(contentPadding = PaddingValues(16.dp)) {
+                                        Text(
+                                            text = "Или вставь ключ Authorization Key вручную",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = mc.ink,
+                                        )
+                                        MassTextField(
+                                            value = manualKeyDraft,
+                                            onValueChange = { manualKeyDraft = it },
+                                            placeholder = "Вставь скопированный ключ GigaChat…",
+                                            onClear = if (manualKeyDraft.isNotEmpty()) ({ manualKeyDraft = "" }) else null,
+                                        )
+                                        MassButton(
+                                            text = "Подключить ключ",
+                                            enabled = manualKeyDraft.trim().length >= 20 && !connecting,
+                                            kind = MassButtonKind.Secondary,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            onClick = {
+                                                val norm = GigaChatClient.normalizeBasicKey(manualKeyDraft)
+                                                if (norm.isNotBlank()) {
+                                                    localHint = null
+                                                    wipeSberWebSession()
+                                                    latestOnKeyDetected(norm)
+                                                }
+                                            },
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = mc.line)
+
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(mc.surface)
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            errorText?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = mc.danger, textAlign = TextAlign.Center)
+                            }
+                            localHint?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = mc.warning, textAlign = TextAlign.Center)
+                            }
+                            if (connecting) {
+                                Text(
+                                    text = "Ключ найден — подключаю Сбер GigaChat…",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = mc.success,
+                                )
+                            } else {
+                                MassButton(
+                                    text = "Ключ уже скопирован? Вставить из буфера",
+                                    kind = MassButtonKind.Text,
+                                    size = MassButtonSize.Medium,
                                     onClick = {
-                                        menuOpen = false
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GigaChatClient.STUDIO_URL)))
+                                        val clipText = readPrimaryClipText(clipboardManager).orEmpty().trim()
+                                        val strict = GigaChatClient.extractStrictAuthKey(clipText)
+                                        val fallback = GigaChatClient.normalizeBasicKey(clipText)
+                                        when {
+                                            strict != null -> {
+                                                localHint = null
+                                                wipeSberWebSession()
+                                                clearPrimaryClipSafe(clipboardManager)
+                                                latestOnKeyDetected(strict)
+                                            }
+                                            fallback.length >= 40 && !fallback.contains(' ') && !fallback.startsWith("http") -> {
+                                                localHint = null
+                                                wipeSberWebSession()
+                                                clearPrimaryClipSafe(clipboardManager)
+                                                latestOnKeyDetected(fallback)
+                                            }
+                                            else -> {
+                                                localHint = "В буфере пока нет ключа. Нажми «Получить ключ» в настройках API — он подхватится сам."
+                                            }
                                         }
                                     },
                                 )
@@ -609,101 +840,34 @@ fun SberStudioConnectDialog(
                         }
                     }
 
-                    if (loadProgress in 1..99 || connecting) {
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = mc.accent,
-                            trackColor = mc.line,
-                        )
-                    } else {
-                        HorizontalDivider(thickness = 1.dp, color = mc.line)
-                    }
-
-                    AndroidView(
-                        factory = { webView },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                    )
-
-                    HorizontalDivider(thickness = 1.dp, color = mc.line)
-
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(mc.surface)
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        errorText?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = mc.danger, textAlign = TextAlign.Center)
-                        }
-                        localHint?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = mc.warning, textAlign = TextAlign.Center)
-                        }
-                        if (connecting) {
-                            Text(
-                                text = "Ключ найден — подключаю Сбер GigaChat…",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = mc.success,
-                            )
-                        } else {
-                            MassButton(
-                                text = "Ключ уже скопирован? Вставить из буфера",
-                                kind = MassButtonKind.Text,
-                                size = MassButtonSize.Medium,
-                                onClick = {
-                                    val clipText = readPrimaryClipText(clipboardManager).orEmpty().trim()
-                                    val strict = GigaChatClient.extractStrictAuthKey(clipText)
-                                    val fallback = GigaChatClient.normalizeBasicKey(clipText)
-                                    when {
-                                        strict != null -> {
-                                            localHint = null
-                                            wipeSberWebSession()
-                                            clearPrimaryClipSafe(clipboardManager)
-                                            latestOnKeyDetected(strict)
-                                        }
-                                        fallback.length >= 40 && !fallback.contains(' ') && !fallback.startsWith("http") -> {
-                                            localHint = null
-                                            wipeSberWebSession()
-                                            clearPrimaryClipSafe(clipboardManager)
-                                            latestOnKeyDetected(fallback)
-                                        }
-                                        else -> {
-                                            localHint = "В буфере пока нет ключа. Нажми «Получить ключ» в настройках API — он подхватится сам."
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-
-                if (connectedSuccess) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(mc.bg.copy(alpha = 0.96f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.padding(32.dp),
+                    if (connectedSuccess) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(mc.bg.copy(alpha = 0.96f)),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            MascotIcon(sizeDp = 80.dp)
-                            Text(
-                                text = "Готово, ИИ подключён",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = mc.success,
-                            )
-                            Text(
-                                text = "Сбер GigaChat работает напрямую без VPN",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = mc.inkSoft,
-                                textAlign = TextAlign.Center,
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = Modifier.padding(32.dp),
+                            ) {
+                                MassMascot(
+                                    sizeDp = 80.dp,
+                                    mascotColorId = context.app.settings.mascotColor(),
+                                )
+                                Text(
+                                    text = "Готово, ИИ подключён",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = mc.success,
+                                )
+                                Text(
+                                    text = "Сбер GigaChat работает напрямую без VPN",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = mc.inkSoft,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
                         }
                     }
                 }
@@ -719,7 +883,7 @@ private fun StepBar(activeStep: Int) {
     val mc = MassColors.current
     val steps = listOf(1 to "Вход", 2 to "Проект", 3 to "Ключ")
     Row(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         steps.forEach { (num, label) ->
@@ -741,11 +905,11 @@ private fun StepBar(activeStep: Int) {
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(18.dp)
+                        .size(16.dp)
                         .clip(CircleShape)
                         .background(dotBg),
                     contentAlignment = Alignment.Center,
@@ -786,9 +950,29 @@ private fun clearPrimaryClipSafe(cm: ClipboardManager?) {
 
 private fun wipeSberWebSession() {
     runCatching {
-        CookieManager.getInstance().removeAllCookies(null)
-        CookieManager.getInstance().flush()
-        WebStorage.getInstance().deleteAllData()
+        val cm = CookieManager.getInstance()
+        if (BuildConfig.MASS) {
+            cm.removeAllCookies(null)
+            cm.flush()
+            WebStorage.getInstance().deleteAllData()
+        } else {
+            // В Сириусе очищаем только cookies доменов Сбера, чтобы не затронуть другие WebView-сессии.
+            listOf(
+                "https://developers.sber.ru",
+                "https://id.sber.ru",
+                "https://online.sberbank.ru",
+                "https://giga.chat",
+            ).forEach { origin ->
+                val raw = cm.getCookie(origin).orEmpty()
+                raw.split(';').forEach { part ->
+                    val name = part.substringBefore('=').trim()
+                    if (name.isNotEmpty()) {
+                        cm.setCookie(origin, "$name=; Max-Age=0; Path=/")
+                    }
+                }
+            }
+            cm.flush()
+        }
     }
 }
 
@@ -808,6 +992,7 @@ private fun createHardenedSberWebView(
     onProgress: (Int) -> Unit,
     onStageChange: (String) -> Unit,
     onCopiedInJs: (String) -> Unit,
+    onLoadError: (String) -> Unit = {},
 ): WebView = WebView(context).apply {
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
@@ -900,6 +1085,18 @@ private fun createHardenedSberWebView(
                 view.evaluateJavascript(SBER_AUTO_HOOK_JS, null)
             }
             CookieManager.getInstance().flush()
+        }
+
+        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+            if (request?.isForMainFrame == true) {
+                onLoadError("Встроенному окну не удалось загрузить страницу Sber Studio (нет сети или сервер недоступен).")
+            }
+        }
+
+        override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+            // Строго отклоняем недоверенный TLS-сертификат (никаких handler.proceed()!) и предлагаем внешний браузер с сертификатом Минцифры.
+            handler?.cancel()
+            onLoadError("На этом устройстве встроенный Android WebView не доверяет сертификату Минцифры для сайтов Сбера.")
         }
     }
 }

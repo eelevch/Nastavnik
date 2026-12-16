@@ -206,11 +206,14 @@ class CleanSession(private val app: NastavnikApp, private val scope: CoroutineSc
                 // Карточки из конспекта сразу попадают в «Повторение» во всех редакциях.
                 runCatching { app.study.addCards(noteId, s.note) }
                 app.study.record(Progress.KIND_CLEAN, NoteStorage.plainTitle(s.note.title))
-                val send = NoteApps.sendPdf(app, result.pdf, NoteStorage.plainTitle(s.note.title), settings.sendTarget)
-                val sendMessage = when (send) {
-                    is NoteApps.Outcome.Direct -> "Открываю «${send.label}» — подтверди импорт PDF."
-                    NoteApps.Outcome.Chooser -> "Выбери, куда отправить конспект (приложение для записей не выбрано)."
-                    is NoteApps.Outcome.Failed -> send.message
+                val sendMessage = if (BuildConfig.MASS) {
+                    ""
+                } else {
+                    when (val send = NoteApps.sendPdf(app, result.pdf, NoteStorage.plainTitle(s.note.title), settings.sendTarget)) {
+                        is NoteApps.Outcome.Direct -> "Открываю «${send.label}» — подтверди импорт PDF."
+                        NoteApps.Outcome.Chooser -> "Выбери, куда отправить конспект (приложение для записей не выбрано)."
+                        is NoteApps.Outcome.Failed -> send.message
+                    }
                 }
                 val where = published.publicPath?.let { "Сохранено: $it" } ?: (published.error ?: "")
                 _state.value = CleanState.Saved(

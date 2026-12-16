@@ -63,9 +63,9 @@ private fun PolygonCanvas(fig: Figure.Polygon, modifier: Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .height(210.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(bg)
-            .border(1.dp, line, RoundedCornerShape(16.dp)),
+            .border(1.dp, line, RoundedCornerShape(12.dp)),
     ) {
         if (fig.points.size < 3) return@Canvas
         val pad = 42.dp.toPx()
@@ -145,8 +145,10 @@ private fun PolygonCanvas(fig: Figure.Polygon, modifier: Modifier) {
             val label = fig.vertexLabels.getOrNull(i).orEmpty()
             if (label.isNotBlank()) {
                 val dir = unit(Offset(p.x - cx, p.y - cy))
-                val lx = (p.x + dir.x * vOffset).coerceIn(28f, size.width - 28f)
-                val ly = (p.y + dir.y * vOffset + 5.dp.toPx()).coerceIn(18f, size.height - 8f)
+                val halfW = (vertexPaint.measureText(label) / 2f + 6.dp.toPx()).coerceAtMost(size.width / 2f)
+                val minY = (vertexPaint.textSize + 4.dp.toPx()).coerceAtMost(size.height / 2f)
+                val lx = (p.x + dir.x * vOffset).coerceIn(halfW, (size.width - halfW).coerceAtLeast(halfW))
+                val ly = (p.y + dir.y * vOffset + 5.dp.toPx()).coerceIn(minY, (size.height - 6.dp.toPx()).coerceAtLeast(minY))
                 drawContext.canvas.nativeCanvas.drawText(label, lx, ly, vertexPaint)
             }
         }
@@ -164,8 +166,10 @@ private fun PolygonCanvas(fig: Figure.Polygon, modifier: Modifier) {
             if (normal.x * toCenter.x + normal.y * toCenter.y > 0f) {
                 normal = Offset(-normal.x, -normal.y)
             }
-            val lx = (mid.x + normal.x * sOffset).coerceIn(20f, size.width - 20f)
-            val ly = (mid.y + normal.y * sOffset + 4.dp.toPx()).coerceIn(16f, size.height - 8f)
+            val halfW = (sidePaint.measureText(label) / 2f + 6.dp.toPx()).coerceAtMost(size.width / 2f)
+            val minY = (sidePaint.textSize + 4.dp.toPx()).coerceAtMost(size.height / 2f)
+            val lx = (mid.x + normal.x * sOffset).coerceIn(halfW, (size.width - halfW).coerceAtLeast(halfW))
+            val ly = (mid.y + normal.y * sOffset + 4.dp.toPx()).coerceIn(minY, (size.height - 6.dp.toPx()).coerceAtLeast(minY))
             drawContext.canvas.nativeCanvas.drawText(label, lx, ly, sidePaint)
         }
     }
@@ -185,9 +189,9 @@ private fun FunctionPlotCanvas(plot: Figure.FunctionPlot, modifier: Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .height(220.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(bg)
-            .border(1.dp, line, RoundedCornerShape(16.dp)),
+            .border(1.dp, line, RoundedCornerShape(12.dp)),
     ) {
         val pad = 26.dp.toPx()
         val xMin = plot.xMin

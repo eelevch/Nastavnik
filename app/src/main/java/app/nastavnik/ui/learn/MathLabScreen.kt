@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
@@ -242,9 +243,9 @@ private fun ParabolaCanvas(a: Float, b: Float, c: Float, d: Float, x0: Float, y0
         Modifier
             .fillMaxWidth()
             .height(248.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(bg)
-            .border(1.dp, line, RoundedCornerShape(14.dp)),
+            .border(1.dp, line, RoundedCornerShape(12.dp)),
     ) {
         val pad = 20.dp.toPx()
         val xMin = -6f
@@ -284,9 +285,9 @@ private fun ParabolaCanvas(a: Float, b: Float, c: Float, d: Float, x0: Float, y0
         for (i in 0..steps) {
             val x = xMin + (xMax - xMin) * i / steps
             val y = a * x * x + b * x + c
-            if (y in (yMin - 3f)..(yMax + 3f)) {
+            if (y in (yMin - 12f)..(yMax + 12f)) {
                 val px = sx(x)
-                val py = sy(y.coerceIn(yMin - 1f, yMax + 1f))
+                val py = sy(y)
                 if (!penDown) {
                     path.moveTo(px, py)
                     penDown = true
@@ -297,7 +298,9 @@ private fun ParabolaCanvas(a: Float, b: Float, c: Float, d: Float, x0: Float, y0
                 penDown = false
             }
         }
-        drawPath(path, color = accent, style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        clipRect(left = pad, top = pad, right = pad + w, bottom = pad + h) {
+            drawPath(path, color = accent, style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
 
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink.toArgb()
@@ -366,9 +369,9 @@ private fun LineLabContent(onPractice: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .height(236.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(bg)
-                .border(1.dp, line, RoundedCornerShape(14.dp)),
+                .border(1.dp, line, RoundedCornerShape(12.dp)),
         ) {
             val pad = 20.dp.toPx()
             val minV = -6f
@@ -516,9 +519,9 @@ private fun TriangleLabContent(
             Modifier
                 .fillMaxWidth()
                 .height(220.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(bg)
-                .border(1.dp, line, RoundedCornerShape(14.dp)),
+                .border(1.dp, line, RoundedCornerShape(12.dp)),
         ) {
             val pad = 38.dp.toPx()
             val availW = (size.width - 2 * pad).coerceAtLeast(30f)
@@ -633,7 +636,7 @@ private fun ExpLogLabContent(onPractice: () -> Unit) {
             bases.forEach { bOpt ->
                 val sel = abs(base - bOpt) < 0.05f
                 MassChip(
-                    text = "a = ${fmtNum(bOpt)}",
+                    text = fmtNum(bOpt),
                     selected = sel,
                     modifier = Modifier.weight(1f),
                     onClick = { base = bOpt },
@@ -652,9 +655,9 @@ private fun ExpLogLabContent(onPractice: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .height(236.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(bg)
-                .border(1.dp, line, RoundedCornerShape(14.dp)),
+                .border(1.dp, line, RoundedCornerShape(12.dp)),
         ) {
             val pad = 20.dp.toPx()
             val minV = -3f
@@ -685,11 +688,10 @@ private fun ExpLogLabContent(onPractice: () -> Unit) {
             for (i in 0..140) {
                 val x = minV + (maxV - minV) * i / 140f
                 val y = base.toDouble().pow(x.toDouble()).toFloat()
-                if (y in minV..maxV) {
+                if (y in (minV - 8f)..(maxV + 8f)) {
                     if (!expStarted) { expPath.moveTo(sx(x), sy(y)); expStarted = true } else expPath.lineTo(sx(x), sy(y))
                 } else expStarted = false
             }
-            drawPath(expPath, accent, style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
 
             val logPath = Path()
             var logStarted = false
@@ -697,11 +699,14 @@ private fun ExpLogLabContent(onPractice: () -> Unit) {
             for (i in 1..140) {
                 val x = 0.04f + (maxV - 0.04f) * i / 140f
                 val y = (ln(x.toDouble()) / lnBase).toFloat()
-                if (y in minV..maxV) {
+                if (y in (minV - 8f)..(maxV + 8f)) {
                     if (!logStarted) { logPath.moveTo(sx(x), sy(y)); logStarted = true } else logPath.lineTo(sx(x), sy(y))
                 } else logStarted = false
             }
-            drawPath(logPath, ok, style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
+            clipRect(left = pad, top = pad, right = pad + w, bottom = pad + h) {
+                drawPath(expPath, accent, style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(logPath, ok, style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
+            }
 
             if (xVal in minV..maxV && yExp in minV..maxV) {
                 val p1 = Offset(sx(xVal), sy(yExp))
@@ -776,9 +781,9 @@ private fun LabInfoBox(title: String, body: String) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(mc.surfaceAlt)
-            .border(1.dp, mc.line, RoundedCornerShape(14.dp))
+            .border(1.dp, mc.line, RoundedCornerShape(12.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -795,25 +800,26 @@ private fun LabChallengeBox(done: Boolean, prompt: String, doneText: String) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(bg)
-            .border(1.dp, fg.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+            .border(1.dp, fg.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
             Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(fg),
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(mc.surface)
+                .border(1.dp, fg.copy(alpha = 0.32f), RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painterResource(if (done) R.drawable.ic_check else R.drawable.ic_bulb),
                 contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(16.dp),
+                tint = fg,
+                modifier = Modifier.size(15.dp),
             )
         }
         Text(
@@ -897,9 +903,9 @@ fun TheoryBottomSheet(
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(mc.dangerSoft)
-                .border(1.dp, mc.danger.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                .border(1.dp, mc.danger.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {

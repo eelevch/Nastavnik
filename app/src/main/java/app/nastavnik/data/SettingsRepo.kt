@@ -321,7 +321,7 @@ class SettingsRepo(private val context: Context) {
     // Тетради: последний цвет ручки, письмо пальцем, автопроверка.
     fun penColor(): Int = prefs.getInt(K_PEN_COLOR, 0xFF1F4FD1.toInt())
     fun setPenColor(c: Int) = prefs.edit { putInt(K_PEN_COLOR, c) }
-    fun fingerDraws(): Boolean = prefs.getBoolean(K_FINGER, false)
+    fun fingerDraws(): Boolean = prefs.getBoolean(K_FINGER, BuildConfig.MASS)
     fun setFingerDraws(on: Boolean) = prefs.edit { putBoolean(K_FINGER, on) }
     /** Тема: SYSTEM / LIGHT / DARK. */
     fun themeMode(): String = prefs.getString(K_THEME, if (BuildConfig.MASS) "SYSTEM" else "LIGHT").orEmpty()

@@ -134,9 +134,9 @@ private sealed interface TaskVerdict {
 
 /** Нижний ряд встроенной математической клавиатуры под тип ответа задачи. */
 internal fun keypadLastRow(answer: Answer): List<String> = when (answer) {
-    is Answer.Num, is Answer.Approx -> listOf(",", "0", "C")
+    is Answer.Num, is Answer.Approx, is Answer.ExprAns -> listOf(",", "0", "C")
     is Answer.NumSet -> listOf(",", "0", ";", "∅")
-    is Answer.Point, is Answer.ExprAns -> listOf(",", "0", ";", "C")
+    is Answer.Point -> listOf(",", "0", ";", "C")
 }
 
 /**
@@ -536,7 +536,7 @@ fun PracticeScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     MassSkeleton(height = 24.dp, cornerRadius = 8.dp)
-                    MassSkeleton(height = 96.dp, cornerRadius = 16.dp)
+                    MassSkeleton(height = 96.dp, cornerRadius = 12.dp)
                 }
             }
             loadError != null -> {
@@ -660,9 +660,7 @@ fun PracticeScreen(
 
                     MathText(
                         text = task.statement,
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = 22.sp,
-                            lineHeight = 32.sp,
+                        style = MaterialTheme.typography.headlineMedium.copy(
                             fontWeight = FontWeight.Medium,
                         ),
                         color = mc.ink,
@@ -811,7 +809,7 @@ private fun AnswerDisplay(
     error: String?,
 ) {
     val mc = MassColors.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(10.dp)
     val borderColor = if (error != null) mc.danger else mc.lineStrong
     val borderWidth = if (error != null) 1.5.dp else 1.dp
 
@@ -877,32 +875,37 @@ private fun MathKeypad(
 ) {
     val mc = MassColors.current
     val haptics = LocalHapticFeedback.current
+    val isExpr = answer is Answer.ExprAns
+    val keyHeight = if (isExpr) 42.dp else 46.dp
     val rows = remember(answer) {
-        listOf(
-            listOf("7", "8", "9", "⌫"),
-            listOf("4", "5", "6", "/"),
-            listOf("1", "2", "3", "−"),
-            keypadLastRow(answer),
-        )
+        buildList {
+            if (isExpr) {
+                add(listOf("x", "+", "·", "^", "(", ")"))
+            }
+            add(listOf("7", "8", "9", "⌫"))
+            add(listOf("4", "5", "6", "/"))
+            add(listOf("1", "2", "3", "−"))
+            add(keypadLastRow(answer))
+        }
     }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         rows.forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 row.forEach { key ->
                     val weight = if (row.size == 3 && key == "0") 2f else 1f
                     val desc = keyContentDescription(key)
-                    val shape = RoundedCornerShape(14.dp)
+                    val shape = RoundedCornerShape(10.dp)
                     Box(
                         modifier = Modifier
                             .weight(weight)
-                            .height(50.dp)
+                            .height(keyHeight)
                             .clip(shape)
                             .background(mc.surfaceAlt)
                             .border(1.dp, mc.line, shape)
@@ -946,6 +949,11 @@ private fun keyContentDescription(key: String): String = when (key) {
     "⌫" -> "стереть"
     "/" -> "дробь"
     "−" -> "минус"
+    "+" -> "плюс"
+    "·" -> "умножить"
+    "^" -> "степень"
+    "(" -> "открыть скобку"
+    ")" -> "закрыть скобку"
     "," -> "запятая"
     ";" -> "разделитель"
     "∅" -> "нет корней"
@@ -1027,30 +1035,32 @@ private fun VerdictPanel(
         modifier = Modifier
             .widthIn(max = 720.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
             .background(mc.surface)
-            .border(1.dp, mc.line, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .border(1.dp, mc.line, RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 18.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(badgeBg)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .border(1.dp, meaningColor.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
                 Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(meaningColor),
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(mc.surface)
+                    .border(1.dp, meaningColor.copy(alpha = 0.32f), RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(painterResource(iconRes), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(painterResource(iconRes), contentDescription = null, tint = meaningColor, modifier = Modifier.size(16.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (showFoundLabel) {
@@ -1278,10 +1288,10 @@ private fun SessionSummaryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Box(
-                                    Modifier.size(34.dp).clip(CircleShape).background(mc.dangerSoft),
+                                    Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(mc.dangerSoft),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(painterResource(R.drawable.ic_bulb), contentDescription = null, tint = mc.danger, modifier = Modifier.size(18.dp))
+                                    Icon(painterResource(R.drawable.ic_bulb), contentDescription = null, tint = mc.danger, modifier = Modifier.size(16.dp))
                                 }
                                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = mc.ink)
                                 Text("${count}×", style = MaterialTheme.typography.labelLarge, color = mc.danger)
@@ -1366,9 +1376,9 @@ private fun GuidedStepsCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(mc.warningSoft)
-            .border(1.dp, mc.warning.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+            .border(1.dp, mc.warning.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

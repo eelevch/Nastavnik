@@ -30,6 +30,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -78,6 +80,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import app.nastavnik.BuildConfig
+import app.nastavnik.ui.mass.MassButton
+import app.nastavnik.ui.mass.MassButtonKind
+import app.nastavnik.ui.mass.MassColors
 import androidx.compose.ui.window.DialogProperties
 import app.nastavnik.R
 import app.nastavnik.ink.EditTool
@@ -901,8 +907,16 @@ fun PagesOverview(ctl: NotebookController, onAdd: () -> Unit, onDismiss: () -> U
                     PageThumb(ctl, p, i, selected = i == ctl.index) { ctl.showPage(i); onDismiss() }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Страница ${ctl.index + 1}:", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 4.dp))
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Страница ${ctl.index + 1}:",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.align(Alignment.CenterVertically).padding(end = 4.dp),
+                )
                 SoftButton("Раньше", icon = R.drawable.ic_chevron_left) { ctl.movePage(ctl.index, ctl.index - 1) }
                 SoftButton("Позже", icon = R.drawable.ic_chevron) { ctl.movePage(ctl.index, ctl.index + 1) }
                 SoftButton("Копия", icon = R.drawable.ic_duplicate) { ctl.duplicatePage() }
@@ -946,6 +960,35 @@ private fun PageThumb(ctl: NotebookController, p: InkPage, i: Int, selected: Boo
 /** Один раз: как пользоваться листом. Коротко, с картинками-значками. */
 @Composable
 fun EditorTips(onDone: () -> Unit) {
+    if (BuildConfig.MASS) {
+        val mc = MassColors.current
+        val shape = RoundedCornerShape(12.dp)
+        Dialog(onDismissRequest = onDone) {
+            Column(
+                Modifier
+                    .widthIn(max = 440.dp)
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(mc.surface)
+                    .border(1.dp, mc.line, shape)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text("Как устроен лист", style = MaterialTheme.typography.titleLarge, color = mc.ink)
+                MassTip(R.drawable.ic_pen, "Пиши пальцем или стилусом", "Двумя пальцами двигай и приближай страницу.")
+                MassTip(R.drawable.ic_shapes, "Нарисуй фигуру и задержи", "Линия, треугольник, прямоугольник или круг станут ровными.")
+                MassTip(R.drawable.ic_lasso, "Лассо", "Обведи записи, чтобы подвинуть, перекрасить или удалить.")
+                MassTip(R.drawable.ic_sparkle, "Наставник на листе", "Нажми на круглого маскота в углу, чтобы разобрать написанное.")
+                MassButton(
+                    text = "Понятно",
+                    onClick = onDone,
+                    modifier = Modifier.fillMaxWidth(),
+                    kind = MassButtonKind.Primary,
+                )
+            }
+        }
+        return
+    }
     Dialog(onDismissRequest = onDone) {
         Column(
             Modifier
@@ -961,6 +1004,27 @@ fun EditorTips(onDone: () -> Unit) {
             Tip(R.drawable.ic_undo, "Коснись двумя пальцами", "Отменить последнее. Двойное касание одним — увеличить.")
             Tip(R.drawable.ic_lasso, "Лассо", "Обведи записи — двигай, копируй, перекрашивай, удаляй.")
             InkButton("Понятно", Modifier.fillMaxWidth(), onClick = onDone)
+        }
+    }
+}
+
+@Composable
+private fun MassTip(icon: Int, title: String, text: String) {
+    val mc = MassColors.current
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(mc.surfaceAlt)
+                .border(1.dp, mc.line, RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(icon), contentDescription = null, tint = mc.inkSoft, modifier = Modifier.size(17.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = mc.ink)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = mc.inkSoft)
         }
     }
 }

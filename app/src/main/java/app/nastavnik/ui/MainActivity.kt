@@ -38,6 +38,7 @@ import app.nastavnik.ui.mass.MassTab
 import app.nastavnik.ui.mass.MassTheme
 import app.nastavnik.ui.mass.SubjectScreen
 import app.nastavnik.ui.mass.TextbookPickerScreen
+import app.nastavnik.ui.mass.stageCoachAttachment
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -179,8 +180,13 @@ class MainActivity : ComponentActivity() {
             val tablet = remember(st.deviceRole) { app.isTablet() }
             NastavnikTheme(appearance) {
                 if (BuildConfig.MASS) {
+                    val massDark = when (st.themeMode) {
+                        "DARK" -> true
+                        "LIGHT" -> false
+                        else -> isSystemInDarkTheme()
+                    }
                     if (importing) {
-                        ImportingScreen()
+                        ImportingScreen(dark = massDark, textScale = st.textScale)
                         return@NastavnikTheme
                     }
                     MassRoot(
@@ -455,6 +461,8 @@ class MainActivity : ComponentActivity() {
                                     go(SCREEN_COACH)
                                 },
                                 openCoachConversation = { go(SCREEN_COACH) },
+                                openPractice = { go(SCREEN_PRACTICE) },
+                                openLab = { go(SCREEN_LAB) },
                                 openReview = { go(SCREEN_REVIEW) },
                                 openMap = { go(SCREEN_MAP) },
                                 openCoachHistory = { go(SCREEN_HISTORY) },
@@ -518,6 +526,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun importShared(uris: List<Uri>, type: String) {
+        if (BuildConfig.MASS && !type.contains("pdf") && uris.size == 1) {
+            // Одиночный снимок из «Поделиться» в массовой версии сразу передаём Наставнику для разбора задания.
+            importing = true
+            lifecycleScope.launch {
+                val staged = stageCoachAttachment(this@MainActivity, uris.first())
+                importing = false
+                if (staged != null) {
+                    fromOverlay = false
+                    mutateMassStack { push(MassRoute.Coach(photoUri = staged.toString())) }
+                } else {
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        "Не удалось прочитать переданный снимок",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+            return
+        }
         importing = true
         lifecycleScope.launch {
             val meta = runCatching {
@@ -533,6 +560,12 @@ class MainActivity : ComponentActivity() {
                     notebookId = meta.id
                     screen = if (app.isTablet()) SCREEN_NOTEBOOK else SCREEN_VIEWER
                 }
+            } else if (BuildConfig.MASS) {
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    "Не удалось импортировать файл в тетрадь",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
             }
         }
     }
@@ -673,7 +706,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // Ушли из приложения — отправляем сделанное на другие устройства.
-        app.sync.soon(300)
+        if (!BuildConfig.MASS) app.sync.soon(300)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -831,9 +864,9 @@ class MainActivity : ComponentActivity() {
 
 /** Пока из присланных фото или PDF готовятся страницы. */
 @Composable
-private fun ImportingScreen() {
+private fun ImportingScreen(dark: Boolean = false, textScale: Float = 1f) {
     if (BuildConfig.MASS) {
-        MassTheme {
+        MassTheme(dark = dark, textScale = textScale) {
             val mc = MassColors.current
             Box(Modifier.fillMaxSize().background(mc.bg), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {

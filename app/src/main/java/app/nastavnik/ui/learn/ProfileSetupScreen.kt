@@ -79,6 +79,7 @@ import app.nastavnik.ui.mass.MassButtonSize
 import app.nastavnik.ui.mass.MassCard
 import app.nastavnik.ui.mass.MassColors
 import app.nastavnik.ui.mass.MassIconButton
+import app.nastavnik.ui.mass.MassMascot
 import app.nastavnik.ui.mass.MassSectionHeader
 import app.nastavnik.ui.mass.MassSheet
 import app.nastavnik.ui.mass.TextbookCover
@@ -87,17 +88,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private enum class SetupStep { PROFILE, SHELF, DIAGNOSTIC, RESULT }
+private enum class SetupStep { PROFILE, DIAGNOSTIC, RESULT }
 
 /**
- * Быстрый 2-шаговый старт массовой редакции («Тихая полка»):
- * 1) Выбор класса (1–11 + Студент + Для себя);
- * 2) Книжная полка с готовыми обложками ФПУ и возможностью заменить любой учебник.
- * Диагностика запускается отдельно из Настроек (`startDiagnosticDirectly = true`).
+ * Быстрый 1-шаговый старт массовой редакции:
+ * выбор класса или уровня обучения (1–11 классы, Вуз, Для себя) сразу открывает главный экран с Наставником.
+ * Мини-проверка знаний по математике запускается отдельно из Настроек (`startDiagnosticDirectly = true`).
  */
 @Composable
 fun ProfileSetupScreen(
     startDiagnosticDirectly: Boolean = false,
+    onPracticeTopic: ((String) -> Unit)? = null,
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -107,19 +108,15 @@ fun ProfileSetupScreen(
 
     val savedGrade = remember { host.settings.learnerGrade() }
     val savedGoal = remember { host.settings.learnerGoal() }
-    val progState by host.programs.flow.collectAsStateWithLifecycle()
 
     var grade by remember { mutableIntStateOf(savedGrade) }
     var goal by remember { mutableStateOf(savedGoal) }
-    var experimentalAll by remember { mutableStateOf(false) }
     var step by remember { mutableStateOf(if (startDiagnosticDirectly) SetupStep.DIAGNOSTIC else SetupStep.PROFILE) }
     var diagnosticResults by remember { mutableStateOf<List<TopicState>>(emptyList()) }
-    var editingSubject by remember { mutableStateOf<SchoolSubject?>(null) }
 
     BackHandler(enabled = step != SetupStep.PROFILE) {
         when (step) {
-            SetupStep.SHELF -> step = SetupStep.PROFILE
-            SetupStep.DIAGNOSTIC -> if (startDiagnosticDirectly) onDone() else step = SetupStep.SHELF
+            SetupStep.DIAGNOSTIC -> onDone()
             SetupStep.RESULT -> onDone()
             SetupStep.PROFILE -> Unit
         }
@@ -130,8 +127,8 @@ fun ProfileSetupScreen(
         host.settings.setLearnerGrade(g)
         host.settings.setLearnerGoal(goal)
         if (markDone) host.settings.setProfileDone(true)
-        scope.launch(Dispatchers.IO) {
-            host.programs.ensureDefaultsForGrade(g, experimentalAll = experimentalAll)
+        host.appScope.launch(Dispatchers.IO) {
+            host.programs.ensureDefaultsForGrade(g, experimentalAll = false)
         }
     }
 
@@ -148,9 +145,7 @@ fun ProfileSetupScreen(
                     }
                 },
             ),
-            onBack = {
-                if (startDiagnosticDirectly) onDone() else step = SetupStep.SHELF
-            },
+            onBack = onDone,
         )
         return
     }
@@ -165,63 +160,40 @@ fun ProfileSetupScreen(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .widthIn(max = 720.dp)
+                .widthIn(max = 620.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            if (step != SetupStep.RESULT) {
-                Row(
+            if (step == SetupStep.PROFILE) {
+                Spacer(Modifier.height(12.dp))
+                Box(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    if (step == SetupStep.SHELF) {
-                        MassIconButton(
-                            icon = R.drawable.ic_arrow_back,
-                            contentDescription = "Назад",
-                            onClick = { step = SetupStep.PROFILE },
-                        )
-                    } else {
-                        Spacer(Modifier.size(48.dp))
-                    }
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    ) {
-                        val idx = if (step == SetupStep.PROFILE) 0 else 1
-                        for (i in 0..1) {
-                            Box(
-                                Modifier
-                                    .width(if (i == idx) 40.dp else 20.dp)
-                                    .height(5.dp)
-                                    .clip(CircleShape)
-                                    .background(if (i <= idx) mc.accent else mc.lineStrong),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.size(48.dp))
+                    MassMascot(
+                        sizeDp = 82.dp,
+                        mascotColorId = host.settings.mascotColor(),
+                    )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(
-                        text = if (step == SetupStep.PROFILE) "В каком ты классе?" else "Твоя книжная полка",
-                        style = MaterialTheme.typography.displaySmall,
+                        text = "В каком ты классе?",
+                        style = MaterialTheme.typography.headlineMedium,
                         color = mc.ink,
+                        textAlign = TextAlign.Center,
                     )
                     Text(
-                        text = when (step) {
-                            SetupStep.PROFILE -> "Подберу учебники из Федерального перечня, чтобы разбирать задания строго по твоей программе."
-                            SetupStep.SHELF -> if (experimentalAll) {
-                                "Включён режим своей программы — фото конспектов и PDF можно добавлять на странице любого предмета."
-                            } else {
-                                "Нажми на обложку, если в школе занимаетесь по другому автору."
-                            }
-                            else -> ""
-                        },
+                        text = "Подстрою объяснения и учебники ФПУ под твою программу — изменить можно в любой момент.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = mc.inkSoft,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -245,28 +217,28 @@ fun ProfileSetupScreen(
                                     12 -> LearnerGoal.UNI
                                     else -> LearnerGoal.NONE
                                 }
-                                experimentalAll = false
                                 host.settings.setLearnerGrade(g)
                                 host.settings.setLearnerGoal(goal)
-                                scope.launch {
-                                    kotlinx.coroutines.withContext(Dispatchers.IO) {
-                                        host.programs.ensureDefaultsForGrade(g, experimentalAll = false)
-                                    }
-                                    delay(80)
-                                    step = SetupStep.SHELF
+                                host.settings.setProfileDone(true)
+                                host.appScope.launch(Dispatchers.IO) {
+                                    host.programs.ensureDefaultsForGrade(g, experimentalAll = false)
                                 }
+                                onDone()
                             }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                (1..11).toList().chunked(4).forEach { rowGrades ->
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                // Симметричная сетка 3×4: 1–11 классы + Вуз (12)
+                                (1..12).toList().chunked(4).forEach { rowGrades ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         rowGrades.forEach { g ->
                                             val sel = grade == g
                                             val interaction = remember { MutableInteractionSource() }
-                                            val shape = RoundedCornerShape(14.dp)
+                                            val shape = RoundedCornerShape(10.dp)
+                                            val titleText = if (g == 12) "Вуз" else g.toString()
+                                            val subText = if (g == 12) "студент" else "класс"
                                             Column(
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -286,106 +258,27 @@ fun ProfileSetupScreen(
                                                 verticalArrangement = Arrangement.Center,
                                             ) {
                                                 Text(
-                                                    text = g.toString(),
+                                                    text = titleText,
                                                     style = MaterialTheme.typography.titleLarge,
                                                     color = if (sel) mc.accentText else mc.ink,
                                                 )
                                                 Text(
-                                                    text = "класс",
+                                                    text = subText,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = if (sel) mc.accentText else mc.inkSoft,
                                                 )
                                             }
                                         }
-                                        repeat(4 - rowGrades.size) {
-                                            Spacer(Modifier.weight(1f))
-                                        }
                                     }
                                 }
 
-                                Row(
+                                MassButton(
+                                    text = "Для себя (самообразование)",
+                                    onClick = { pickGrade(13) },
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    listOf(12 to "Студент", 13 to "Для себя").forEach { (g, label) ->
-                                        val sel = grade == g
-                                        MassButton(
-                                            text = label,
-                                            onClick = { pickGrade(g) },
-                                            modifier = Modifier.weight(1f),
-                                            kind = if (sel) MassButtonKind.Secondary else MassButtonKind.Outline,
-                                            size = MassButtonSize.Large,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        SetupStep.SHELF -> {
-                            val effGrade = Prompts.effectiveMassGrade(grade)
-                            val shelf = remember(progState, effGrade) { host.programs.shelfSubjects(effGrade) }
-                            val shelfModels = remember(progState, effGrade, shelf) {
-                                shelf.associateWith { s ->
-                                    host.programs.programFor(s, effGrade) to host.programs.resolvedTextbook(s, effGrade)
-                                }
-                            }
-
-                            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                val isWide = maxWidth >= 600.dp
-                                val minTile = if (isWide) 132.dp else 104.dp
-                                val cols = ((maxWidth + 12.dp) / (minTile + 12.dp)).toInt().coerceIn(3, if (isWide) 5 else 4)
-                                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    shelf.chunked(cols).forEach { rowSubjs ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        ) {
-                                            rowSubjs.forEach { subj ->
-                                                val (prog, book) = shelfModels[subj]
-                                                    ?: (host.programs.programFor(subj, effGrade) to host.programs.resolvedTextbook(subj, effGrade))
-                                                val isExp = experimentalAll || prog.mode == ProgramMode.EXPERIMENTAL
-                                                val interaction = remember { MutableInteractionSource() }
-                                                Column(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .clickable(
-                                                            interactionSource = interaction,
-                                                            indication = ripple(),
-                                                            role = Role.Button,
-                                                            onClick = { editingSubject = subj },
-                                                        ),
-                                                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                                                ) {
-                                                    TextbookCover(
-                                                        subject = subj,
-                                                        book = book,
-                                                        grade = effGrade,
-                                                        experimental = isExp,
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                    )
-                                                    Text(
-                                                        text = app.nastavnik.ui.mass.SubjectStyle.shelfTitle(subj),
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        color = mc.ink,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                    Text(
-                                                        text = if (isExp) "Своя программа" else book?.firstAuthorSurname.orEmpty(),
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = mc.inkSoft,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            }
-                                            repeat(cols - rowSubjs.size) {
-                                                Spacer(Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                }
+                                    kind = if (grade == 13) MassButtonKind.Secondary else MassButtonKind.Outline,
+                                    size = MassButtonSize.Large,
+                                )
                             }
                         }
 
@@ -440,7 +333,14 @@ fun ProfileSetupScreen(
                                                 title = title,
                                                 status = TopicStatus.GAP,
                                                 detail = "Начнём с этой темы",
-                                                onClick = {},
+                                                onClick = {
+                                                    saveProfile(markDone = true)
+                                                    if (onPracticeTopic != null) {
+                                                        onPracticeTopic(st.topicId)
+                                                    } else {
+                                                        onDone()
+                                                    }
+                                                },
                                             )
                                         }
                                     }
@@ -469,133 +369,7 @@ fun ProfileSetupScreen(
                     }
                 }
             }
-            if (step != SetupStep.SHELF) {
-                Spacer(Modifier.navigationBarsPadding().height(8.dp))
-            }
-        }
-
-        if (step == SetupStep.SHELF) {
-            val effGrade = Prompts.effectiveMassGrade(grade)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(mc.surface),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                HorizontalDivider(thickness = 1.dp, color = mc.line)
-                Column(
-                    modifier = Modifier
-                        .widthIn(max = 720.dp)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    MassButton(
-                        text = "Готово — открыть полку",
-                        onClick = {
-                            saveProfile(markDone = true)
-                            onDone()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        kind = MassButtonKind.Primary,
-                        icon = R.drawable.ic_check,
-                    )
-                    MassButton(
-                        text = if (experimentalAll) "Вернуть обычные учебники ФПУ" else "У меня своя программа (без ФПУ)",
-                        onClick = {
-                            experimentalAll = !experimentalAll
-                            scope.launch(Dispatchers.IO) {
-                                host.programs.ensureDefaultsForGrade(effGrade, experimentalAll = experimentalAll)
-                            }
-                        },
-                        kind = MassButtonKind.Text,
-                        size = MassButtonSize.Medium,
-                    )
-                }
-            }
-        }
-    }
-
-    editingSubject?.let { subj ->
-        val effGrade = Prompts.effectiveMassGrade(grade)
-        val options = remember(subj, effGrade) {
-            ProgramCatalog.forGradeAndSubject(effGrade, subj).filterNot { it.adaptive }.take(15)
-        }
-        val currentId = host.programs.programFor(subj, effGrade).catalogBookId
-        MassSheet(
-            onDismiss = { editingSubject = null },
-            title = "Учебник · ${subj.title}",
-        ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(options, key = { it.id }) { book ->
-                    val sel = book.id == currentId
-                    val shape = RoundedCornerShape(14.dp)
-                    val interaction = remember { MutableInteractionSource() }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(shape)
-                            .background(if (sel) mc.accentSoft else mc.surface)
-                            .border(1.dp, if (sel) mc.accent else mc.line, shape)
-                            .selectable(
-                                selected = sel,
-                                interactionSource = interaction,
-                                indication = ripple(),
-                                role = Role.RadioButton,
-                                onClick = {
-                                    experimentalAll = false
-                                    scope.launch(Dispatchers.IO) {
-                                        host.programs.selectTextbook(subj, book.id)
-                                    }
-                                    editingSubject = null
-                                },
-                            )
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        TextbookCover(
-                            subject = subj,
-                            book = book,
-                            grade = effGrade,
-                            compact = true,
-                            useUserCover = false,
-                            modifier = Modifier.width(44.dp),
-                        )
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = book.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = mc.ink,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = book.authors,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = mc.inkSoft,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (sel) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_check),
-                                contentDescription = null,
-                                tint = mc.accentText,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-            }
+            Spacer(Modifier.navigationBarsPadding().height(8.dp))
         }
     }
 }
