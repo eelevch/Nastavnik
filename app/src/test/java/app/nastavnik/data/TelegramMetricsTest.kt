@@ -25,6 +25,12 @@ class TelegramMetricsTest {
     }
 
     @Test
+    fun defaultBotTokenMustBeEmptyInCode() {
+        assertEquals("", TelegramMetrics.defaultBotToken)
+        assertEquals("", TelegramMetrics.defaultChatId)
+    }
+
+    @Test
     fun testInstallIdFormat() {
         val uuid = UUID.randomUUID().toString()
         assertTrue(uuid.matches(Regex("^[0-9a-fA-F-]{36}$")))

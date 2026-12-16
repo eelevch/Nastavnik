@@ -32,10 +32,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.nastavnik.BuildConfig
 import app.nastavnik.R
 import app.nastavnik.app
 import app.nastavnik.data.TrustResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Баннер обновления приложения прямо на главном экране.
@@ -43,6 +46,7 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun InAppUpdateBanner(modifier: Modifier = Modifier) {
+    if (!BuildConfig.SELF_UPDATE) return
     val context = LocalContext.current
     val app = context.app
     val scope = rememberCoroutineScope()
@@ -108,7 +112,7 @@ fun InAppUpdateBanner(modifier: Modifier = Modifier) {
                             scope.launch {
                                 runCatching {
                                     val apk = updater.download(u) { progress = it }
-                                    val trust = updater.verify(apk, u.sha256)
+                                    val trust = withContext(Dispatchers.IO) { updater.verify(apk, u.sha256) }
                                     when (trust) {
                                         is TrustResult.Valid -> updater.install(apk)
                                         is TrustResult.Rejected -> errorText = trust.reason

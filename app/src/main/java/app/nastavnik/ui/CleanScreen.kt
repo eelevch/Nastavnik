@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.nastavnik.BuildConfig
 import app.nastavnik.R
 import app.nastavnik.app
 import app.nastavnik.notes.CleanView
@@ -77,7 +78,11 @@ fun CleanScreen(onClose: () -> Unit, onSettings: () -> Unit, onExample: () -> Un
         }
         val message = when (s) {
             CleanState.Idle -> ""
-            is CleanState.Collecting -> "Снимков: ${s.shots.size} из ${CleanState.MAX_SHOTS}. Добавлять экраны можно кнопкой наставника поверх приложения для записей."
+            is CleanState.Collecting -> if (BuildConfig.MASS) {
+                "Снимков: ${s.shots.size} из ${CleanState.MAX_SHOTS}. Можно собрать аккуратный чистовик по страницам тетради."
+            } else {
+                "Снимков: ${s.shots.size} из ${CleanState.MAX_SHOTS}. Добавлять экраны можно кнопкой наставника поверх приложения для записей."
+            }
             is CleanState.Generating -> "Нейросеть оформляет конспект по снимкам (${s.shots.size}). Обычно это до минуты." +
                 if (s.retry) "\nПервый ответ не разобрался — пробую ещё раз." else ""
             is CleanState.Preview -> "Проверь, всё ли на месте. «Сохранить» сделает PDF и картинки в «Документы/Конспекты» и отправит конспект в твоё приложение для записей."
@@ -175,11 +180,19 @@ private fun IdleClean(onExample: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        val steps = listOf(
-            "Открой конспект — в своём приложении для записей (кнопка наставника → «Чистовик») или в тетради «Наставника» (кнопка «Сделать чистовик»).",
-            "Конспект длиннее экрана? Прокрути и нажми «+ Экран» — до ${CleanState.MAX_SHOTS} снимков.",
-            "Нажми «Собрать», проверь предпросмотр и сохрани: PDF уйдёт в твоё приложение для записей.",
-        )
+        val steps = if (BuildConfig.MASS) {
+            listOf(
+                "Открой нужную тетрадь в разделе «Тетради» и нажми «Сделать чистовик».",
+                "Проверь предпросмотр оформленного конспекта с заголовками, формулами и шагами.",
+                "Нажми «Сохранить» — готовый PDF и изображения сохранятся в «Документы/Конспекты».",
+            )
+        } else {
+            listOf(
+                "Открой конспект — в своём приложении для записей (кнопка наставника → «Чистовик») или в тетради «Наставника» (кнопка «Сделать чистовик»).",
+                "Конспект длиннее экрана? Прокрути и нажми «+ Экран» — до ${CleanState.MAX_SHOTS} снимков.",
+                "Нажми «Собрать», проверь предпросмотр и сохрани: PDF уйдёт в твоё приложение для записей.",
+            )
+        }
         steps.forEachIndexed { i, text ->
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 NumberBadge(i + 1)

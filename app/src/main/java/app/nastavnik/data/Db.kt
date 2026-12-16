@@ -114,6 +114,38 @@ data class ReminderEntity(
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
 )
 
+/** Попытка решения задачи (практика, мини-проверка или наблюдение наставника). */
+@Entity(
+    tableName = "attempts",
+    indices = [Index("topic_id"), Index("at")],
+)
+data class AttemptEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val uid: String = newUid(),
+    @ColumnInfo(name = "topic_id") val topicId: String,
+    @ColumnInfo(name = "gen_id") val genId: String,
+    val level: Int,
+    val seed: Long,
+    val correct: Boolean,
+    val misconception: String? = null,
+    /** "practice", "diagnostic" или "mentor". */
+    val source: String,
+    val at: Long,
+    @ColumnInfo(name = "duration_ms") val durationMs: Long = 0L,
+    @ColumnInfo(name = "recheck_at") val recheckAt: Long? = null,
+    @ColumnInfo(name = "recheck_done") val recheckDone: Boolean = false,
+)
+
+/** Оценка освоения темы из модели знаний (BKT-lite). */
+@Entity(tableName = "mastery")
+data class MasteryEntity(
+    @PrimaryKey @ColumnInfo(name = "topic_id") val topicId: String,
+    val p: Double,
+    val attempts: Int,
+    val correct: Int,
+    @ColumnInfo(name = "last_at") val lastAt: Long,
+)
+
 fun newUid(): String = java.util.UUID.randomUUID().toString().replace("-", "")
 
 data class ConversationSummary(
@@ -285,10 +317,73 @@ interface ReminderDao {
     suspend fun delete(uid: String)
 }
 
+@Dao
+interface AttemptDao {
+    @Insert
+    suspend fun insert(a: AttemptEntity): Long
+
+    @Query("SELECT * FROM attempts WHERE topic_id = :topicId ORDER BY at DESC")
+    suspend fun forTopic(topicId: String): List<AttemptEntity>
+
+    @Query("SELECT * FROM attempts WHERE correct = 0 AND recheck_done = 0 AND recheck_at IS NOT NULL AND recheck_at <= :now ORDER BY recheck_at ASC")
+    suspend fun dueRechecks(now: Long): List<AttemptEntity>
+
+    @Query("UPDATE attempts SET recheck_done = 1 WHERE id = :id")
+    suspend fun markRecheckDone(id: Long)
+
+    @Query("UPDATE attempts SET recheck_at = :nextAt WHERE id = :id")
+    suspend fun rescheduleRecheck(id: Long, nextAt: Long)
+
+    @Query("SELECT * FROM attempts WHERE at >= :since ORDER BY at DESC")
+    suspend fun since(since: Long): List<AttemptEntity>
+
+    @Query("SELECT * FROM attempts ORDER BY at DESC")
+    fun observeAll(): Flow<List<AttemptEntity>>
+
+    @Query("SELECT * FROM attempts WHERE misconception IS NOT NULL AND topic_id = :topicId")
+    suspend fun misconceptionsForTopic(topicId: String): List<AttemptEntity>
+
+    @Query("SELECT * FROM attempts WHERE misconception IS NOT NULL ORDER BY at DESC LIMIT :limit")
+    suspend fun recentMisconceptions(limit: Int): List<AttemptEntity>
+
+    @Query("DELETE FROM attempts")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface MasteryDao {
+    @Query("SELECT * FROM mastery")
+    suspend fun all(): List<MasteryEntity>
+
+    @Query("SELECT * FROM mastery")
+    fun observeAll(): Flow<List<MasteryEntity>>
+
+    @Query("SELECT * FROM mastery WHERE topic_id = :topicId")
+    suspend fun get(topicId: String): MasteryEntity?
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsert(m: MasteryEntity)
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(list: List<MasteryEntity>)
+
+    @Query("DELETE FROM mastery")
+    suspend fun deleteAll()
+}
+
 @Database(
-    entities = [Conversation::class, Message::class, CleanNoteEntity::class, CardEntity::class, ActivityEntity::class, ReminderEntity::class],
-    version = 3,
-    exportSchema = false,
+    entities = [
+        Conversation::class,
+        Message::class,
+        CleanNoteEntity::class,
+        CardEntity::class,
+        ActivityEntity::class,
+        ReminderEntity::class,
+        AttemptEntity::class,
+        MasteryEntity::class,
+    ],
+    version = 4,
+    exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun conversations(): ConversationDao
@@ -297,6 +392,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun cards(): CardDao
     abstract fun activity(): ActivityDao
     abstract fun reminders(): ReminderDao
+    abstract fun attempts(): AttemptDao
+    abstract fun mastery(): MasteryDao
 
     companion object {
         /** Карточки и учебные события. История задач и чистовики при обновлении сохраняются. */
@@ -329,9 +426,27 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Таблицы карты знаний (mastery) и истории попыток (attempts). */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `attempts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `uid` TEXT NOT NULL, " +
+                        "`topic_id` TEXT NOT NULL, `gen_id` TEXT NOT NULL, `level` INTEGER NOT NULL, `seed` INTEGER NOT NULL, " +
+                        "`correct` INTEGER NOT NULL, `misconception` TEXT, `source` TEXT NOT NULL, `at` INTEGER NOT NULL, " +
+                        "`duration_ms` INTEGER NOT NULL, `recheck_at` INTEGER, `recheck_done` INTEGER NOT NULL)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_attempts_topic_id` ON `attempts` (`topic_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_attempts_at` ON `attempts` (`at`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `mastery` (`topic_id` TEXT NOT NULL, `p` REAL NOT NULL, " +
+                        "`attempts` INTEGER NOT NULL, `correct` INTEGER NOT NULL, `last_at` INTEGER NOT NULL, PRIMARY KEY(`topic_id`))",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
 

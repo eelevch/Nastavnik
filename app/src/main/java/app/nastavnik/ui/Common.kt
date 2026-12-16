@@ -271,7 +271,7 @@ fun FieldLabel(text: String, hint: String? = null) {
     }
 }
 
-/** Главная кнопка-пилюля: графитовая; [danger] — красная, для удаления. */
+/** Главная кнопка-пилюля: графитовая; [danger] — красная, для удаления; [color] — явный смысловой цвет. */
 @Composable
 fun InkButton(
     text: String,
@@ -279,18 +279,20 @@ fun InkButton(
     enabled: Boolean = true,
     danger: Boolean = false,
     icon: Int? = null,
+    color: Color? = null,
     onClick: () -> Unit,
 ) {
     val bg by animateColorAsState(
         when {
             !enabled -> Brand.Ink.copy(alpha = 0.18f)
             danger -> Brand.Error
+            color != null -> color
             else -> Brand.Accent
         },
         tween(220),
         label = "inkBtn",
     )
-    val fg = if (danger || !enabled) Color.White else Brand.OnAccent
+    val fg = if (danger || !enabled || color != null) Color.White else Brand.OnAccent
     val source = remember { MutableInteractionSource() }
     Row(
         modifier

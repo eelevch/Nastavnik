@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import app.nastavnik.BuildConfig
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
@@ -49,7 +50,9 @@ object ApkTrust {
         apkCertFingerprints: List<String>,
         currentCertFingerprints: List<String>,
         fileDigestSha256: String,
-        expectedDigestSha256: String? = null
+        expectedDigestSha256: String? = null,
+        failClosedOnEmptyCerts: Boolean = BuildConfig.MASS,
+        requireStrictlyGreaterVersion: Boolean = BuildConfig.MASS,
     ): TrustResult {
         if (apkPackage == null || apkPackage != expectedPackage) {
             return TrustResult.Rejected("Пакет обновления ($apkPackage) не совпадает с установленным ($expectedPackage)")
@@ -57,8 +60,17 @@ object ApkTrust {
         if (apkVersionCode < currentVersionCode) {
             return TrustResult.Rejected("Попытка отката версии: $apkVersionCode < $currentVersionCode")
         }
+        if (requireStrictlyGreaterVersion && apkVersionCode == currentVersionCode) {
+            return TrustResult.Rejected("Обновление не новее установленной версии: $apkVersionCode == $currentVersionCode")
+        }
         if (expectedDigestSha256 != null && !fileDigestSha256.equals(expectedDigestSha256, ignoreCase = true)) {
             return TrustResult.Rejected("Контрольная сумма SHA-256 ($fileDigestSha256) не совпадает с ожидаемой ($expectedDigestSha256)")
+        }
+        if (failClosedOnEmptyCerts && (currentCertFingerprints.isEmpty() || apkCertFingerprints.isEmpty())) {
+            return TrustResult.Rejected(
+                "Не удалось проверить ключ подписи обновления. Установка отклонена.",
+                isSignatureMismatch = true,
+            )
         }
         if (currentCertFingerprints.isNotEmpty() && apkCertFingerprints.isNotEmpty()) {
             val matches = currentCertFingerprints.any { cur -> apkCertFingerprints.contains(cur) }

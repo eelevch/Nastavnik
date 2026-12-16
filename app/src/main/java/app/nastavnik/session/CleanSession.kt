@@ -1,6 +1,7 @@
 package app.nastavnik.session
 
 import android.view.ViewGroup
+import app.nastavnik.BuildConfig
 import app.nastavnik.NastavnikApp
 import app.nastavnik.ai.ChatTurn
 import app.nastavnik.ai.AiException
@@ -138,7 +139,11 @@ class CleanSession(private val app: NastavnikApp, private val scope: CoroutineSc
             _state.value = CleanState.Generating(shots, retry)
             val request = ChatRequest(
                 modelId = settings.cleanModel,
-                system = Prompts.cleanSystem(),
+                system = if (BuildConfig.MASS) {
+                    Prompts.massCleanSystem(settings.learnerGrade, settings.learnerGoal)
+                } else {
+                    Prompts.cleanSystem()
+                },
                 turns = listOf(ChatTurn(Role.USER, Prompts.cleanUserText(shots.size, retry), hadImage = true)),
                 images = shots.map { ImagePart(it) },
                 maxTokens = MAX_TOKENS,
@@ -198,14 +203,17 @@ class CleanSession(private val app: NastavnikApp, private val scope: CoroutineSc
                         ),
                     )
                 }
-                // Карточки из конспекта сразу попадают в «Повторение».
+                // Карточки из конспекта сразу попадают в «Повторение» во всех редакциях.
                 runCatching { app.study.addCards(noteId, s.note) }
                 app.study.record(Progress.KIND_CLEAN, NoteStorage.plainTitle(s.note.title))
-                val send = NoteApps.sendPdf(app, result.pdf, NoteStorage.plainTitle(s.note.title), settings.sendTarget)
-                val sendMessage = when (send) {
-                    is NoteApps.Outcome.Direct -> "Открываю «${send.label}» — подтверди импорт PDF."
-                    NoteApps.Outcome.Chooser -> "Выбери, куда отправить конспект (приложение для записей не выбрано)."
-                    is NoteApps.Outcome.Failed -> send.message
+                val sendMessage = if (BuildConfig.MASS) {
+                    ""
+                } else {
+                    when (val send = NoteApps.sendPdf(app, result.pdf, NoteStorage.plainTitle(s.note.title), settings.sendTarget)) {
+                        is NoteApps.Outcome.Direct -> "Открываю «${send.label}» — подтверди импорт PDF."
+                        NoteApps.Outcome.Chooser -> "Выбери, куда отправить конспект (приложение для записей не выбрано)."
+                        is NoteApps.Outcome.Failed -> send.message
+                    }
                 }
                 val where = published.publicPath?.let { "Сохранено: $it" } ?: (published.error ?: "")
                 _state.value = CleanState.Saved(

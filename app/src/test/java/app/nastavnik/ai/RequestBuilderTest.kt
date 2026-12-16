@@ -105,12 +105,30 @@ class RequestBuilderTest {
     fun strictnessAndSubjectInSystemPrompt() {
         val s = Prompts.mentorSystem(Strictness.QUESTIONS_ONLY)
         // Предмет модель определяет сама — выбирать его в настройках не нужно.
+        assertTrue(s.contains("Ты — наставник студента 1 курса ИТ-специальности."))
         assertTrue(s.contains("Предмет определи сам"))
         assertTrue(s.contains("Строгость: только наводящие вопросы"))
         assertTrue(s.contains("последней строкой напиши ровно [[ГОТОВО]]."))
         val clean = Prompts.cleanSystem()
         assertTrue(clean.contains("Предмет определи сам"))
         assertTrue(clean.contains("\$формулами\$"))
+    }
+
+    @Test
+    fun learnerProfileAndContextInSystemPrompt() {
+        val phrase = Prompts.learnerPhrase(9, app.nastavnik.data.LearnerGoal.OGE)
+        assertEquals("ученика 9 класса, который готовится к ОГЭ", phrase)
+        val prompt = Prompts.mentorSystem(
+            strictness = Strictness.HINTS,
+            coords = CoordMode.PIXELS_XY,
+            mistakes = listOf("знак при раскрытии скобок"),
+            learner = phrase,
+            learnerContext = listOf("Слабые темы: Квадратные уравнения", "Частая ошибка: Перепутаны знаки по теореме Виета (3)"),
+        )
+        assertTrue(prompt.contains("Ты — наставник ученика 9 класса, который готовится к ОГЭ."))
+        assertTrue(prompt.contains("Что известно об ученике"))
+        assertTrue(prompt.contains("Слабые темы: Квадратные уравнения"))
+        assertTrue(prompt.contains("Недавние ошибки этого студента"))
     }
 
     @Test

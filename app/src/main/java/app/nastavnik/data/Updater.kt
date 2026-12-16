@@ -35,9 +35,10 @@ class Updater(private val context: Context) {
         }
     }
 
-    /** Скачать APK в кэш; [progress] — доля от 0 до 1. */
+    /** Скачать APK в кэш; [progress] — доля от 0 до 1. Старые APK из кэша предварительно удаляются. */
     suspend fun download(info: UpdateInfo, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "export").apply { mkdirs() }
+        dir.listFiles()?.filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) }?.forEach { it.delete() }
         val file = File(dir, "nastavnik-${info.build}.apk")
         http.newCall(Request.Builder().url(info.apkUrl).build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("Не удалось скачать: ${resp.code}")

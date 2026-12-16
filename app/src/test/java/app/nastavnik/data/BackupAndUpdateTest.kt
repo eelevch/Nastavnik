@@ -1,10 +1,19 @@
 package app.nastavnik.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
 
 class BackupAndUpdateTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
     @Test
     fun backupEntriesGoOnlyWhereExpected() {
         assertEquals("databases/nastavnik.db", BackupLayout.target("db/nastavnik.db"))
@@ -17,6 +26,60 @@ class BackupAndUpdateTest {
         assertNull(BackupLayout.target("/etc/passwd"))
         assertNull(BackupLayout.target("db/sub/x.db"))
         assertNull(BackupLayout.target("files/other/x"))
+
+        // Mass-only entries: programs + user covers only (never cached net_ covers)
+        assertEquals("files/programs/state.json", BackupLayout.target("files/programs/state.json", isMass = true))
+        assertEquals("files/covers/user_algebra.jpg", BackupLayout.target("files/covers/user_algebra.jpg", isMass = true))
+        assertNull(BackupLayout.target("files/covers/net_alg7.jpg", isMass = true))
+        assertNull(BackupLayout.target("files/programs/state.json", isMass = false))
+        assertNull(BackupLayout.target("files/covers/user_algebra.jpg", isMass = false))
+    }
+
+    @Test
+    fun backupRoundTripForMassPreservesProgramsUserCoversAndProtectsAgainstCorruptZip() {
+        val srcData = tmp.newFolder("src_data")
+        val srcFiles = File(srcData, "files").apply { mkdirs() }
+        File(srcData, "shared_prefs").apply { mkdirs() }
+            .resolve("settings.xml").writeText("<map><int name=\"grade\" value=\"7\"/></map>")
+        File(srcFiles, "programs").apply { mkdirs() }
+            .resolve("state.json").writeText("""{"shelf":["algebra","physics"],"shelfGrade":7}""")
+        val coversDir = File(srcFiles, "covers").apply { mkdirs() }
+        File(coversDir, "user_algebra.jpg").writeBytes(byteArrayOf(1, 2, 3, 4))
+        File(coversDir, "net_cached_123.jpg").writeBytes(byteArrayOf(9, 9, 9))
+        File(srcFiles, "notebooks/1").apply { mkdirs() }
+            .resolve("page_1.ink").writeText("ink-data")
+
+        val zipOut = ByteArrayOutputStream()
+        val count = BackupArchive.writeToZip(srcData, srcFiles, zipOut, isMass = true)
+        assertTrue("Expected at least 4 archived files, got $count", count >= 4)
+        val zipBytes = zipOut.toByteArray()
+
+        // Restore into a fresh data dir
+        val dstData = tmp.newFolder("dst_data")
+        val dstFiles = File(dstData, "files").apply { mkdirs() }
+        val ok = BackupArchive.restoreFromZip(
+            dataDir = dstData,
+            filesDir = dstFiles,
+            open = { ByteArrayInputStream(zipBytes) },
+            isMass = true,
+        )
+        assertTrue("Valid backup must restore cleanly", ok)
+        assertTrue(File(dstFiles, "programs/state.json").readText().contains("algebra"))
+        assertEquals(4, File(dstFiles, "covers/user_algebra.jpg").readBytes().size)
+        assertFalse("Cached network cover must not be backed up", File(dstFiles, "covers/net_cached_123.jpg").exists())
+        assertEquals("ink-data", File(dstFiles, "notebooks/1/page_1.ink").readText())
+
+        // Corrupt/truncated archive must leave existing data untouched!
+        val truncated = zipBytes.copyOf(zipBytes.size / 2)
+        val failed = BackupArchive.restoreFromZip(
+            dataDir = dstData,
+            filesDir = dstFiles,
+            open = { ByteArrayInputStream(truncated) },
+            isMass = true,
+        )
+        assertFalse("Truncated backup must fail", failed)
+        assertTrue("Existing programs/state.json must survive failed restore", File(dstFiles, "programs/state.json").exists())
+        assertEquals("ink-data", File(dstFiles, "notebooks/1/page_1.ink").readText())
     }
 
     private fun release(tag: String, url: String = "https://github.com/Ee1evch/touchnotes/releases/download/$tag/nastavnik.apk") =
@@ -72,5 +135,12 @@ class BackupAndUpdateTest {
         assertEquals(sha150, u150.sha256)
         assertNull(UpdateCheck.parse(release150, currentBuild = 10500))
         assertNull(UpdateCheck.parse(release150, currentBuild = 10409, currentVersionName = "1.5.0"))
+
+        // Массовая редакция: nastavnik-mass.apk принимается только когда версия строго больше текущей
+        val release190 = """{"tag_name":"v1.9.0","name":"Наставник 1.9.0","body":"$sha150  nastavnik-mass.apk","assets":[{"name":"nastavnik-mass.apk","size":8000000,"browser_download_url":"https://github.com/eelevch/Nastavnik/releases/download/v1.9.0/nastavnik-mass.apk"}]}"""
+        val u190 = UpdateCheck.parse(release190, currentBuild = 10800, apkName = "nastavnik-mass.apk", currentVersionName = "1.8.0")!!
+        assertEquals(10900, u190.build)
+        assertEquals(sha150, u190.sha256)
+        assertNull(UpdateCheck.parse(release190, currentBuild = 10900, apkName = "nastavnik-mass.apk", currentVersionName = "1.8.0"))
     }
 }

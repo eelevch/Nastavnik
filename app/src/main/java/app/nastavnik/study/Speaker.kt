@@ -3,6 +3,7 @@ package app.nastavnik.study
 import android.content.Context
 import android.media.MediaPlayer
 import android.media.AudioAttributes
+import app.nastavnik.BuildConfig
 import app.nastavnik.NastavnikApp
 import app.nastavnik.ai.AiProvider
 import kotlinx.coroutines.*
@@ -25,8 +26,8 @@ class Speaker(private val context: Context) {
     private var audioFile: File? = null
     private val _problem = MutableStateFlow<String?>(null)
     val problem = _problem.asStateFlow()
-    fun neuralEnabled() = prefs.getBoolean("neural", true)
-    fun setNeural(enabled: Boolean) { stop(); prefs.edit().putBoolean("neural", enabled).apply() }
+    fun neuralEnabled() = if (BuildConfig.MASS) false else prefs.getBoolean("neural", true)
+    fun setNeural(enabled: Boolean) { stop(); prefs.edit().putBoolean("neural", if (BuildConfig.MASS) false else enabled).apply() }
     fun neuralVoice() = prefs.getString("neural_voice", "Aoede") ?: "Aoede"
     fun setNeuralVoice(name: String) { stop(); prefs.edit().putString("neural_voice", name).apply() }
     val neuralVoices get() = NeuralSpeech.voices
@@ -66,15 +67,21 @@ class Speaker(private val context: Context) {
                     // Последовательные фрагменты позволяют читать длинные ответы целиком.
                     for (chunk in NeuralSpeech.chunks(text)) {
                         val (bytes, ext) = withContext(Dispatchers.IO) {
-                            // Бесплатный живой нейронный голос (Edge Neural TTS) работает без ключа!
-                            // Если пользователь выбрал Gemini и есть ключ — пробуем Gemini, иначе сразу бесплатный Edge Neural.
-                            runCatching {
-                                EdgeNeuralSpeech.generate(chunk, female = prefVoice != "male") to ".mp3"
-                            }.getOrElse {
+                            if (BuildConfig.MASS) {
                                 if (geminiKey.isNotBlank()) {
                                     NeuralSpeech.generate(geminiKey, chunk, neuralVoice()) to ".wav"
                                 } else {
-                                    throw it
+                                    throw IllegalStateException("System TTS fallback")
+                                }
+                            } else {
+                                runCatching {
+                                    EdgeNeuralSpeech.generate(chunk, female = prefVoice != "male") to ".mp3"
+                                }.getOrElse {
+                                    if (geminiKey.isNotBlank()) {
+                                        NeuralSpeech.generate(geminiKey, chunk, neuralVoice()) to ".wav"
+                                    } else {
+                                        throw it
+                                    }
                                 }
                             }
                         }

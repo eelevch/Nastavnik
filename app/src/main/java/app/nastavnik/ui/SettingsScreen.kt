@@ -19,6 +19,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -61,13 +63,16 @@ import app.nastavnik.ai.Strictness
 import app.nastavnik.app
 import app.nastavnik.data.AppSettings
 import app.nastavnik.data.BubbleSide
+import app.nastavnik.data.LearnerGoal
 import app.nastavnik.data.SettingsRepo
 import app.nastavnik.notes.NoteApps
+import app.nastavnik.ui.learn.SelectChip
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private enum class SettingsSubPage(val title: String) {
     ROOT("Настройки"),
+    PROFILE("Профиль ученика"),
     MENTOR("Поведение наставника"),
     AI("Нейросеть и ключ"),
     STUDY("Учёба и расписание"),
@@ -80,16 +85,18 @@ private enum class SettingsSubPage(val title: String) {
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    openAiPage: Boolean = false,
     onAppearance: () -> Unit = {},
     onOnboarding: () -> Unit = {},
     onLks: () -> Unit = {},
     go: (String) -> Unit = {},
+    onRunDiagnostic: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val repo = context.app.settings
     val s by remember { repo.flow() }.collectAsStateWithLifecycle(initialValue = repo.load())
     val tablet = remember(s.deviceRole) { context.app.isTablet() }
-    var subPage by rememberSaveable { mutableStateOf(SettingsSubPage.ROOT) }
+    var subPage by rememberSaveable(openAiPage) { mutableStateOf(if (openAiPage) SettingsSubPage.AI else SettingsSubPage.ROOT) }
 
     BackHandler(enabled = subPage != SettingsSubPage.ROOT) {
         subPage = SettingsSubPage.ROOT
@@ -119,17 +126,18 @@ fun SettingsScreen(
                         onAppearance = onAppearance,
                         onNavigate = { subPage = it },
                     )
+                    SettingsSubPage.PROFILE -> ProfileSettingsPage(s, repo, onRunDiagnostic)
                     SettingsSubPage.MENTOR -> MentorSettingsPage(tablet, s, repo)
                     SettingsSubPage.AI -> AiSettingsPage(s, repo)
                     SettingsSubPage.STUDY -> StudySettingsPage(tablet, s, repo)
                     SettingsSubPage.GRADES -> GradesSettingsSection(onLks)
                     SettingsSubPage.DATA -> {
-                        SyncSection()
+                        if (!BuildConfig.MASS) SyncSection()
                         BackupSection()
                     }
                     SettingsSubPage.ABOUT -> {
                         UpdateSection()
-                        DeviceRoleSection(tablet)
+                        if (!BuildConfig.MASS) DeviceRoleSection(tablet)
                         AboutSection(tablet, onOnboarding)
                     }
                 }
@@ -153,6 +161,21 @@ private fun SettingsRootHub(
         Banner("$aiProblem — наставник ждёт подключения.", "Подключить") {
             onNavigate(SettingsSubPage.AI)
         }
+    }
+
+    if (BuildConfig.MASS) SectionCard("Учёба и профиль") {
+        val gradeText = when (s.learnerGrade) {
+            in 5..11 -> "${s.learnerGrade} класс"
+            12 -> "Студент вуза"
+            13 -> "Для себя"
+            else -> "Не указан"
+        }
+        SettingsHubRow(
+            icon = R.drawable.ic_target,
+            title = "Профиль ученика",
+            subtitle = "$gradeText · ${s.learnerGoal.label}",
+            onClick = { onNavigate(SettingsSubPage.PROFILE) },
+        )
     }
 
     SectionCard("Наставник и внешний вид") {
@@ -183,7 +206,7 @@ private fun SettingsRootHub(
         )
     }
 
-    SectionCard("Учёба") {
+    if (!BuildConfig.MASS) SectionCard("Учёба") {
         val alertText = if (s.reminderHour >= 0) " · карточки в ${s.reminderHour}:00" else ""
         val lessonMin = repo.lessonAlertMin()
         val lessonText = if (lessonMin > 0) "Напоминания за $lessonMin мин" else "Без напоминаний о парах"
@@ -206,8 +229,8 @@ private fun SettingsRootHub(
     SectionCard("Данные и система") {
         SettingsHubRow(
             icon = R.drawable.ic_cloud,
-            title = "Синхронизация и резервная копия",
-            subtitle = if (repo.syncConfigured) "Облако подключено · ZIP-экспорт" else "Только на устройстве · ZIP-архив",
+            title = if (BuildConfig.MASS) "Резервная копия" else "Синхронизация и резервная копия",
+            subtitle = if (BuildConfig.MASS) "ZIP-архив записей и настроек" else if (repo.syncConfigured) "Облако подключено · ZIP-экспорт" else "Только на устройстве · ZIP-архив",
             statusOk = if (repo.syncConfigured) true else null,
             onClick = { onNavigate(SettingsSubPage.DATA) },
         )
@@ -274,6 +297,47 @@ private fun SettingsHubRow(
             )
         }
         Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = Brand.InkSoft, modifier = Modifier.size(17.dp))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProfileSettingsPage(s: AppSettings, repo: SettingsRepo, onRunDiagnostic: () -> Unit) {
+    val gradeChoices = listOf(
+        5 to "5 кл", 6 to "6 кл", 7 to "7 кл", 8 to "8 кл",
+        9 to "9 кл", 10 to "10 кл", 11 to "11 кл", 12 to "Студент", 13 to "Для себя",
+    )
+    SectionCard("Класс или уровень") {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            gradeChoices.forEach { (g, label) ->
+                SelectChip(label, selected = s.learnerGrade == g) {
+                    repo.setLearnerGrade(g)
+                }
+            }
+        }
+    }
+    SectionCard("Цель занятий") {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LearnerGoal.entries.forEach { goal ->
+                SelectChip(goal.label, selected = s.learnerGoal == goal) {
+                    repo.setLearnerGoal(goal)
+                }
+            }
+        }
+    }
+    SectionCard("Мини-проверка знаний") {
+        Text(
+            "Обновит карту знаний за 3 минуты на основе твоих текущих ответов.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SoftButton("Пройти мини-проверку заново", Modifier.fillMaxWidth(), icon = R.drawable.ic_refresh, onClick = onRunDiagnostic)
     }
 }
 
@@ -350,13 +414,15 @@ private fun MentorSettingsPage(tablet: Boolean, s: AppSettings, repo: SettingsRe
             var neural by remember { mutableStateOf(speaker.neuralEnabled()) }
             var neuralVoice by remember { mutableStateOf(speaker.neuralVoice()) }
             val speechProblem by speaker.problem.collectAsStateWithLifecycle()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    FieldLabel("Нейронный голос Gemini", "Живая интонация; нужен ключ Gemini и интернет.")
+            if (!BuildConfig.MASS) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        FieldLabel("Нейронный голос Gemini", "Живая интонация; нужен ключ Gemini и интернет.")
+                    }
+                    AppSwitch(neural) { neural = it; speaker.setNeural(it) }
                 }
-                AppSwitch(neural) { neural = it; speaker.setNeural(it) }
             }
-            if (neural) {
+            if (!BuildConfig.MASS && neural) {
                 ApiKeyEditor(app.nastavnik.ai.AiProvider.GEMINI, onSaved = {})
                 speaker.neuralVoices.forEach { (id, label) ->
                     RadioRow(neuralVoice == id, label) {
@@ -662,8 +728,8 @@ private fun DeviceRoleSection(tablet: Boolean) {
 @Composable
 private fun AboutSection(tablet: Boolean, onOnboarding: () -> Unit) {
     SectionCard("О приложении") {
-        if (tablet) LinkText("Пройти первую настройку заново", onClick = onOnboarding)
-        Text(
+        if (tablet || BuildConfig.MASS) LinkText("Пройти первую настройку заново", onClick = onOnboarding)
+        if (!BuildConfig.MASS) Text(
             "Приложение неофициальное и не связано с Университетом «Сириус».",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

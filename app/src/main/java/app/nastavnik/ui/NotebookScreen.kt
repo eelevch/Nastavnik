@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlin.math.abs
@@ -159,6 +160,8 @@ fun NotebookScreen(
     onSettings: () -> Unit,
     onOpenNotebook: (Long) -> Unit = {},
     debugDemoTick: Int = 0,
+    pendingAsk: String? = null,
+    onPendingAskConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -206,12 +209,25 @@ fun NotebookScreen(
     fun askMentor(text: String, kind: AskKind) {
         val reason = context.app.settings.notReadyReason()
         if (reason != null) {
-            quickProblem = "$reason. Открой настройки → «Нейросеть»."
+            quickProblem = if (app.nastavnik.BuildConfig.MASS) {
+                "$reason. Открой «Настройки» → «ИИ-наставник»."
+            } else {
+                "$reason. Открой настройки → «Нейросеть»."
+            }
             return
         }
         quickProblem = null
         speechProblem = null
         ctl.ask(text, kind)
+    }
+
+    LaunchedEffect(notebookId, ctl.loaded, pendingAsk) {
+        val ask = pendingAsk
+        if (ctl.loaded && !ask.isNullOrBlank()) {
+            delay(250)
+            onPendingAskConsumed()
+            askMentor(ask, AskKind.QUICK)
+        }
     }
 
     val speech = remember(ctl) {
@@ -267,8 +283,15 @@ fun NotebookScreen(
     val desk = Brand.Desk.toArgb()
     SideEffect { ctl.ink.setTheme(dark, desk) }
 
+    val pdfExporter = if (!BuildConfig.MASS) rememberNotebookPdfExporter() else null
     if (tips) EditorTips { tips = false; context.app.settings.setEditorTipsShown() }
-    if (pagesOpen) PagesOverview(ctl, onAdd = { ctl.addPage(ctl.page?.paper ?: Paper.GRID) }) { pagesOpen = false }
+    if (pagesOpen) {
+        PagesOverview(
+            ctl = ctl,
+            onAdd = { ctl.addPage(ctl.page?.paper ?: Paper.GRID) },
+            onExportPdf = pdfExporter?.let { exp -> ({ exp.exportController(ctl) }) },
+        ) { pagesOpen = false }
+    }
     TextDialog(ctl)
 
     val mentorGaze: Offset? = when {
@@ -313,6 +336,7 @@ fun NotebookScreen(
                 },
                 onTogglePanel = { panel = !panel },
                 onPages = { pagesOpen = true },
+                onExportPdf = pdfExporter?.let { exp -> ({ exp.exportController(ctl) }) },
                 importers = importers,
             )
             val panelSlideState = animateFloatAsState(
@@ -605,6 +629,7 @@ private fun NotebookTopBar(
     onToggleVoice: () -> Unit,
     onTogglePanel: () -> Unit,
     onPages: () -> Unit,
+    onExportPdf: (() -> Unit)? = null,
     importers: Importers,
 ) {
     var renaming by remember { mutableStateOf(false) }
@@ -628,6 +653,7 @@ private fun NotebookTopBar(
     if (paperDialog) PaperDialog(ctl) { paperDialog = false }
     if (examDialog) ExamDialog(onStart = { m -> examDialog = false; ctl.startExam(m) }, onDismiss = { examDialog = false })
     val meta = ctl.meta
+    val isCompactMass = BuildConfig.MASS && LocalConfiguration.current.screenWidthDp < 680
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -637,7 +663,7 @@ private fun NotebookTopBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             BarButton(R.drawable.ic_arrow_back, "Назад", onClick = onBack)
-            Box {
+            Box(if (isCompactMass) Modifier.weight(1f) else Modifier) {
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(10.dp))
@@ -653,7 +679,8 @@ private fun NotebookTopBar(
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = if (ctl.toolBarTop) 150.dp else 220.dp),
+                        modifier = if (isCompactMass) Modifier.weight(1f, fill = false)
+                        else Modifier.widthIn(max = if (ctl.toolBarTop) 150.dp else 220.dp),
                     )
                     if (recentNotebooks.size > 1) {
                         Icon(
@@ -706,7 +733,7 @@ private fun NotebookTopBar(
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
-            if (ctl.toolBarTop) {
+            if (!isCompactMass && ctl.toolBarTop) {
                 // Кисти — в одной строке со всеми кнопками: шторка сверху в одну строку и ниже.
                 Box(
                     Modifier
@@ -716,7 +743,7 @@ private fun NotebookTopBar(
                 ) {
                     TopToolBar(ctl, Modifier.horizontalScroll(rememberScrollState()))
                 }
-            } else {
+            } else if (!isCompactMass) {
                 Spacer(Modifier.weight(1f))
             }
             // Страницы: стрелки, номер и кнопка быстрого удаления страницы
@@ -735,13 +762,15 @@ private fun NotebookTopBar(
                     BarIcon(R.drawable.ic_trash, "Удалить страницу") { deletePageConfirm = true }
                 }
             }
-            // Режим фиксации листа: только 2 пальца + фиксированный зум
-            BarButton(
-                if (ctl.lockMode) R.drawable.ic_lock else R.drawable.ic_unlock,
-                if (ctl.lockMode) "Фиксация включена (только 2 пальца, зум зафиксирован)" else "Включить фиксацию листа",
-                active = ctl.lockMode,
-                onClick = { ctl.toggleLockMode() },
-            )
+            if (!isCompactMass) {
+                // Режим фиксации листа: только 2 пальца + фиксированный зум (на телефоне в меню «Ещё»)
+                BarButton(
+                    if (ctl.lockMode) R.drawable.ic_lock else R.drawable.ic_unlock,
+                    if (ctl.lockMode) "Фиксация включена (только 2 пальца, зум зафиксирован)" else "Включить фиксацию листа",
+                    active = ctl.lockMode,
+                    onClick = { ctl.toggleLockMode() },
+                )
+            }
             BarButton(R.drawable.ic_undo, "Отменить", enabled = ctl.canUndo) { ctl.undo() }
             BarButton(R.drawable.ic_redo, "Вернуть", enabled = ctl.canRedo) { ctl.redo() }
             // Всё остальное — в одном меню: страницы, бумага, контрольная, проверка.
@@ -761,6 +790,12 @@ private fun NotebookTopBar(
                     MenuItem("Фото или PDF как страница", R.drawable.ic_camera) { moreMenu = false; addMenu = true }
                     MenuItem("Все страницы", R.drawable.ic_pages) { moreMenu = false; onPages() }
                     MenuItem("Бумага…", R.drawable.ic_notebook) { moreMenu = false; paperDialog = true }
+                    if (!BuildConfig.MASS && onExportPdf != null) {
+                        MenuItem("Экспорт в PDF", R.drawable.ic_pdf) {
+                            moreMenu = false
+                            onExportPdf()
+                        }
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MenuItem("Контрольная на время…", R.drawable.ic_timer) { moreMenu = false; examDialog = true }
                     MenuItem((if (ctl.autoCheck) "✓ " else "") + "Проверять, когда остановлюсь", R.drawable.ic_eye) { moreMenu = false; ctl.toggleAutoCheck() }
@@ -789,24 +824,26 @@ private fun NotebookTopBar(
                     onClick = onTogglePanel,
                 )
             } else {
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .then(
-                            if (listening) Modifier.clip(CircleShape).background(Brand.Accent)
-                            else Modifier.glass(CircleShape, 4.dp, strong = true)
+                if (!isCompactMass) {
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .then(
+                                if (listening) Modifier.clip(CircleShape).background(Brand.Accent)
+                                else Modifier.glass(CircleShape, 4.dp, strong = true)
+                            )
+                            .clickable(onClick = onToggleVoice)
+                            .semantics { contentDescription = if (listening) "Остановить голос" else "Спросить голосом" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val micScale = if (listening) 1f + voiceRms * 0.22f else 1f
+                        Icon(
+                            painterResource(R.drawable.ic_mic),
+                            contentDescription = null,
+                            tint = if (listening) Brand.OnAccent else Brand.Ink,
+                            modifier = Modifier.size(17.dp).graphicsLayer { scaleX = micScale; scaleY = micScale },
                         )
-                        .clickable(onClick = onToggleVoice)
-                        .semantics { contentDescription = if (listening) "Остановить голос" else "Спросить голосом" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val micScale = if (listening) 1f + voiceRms * 0.22f else 1f
-                    Icon(
-                        painterResource(R.drawable.ic_mic),
-                        contentDescription = null,
-                        tint = if (listening) Brand.OnAccent else Brand.Ink,
-                        modifier = Modifier.size(17.dp).graphicsLayer { scaleX = micScale; scaleY = micScale },
-                    )
+                    }
                 }
                 MascotBarButton(
                     writing = ctl.writing,
@@ -817,6 +854,16 @@ private fun NotebookTopBar(
                     active = panel,
                     onClick = onTogglePanel,
                 )
+            }
+        }
+        if (isCompactMass && ctl.toolBarTop) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                TopToolBar(ctl, Modifier.horizontalScroll(rememberScrollState()))
             }
         }
     }
@@ -1091,7 +1138,11 @@ private fun MentorPanel(
     fun ask(text: String, kind: AskKind) {
         val reason = context.app.settings.notReadyReason()
         if (reason != null) {
-            problem = "$reason. Открой настройки → «Нейросеть»."
+            problem = if (BuildConfig.MASS) {
+                "$reason. Открой «Настройки» → «ИИ-наставник»."
+            } else {
+                "$reason. Открой настройки → «Нейросеть»."
+            }
             return
         }
         problem = null
@@ -1145,15 +1196,15 @@ private fun MentorPanel(
                         modifier = Modifier.size(16.dp),
                     )
                 }
-                // Контекст страниц: компактный интуитивный бейдж
+                // Контекст страниц: в массовой редакции отправляется активная страница (честно без фиктивного выбора нескольких страниц)
                 Box(
                     Modifier
-                        .clip(CircleShape)
+                        .clip(if (BuildConfig.MASS) RoundedCornerShape(6.dp) else CircleShape)
                         .background(Brand.Accent.copy(alpha = 0.12f))
-                        .clickable { selectPages = true }
+                        .then(if (!BuildConfig.MASS) Modifier.clickable { selectPages = true } else Modifier)
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    val count = ctl.selectedContextPages?.size ?: 1
+                    val count = if (BuildConfig.MASS) 1 else (ctl.selectedContextPages?.size ?: 1)
                     Text(
                         if (count <= 1) "Стр. ${ctl.index + 1}" else "$count стр.",
                         style = MaterialTheme.typography.labelSmall,
@@ -2120,7 +2171,7 @@ private fun CalmNoteCard(
                         }.padding(vertical = 2.dp),
                     )
                 }
-                when {
+                if (!BuildConfig.MASS) when {
                     carding -> Text("…", style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft, maxLines = 1, softWrap = false)
                     carded != null -> Text(carded!!, style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft, maxLines = 1, softWrap = false)
                     else -> Text(

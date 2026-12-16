@@ -100,9 +100,9 @@ class OpenAiClient(
         }
     }
 
-    /** Официальным OpenAI и OpenRouter ключ нужен всегда; своему прокси — как настроен. */
+    /** Публичным облачным сервисам ключ нужен всегда; своему локальному прокси — как настроен. */
     private val keyRequired: Boolean
-        get() = "api.openai.com" in base || "openrouter.ai" in base
+        get() = requiresApiKey(base)
 
     private fun validate(apiKey: String, request: ChatRequest) {
         if (apiKey.isBlank() && keyRequired) throw AiErrors.noKey(provider)
@@ -126,6 +126,16 @@ class OpenAiClient(
     }
 
     companion object {
+        fun requiresApiKey(baseUrl: String): Boolean {
+            val b = baseUrl.lowercase()
+            return "api.openai.com" in b ||
+                "openrouter.ai" in b ||
+                "llm.api.cloud.yandex.net" in b ||
+                "proxyapi.ru" in b ||
+                "aitunnel.ru" in b ||
+                "vsegpt.ru" in b
+        }
+
         /** Убираем хвост «/chat/completions» и лишний «/», если адрес вставили целиком. */
         fun normalizeBaseUrl(url: String): String = url.trim()
             .removeSuffix("/")
