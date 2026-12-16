@@ -23,7 +23,6 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import app.nastavnik.app
-import app.nastavnik.data.DeviceProfile
 import app.nastavnik.program.SchoolSubject
 import app.nastavnik.ui.learn.SberStudioConnectDialog
 import app.nastavnik.ui.learn.connectAndVerifyGigaChatKey
@@ -31,7 +30,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Главная оболочка массовой редакции (единая для телефона и планшета):
- * 3 спокойные вкладки — «Учёба · Тетради · Я» поверх мягкого прогрессивного размытия.
+ * 4 лаконичные вкладки — «Наставник · Учебники · Тетради · Профиль» поверх глубокого прогрессивного размытия.
  */
 @Composable
 fun MassShell(
@@ -42,6 +41,9 @@ fun MassShell(
     openSubject: (SchoolSubject) -> Unit,
     openCoach: (SchoolSubject?, String?, Uri?) -> Unit,
     openCoachConversation: (Long) -> Unit,
+    openPractice: () -> Unit,
+    openPracticeCode: (String) -> Unit = {},
+    openLab: () -> Unit,
     openReview: () -> Unit,
     openMap: () -> Unit,
     openCoachHistory: () -> Unit,
@@ -64,6 +66,12 @@ fun MassShell(
     var connecting by remember { mutableStateOf(false) }
     var connectedSuccess by remember { mutableStateOf(false) }
     var connectError by remember { mutableStateOf<String?>(null) }
+
+    val openSberConnect = {
+        connectError = null
+        connectedSuccess = false
+        showSberDialog = true
+    }
 
     if (showSberDialog) {
         SberStudioConnectDialog(
@@ -118,17 +126,20 @@ fun MassShell(
                 ),
         ) {
             when (tab) {
-                MassTab.STUDY -> StudyHomeScreen(
+                MassTab.STUDY -> MentorHomeScreen(
                     resumeTick = resumeTick,
-                    onOpenSubject = openSubject,
                     onOpenCoach = openCoach,
                     onOpenCoachConversation = openCoachConversation,
-                    onOpenReview = openReview,
-                    onConnectAi = {
-                        connectError = null
-                        connectedSuccess = false
-                        showSberDialog = true
-                    },
+                    onOpenCoachHistory = openCoachHistory,
+                    onConnectAi = openSberConnect,
+                )
+                MassTab.SHELF -> StudyHomeScreen(
+                    resumeTick = resumeTick,
+                    onOpenSubject = openSubject,
+                    onOpenPractice = openPractice,
+                    onOpenLab = openLab,
+                    onOpenMap = openMap,
+                    onOpenTaskByCode = openPracticeCode,
                 )
                 MassTab.NOTEBOOKS -> MassNotebooksScreen(
                     resumeTick = resumeTick,
@@ -136,6 +147,7 @@ fun MassShell(
                 )
                 MassTab.ME -> MeScreen(
                     resumeTick = resumeTick,
+                    onConnectAi = openSberConnect,
                     onOpenReview = openReview,
                     onOpenMap = openMap,
                     onOpenCoachHistory = openCoachHistory,

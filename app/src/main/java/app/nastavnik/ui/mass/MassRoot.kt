@@ -151,6 +151,9 @@ fun MassRoot(
                         openCoachConversation = { convId ->
                             push(MassRoute.Coach(conversationId = convId))
                         },
+                        openPractice = { push(MassRoute.Practice()) },
+                        openPracticeCode = { code -> push(MassRoute.Practice(MassRoute.Practice.code(code))) },
+                        openLab = { push(MassRoute.Lab()) },
                         openReview = { push(MassRoute.Review) },
                         openMap = { push(MassRoute.Map) },
                         openCoachHistory = { push(MassRoute.CoachHistory) },
@@ -199,7 +202,12 @@ fun MassRoot(
                             initialConversationId = route.conversationId,
                             onInitialConsumed = { consumed = true },
                             onBack = pop,
-                            onOpenProgram = { subj -> push(MassRoute.Subject(subj.id)) },
+                            onOpenProgram = { subj ->
+                                val target = MassRoute.Subject(subj.id)
+                                onMutateStack {
+                                    if (!popTo { it == target }) push(target)
+                                }
+                            },
                             onOpenSettings = { push(MassRoute.Settings) },
                         )
                     }
@@ -207,11 +215,20 @@ fun MassRoot(
                     is MassRoute.Practice -> PracticeScreen(
                         mode = decodePracticeMode(route.modeToken),
                         onBack = pop,
-                        onOpenMap = { push(MassRoute.Map) },
-                        onPracticeTopic = { topicId ->
-                            push(MassRoute.Practice(MassRoute.Practice.topic(topicId)))
+                        onOpenMap = {
+                            onMutateStack {
+                                if (!popTo { it is MassRoute.Map }) push(MassRoute.Map)
+                            }
                         },
-                        onOpenLab = { labId -> push(MassRoute.Lab(labId)) },
+                        onPracticeTopic = { topicId ->
+                            onMutateStack { replaceTop(MassRoute.Practice(MassRoute.Practice.topic(topicId))) }
+                        },
+                        onOpenLab = { labId ->
+                            val target = MassRoute.Lab(labId)
+                            onMutateStack {
+                                if (!popTo { it == target }) push(target)
+                            }
+                        },
                     )
 
                     MassRoute.Map -> KnowledgeMapScreen(
@@ -241,6 +258,16 @@ fun MassRoot(
 
                     is MassRoute.Profile -> ProfileSetupScreen(
                         startDiagnosticDirectly = route.direct,
+                        onPracticeTopic = { topicId ->
+                            onMutateStack {
+                                if (route.direct && stack.size > 1) {
+                                    replaceTop(MassRoute.Practice(MassRoute.Practice.topic(topicId)))
+                                } else {
+                                    reset(MassRoute.Home(MassTab.STUDY))
+                                    push(MassRoute.Practice(MassRoute.Practice.topic(topicId)))
+                                }
+                            }
+                        },
                         onDone = {
                             if (route.direct && stack.size > 1) {
                                 pop()
@@ -268,23 +295,25 @@ fun MassRoot(
                         )
                     }
 
-                    MassRoute.Review -> ReviewScreen(
+                    MassRoute.Review -> MassReviewScreen(
                         onBack = pop,
-                        onExample = { push(MassRoute.CleanTest) },
+                        onOpenNotebooks = { goHome(MassTab.NOTEBOOKS) },
                     )
 
-                    MassRoute.CleanHistory -> HistoryScreen(
+                    MassRoute.CleanHistory -> MassCleanHistoryScreen(
                         onBack = pop,
                         onCleanReady = { push(MassRoute.Clean) },
+                        onOpenExample = { push(MassRoute.CleanTest) },
+                        onOpenNotebooks = { goHome(MassTab.NOTEBOOKS) },
                     )
 
-                    MassRoute.Clean -> CleanScreen(
+                    MassRoute.Clean -> MassCleanScreen(
                         onClose = pop,
                         onSettings = { push(MassRoute.Settings) },
                         onExample = { push(MassRoute.CleanTest) },
                     )
 
-                    MassRoute.CleanTest -> CleanTestScreen(
+                    MassRoute.CleanTest -> MassCleanTestScreen(
                         onBack = pop,
                     )
 

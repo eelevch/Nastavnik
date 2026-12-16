@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +71,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
@@ -95,12 +97,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.nastavnik.R
+import app.nastavnik.theme.MascotColor
 import app.nastavnik.ui.Brand
+import app.nastavnik.ui.MascotIcon
 
 enum class MassTab(val label: String, val icon: Int) {
-    STUDY("Учёба", R.drawable.ic_book),
+    STUDY("Наставник", R.drawable.ic_sparkle),
+    SHELF("Учебники", R.drawable.ic_book),
     NOTEBOOKS("Тетради", R.drawable.ic_notebook),
-    ME("Я", R.drawable.ic_person),
+    ME("Профиль", R.drawable.ic_person),
 }
 
 /**
@@ -196,87 +201,94 @@ fun massTypography(scale: Float = 1f): Typography {
     return Typography(
         displaySmall = TextStyle(
             fontFamily = MassFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = (30f * k).sp,
-            lineHeight = (36f * k).sp,
-            letterSpacing = (-0.3f).sp,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (26f * k).sp,
+            lineHeight = (32f * k).sp,
+            letterSpacing = (-0.5f).sp,
+            fontFeatureSettings = "tnum",
         ),
         headlineMedium = TextStyle(
             fontFamily = MassFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = (26f * k).sp,
-            lineHeight = (32f * k).sp,
-            letterSpacing = (-0.2f).sp,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (21f * k).sp,
+            lineHeight = (27f * k).sp,
+            letterSpacing = (-0.4f).sp,
         ),
         headlineSmall = TextStyle(
             fontFamily = MassFontFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = (22f * k).sp,
-            lineHeight = (28f * k).sp,
+            fontSize = (18f * k).sp,
+            lineHeight = (24f * k).sp,
+            letterSpacing = (-0.3f).sp,
         ),
         titleLarge = TextStyle(
             fontFamily = MassFontFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = (22f * k).sp,
-            lineHeight = (28f * k).sp,
+            fontSize = (18f * k).sp,
+            lineHeight = (24f * k).sp,
+            letterSpacing = (-0.25f).sp,
         ),
         titleMedium = TextStyle(
             fontFamily = MassFontFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = (17f * k).sp,
-            lineHeight = (24f * k).sp,
+            fontSize = (15.5f * k).sp,
+            lineHeight = (21f * k).sp,
+            letterSpacing = (-0.15f).sp,
         ),
         titleSmall = TextStyle(
             fontFamily = MassFontFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = (15f * k).sp,
-            lineHeight = (20f * k).sp,
+            fontWeight = FontWeight.Medium,
+            fontSize = (14f * k).sp,
+            lineHeight = (19f * k).sp,
         ),
         bodyLarge = TextStyle(
             fontFamily = MassFontFamily,
             fontWeight = FontWeight.Normal,
-            fontSize = (16f * k).sp,
-            lineHeight = (24f * k).sp,
+            fontSize = (15.5f * k).sp,
+            lineHeight = (23f * k).sp,
         ),
         bodyMedium = TextStyle(
             fontFamily = MassFontFamily,
             fontWeight = FontWeight.Normal,
-            fontSize = (15f * k).sp,
-            lineHeight = (22f * k).sp,
+            fontSize = (14f * k).sp,
+            lineHeight = (20f * k).sp,
         ),
         bodySmall = TextStyle(
             fontFamily = MassFontFamily,
             fontWeight = FontWeight.Normal,
-            fontSize = (13f * k).sp,
-            lineHeight = (18f * k).sp,
+            fontSize = (12.5f * k).sp,
+            lineHeight = (17.5f * k).sp,
         ),
         labelLarge = TextStyle(
             fontFamily = MassFontFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = (15f * k).sp,
-            lineHeight = (20f * k).sp,
+            fontWeight = FontWeight.Medium,
+            fontSize = (14f * k).sp,
+            lineHeight = (19f * k).sp,
+            fontFeatureSettings = "tnum",
         ),
         labelMedium = TextStyle(
             fontFamily = MassFontFamily,
             fontWeight = FontWeight.Medium,
-            fontSize = (13f * k).sp,
-            lineHeight = (18f * k).sp,
+            fontSize = (12.5f * k).sp,
+            lineHeight = (16f * k).sp,
+            fontFeatureSettings = "tnum",
         ),
         labelSmall = TextStyle(
             fontFamily = MassFontFamily,
             fontWeight = FontWeight.Medium,
-            fontSize = (12f * k).sp,
-            lineHeight = (16f * k).sp,
+            fontSize = (11.5f * k).sp,
+            lineHeight = (15f * k).sp,
+            fontFeatureSettings = "tnum",
         ),
     )
 }
 
 private val MassShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(24.dp),
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(12.dp),
+    extraLarge = RoundedCornerShape(12.dp),
 )
 
 private fun massColorScheme(p: MassPalette) = if (p.dark) {
@@ -367,7 +379,38 @@ enum class MassButtonKind { Primary, Secondary, Outline, Text, Danger }
 enum class MassButtonSize { Large, Medium }
 
 /**
- * Кнопка дизайн-системы «Тихая полка»: скругление 14.dp, ripple, зона нажатия ≥ 48.dp, до 2 строк без обрезки.
+ * Живой круглый маскот-сфера для массовой редакции: оборачивает 120 FPS `MascotIcon`
+ * с разрешением пресета цвета под индиго-акцент темы (без правок исходного `MascotIcon.kt`).
+ */
+@Composable
+fun MassMascot(
+    modifier: Modifier = Modifier,
+    sizeDp: Dp = 88.dp,
+    mascotColorId: String? = null,
+    writing: Boolean = false,
+    thinking: Boolean = false,
+    speaking: Boolean = false,
+    listening: Boolean = false,
+    voiceLevel: Float = 0f,
+    gazeTarget: Offset? = null,
+) {
+    val raw = MascotColor.fromId(mascotColorId)
+    val resolved = if (raw == MascotColor.THEME) MascotColor.VIOLET else raw
+    MascotIcon(
+        writing = writing,
+        thinking = thinking,
+        speaking = speaking,
+        listening = listening,
+        voiceLevel = voiceLevel,
+        sizeDp = sizeDp,
+        colorOverride = resolved,
+        gazeTarget = gazeTarget,
+        modifier = modifier,
+    )
+}
+
+/**
+ * Кнопка дизайн-системы (уровень Linear / Vercel): скругление 10.dp, ripple, зона нажатия ≥ 48.dp.
  */
 @Composable
 fun MassButton(
@@ -381,10 +424,10 @@ fun MassButton(
 ) {
     val mc = MassColors.current
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(10.dp)
     val minHeight = when (size) {
-        MassButtonSize.Large -> 52.dp
-        MassButtonSize.Medium -> 44.dp
+        MassButtonSize.Large -> 46.dp
+        MassButtonSize.Medium -> 38.dp
     }
 
     val bg = when (kind) {
@@ -423,23 +466,29 @@ fun MassButton(
                 onClick = onClick,
             )
             .padding(
-                horizontal = if (kind == MassButtonKind.Text) 12.dp else 16.dp,
-                vertical = 10.dp,
+                horizontal = if (kind == MassButtonKind.Text) 10.dp else 14.dp,
+                vertical = 8.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
     ) {
         if (icon != null) {
             Icon(
                 painter = painterResource(icon),
                 contentDescription = null,
                 tint = fg,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (kind == MassButtonKind.Primary || kind == MassButtonKind.Secondary) {
+                    FontWeight.SemiBold
+                } else {
+                    FontWeight.Medium
+                },
+            ),
             color = fg,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -449,7 +498,7 @@ fun MassButton(
 }
 
 /**
- * Спокойная бумажная карточка без тени: скругление 16.dp, тонкая линия `1.dp` и ripple при нажатии.
+ * Архитектурная карточка без тени: скругление 12.dp, тонкая структурная линия `1.dp`.
  */
 @Composable
 fun MassCard(
@@ -457,8 +506,8 @@ fun MassCard(
     onClick: (() -> Unit)? = null,
     backgroundColor: Color? = null,
     borderColor: Color? = null,
-    cornerRadius: Dp = 16.dp,
-    contentPadding: PaddingValues = PaddingValues(16.dp),
+    cornerRadius: Dp = 12.dp,
+    contentPadding: PaddingValues = PaddingValues(14.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val mc = MassColors.current
@@ -488,7 +537,7 @@ fun MassCard(
                 },
             )
             .padding(contentPadding),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         CompositionLocalProvider(LocalContentColor provides mc.ink) {
             content()
@@ -497,7 +546,128 @@ fun MassCard(
 }
 
 /**
- * Универсальная строка действия или списка (≥ 56.dp): круглая подложка иконки 40.dp, заголовок, подзаголовок и шеврон.
+ * Сгруппированный список в стиле Linear / Notion: единая плоскость `12.dp` с тонкими разделителями `1.dp`.
+ */
+@Composable
+fun MassGroupCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val mc = MassColors.current
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(mc.surface)
+            .border(1.dp, mc.line, shape),
+    ) {
+        CompositionLocalProvider(LocalContentColor provides mc.ink) {
+            content()
+        }
+    }
+}
+
+/** Строка внутри [MassGroupCard] со сдержанной монохромной иконкой и тонким разделителем. */
+@Composable
+fun MassGroupRow(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    icon: Int? = null,
+    iconTint: Color? = null,
+    badgeText: String? = null,
+    showDivider: Boolean = false,
+    showChevron: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val mc = MassColors.current
+    val interaction = remember { MutableInteractionSource() }
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = ripple(),
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .semantics(mergeDescendants = true) {}
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = null,
+                    tint = iconTint ?: mc.inkSoft,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = mc.ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = mc.inkSoft,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (!badgeText.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(mc.surfaceAlt)
+                        .border(1.dp, mc.line, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = mc.inkSoft,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (trailing != null) {
+                trailing()
+            } else if (showChevron) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_chevron),
+                    contentDescription = null,
+                    tint = mc.inkMuted,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = if (icon != null) 44.dp else 14.dp),
+                thickness = 1.dp,
+                color = mc.line,
+            )
+        }
+    }
+}
+
+/**
+ * Универсальная строка действия или списка (≥ 52.dp): компактный квадрат иконки 32.dp (8.dp), заголовок и шеврон.
  */
 @Composable
 fun MassListRow(
@@ -515,13 +685,13 @@ fun MassListRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val mc = MassColors.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     val interaction = remember { MutableInteractionSource() }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 52.dp)
             .clip(shape)
             .background(mc.surface)
             .border(1.dp, mc.line, shape)
@@ -532,29 +702,29 @@ fun MassListRow(
                 onClick = onClick,
             )
             .semantics(mergeDescendants = true) {}
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (icon != null) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(iconBg ?: mc.surfaceAlt),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painter = painterResource(icon),
                     contentDescription = null,
-                    tint = iconTint ?: mc.accentText,
-                    modifier = Modifier.size(20.dp),
+                    tint = iconTint ?: mc.inkSoft,
+                    modifier = Modifier.size(17.dp),
                 )
             }
         }
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(
                 text = title,
@@ -576,14 +746,14 @@ fun MassListRow(
         if (!badgeText.isNullOrBlank()) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(badgeBg ?: mc.accentSoft)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(badgeBg ?: mc.surfaceAlt)
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
             ) {
                 Text(
                     text = badgeText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = badgeFg ?: mc.accentText,
+                    color = badgeFg ?: mc.inkSoft,
                     maxLines = 1,
                 )
             }
@@ -595,13 +765,13 @@ fun MassListRow(
                 painter = painterResource(R.drawable.ic_chevron),
                 contentDescription = null,
                 tint = mc.inkMuted,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
         }
     }
 }
 
-/** Кнопка-иконка с гарантированной зоной нажатия ≥ 48.dp и ripple. */
+/** Кнопка-иконка: компактная геометрия 38.dp (10.dp) при полной зоне касания ≥ 48.dp. */
 @Composable
 fun MassIconButton(
     icon: Int,
@@ -610,38 +780,44 @@ fun MassIconButton(
     tint: Color? = null,
     backgroundColor: Color? = null,
     bordered: Boolean = true,
-    size: Dp = 48.dp,
+    size: Dp = 38.dp,
     onClick: () -> Unit,
 ) {
     val mc = MassColors.current
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(10.dp)
     val bg = backgroundColor ?: mc.surface
 
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .size(size)
-            .clip(shape)
-            .background(bg)
-            .then(
-                if (bordered && backgroundColor == null) Modifier.border(1.dp, mc.line, shape)
-                else Modifier,
-            )
             .clickable(
                 interactionSource = interaction,
-                indication = ripple(),
+                indication = null,
                 role = Role.Button,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            painter = painterResource(icon),
-            contentDescription = contentDescription,
-            tint = tint ?: mc.ink,
-            modifier = Modifier.size(20.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(shape)
+                .background(bg)
+                .then(
+                    if (bordered && backgroundColor == null) Modifier.border(1.dp, mc.line, shape)
+                    else Modifier,
+                )
+                .indication(interaction, ripple()),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = contentDescription,
+                tint = tint ?: mc.ink,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 
@@ -885,7 +1061,7 @@ fun MassChip(
 ) {
     val mc = MassColors.current
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(8.dp)
     val bg = if (selected) mc.accentSoft else mc.surface
     val border = if (selected) mc.accent else mc.line
     val fg = if (selected) mc.accentText else mc.ink
@@ -893,9 +1069,11 @@ fun MassChip(
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clickable(
+            .selectable(
+                selected = selected,
                 interactionSource = interaction,
                 indication = null,
+                role = Role.RadioButton,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
@@ -905,14 +1083,8 @@ fun MassChip(
                 .clip(shape)
                 .background(bg)
                 .border(1.dp, border, shape)
-                .selectable(
-                    selected = selected,
-                    interactionSource = interaction,
-                    indication = ripple(),
-                    role = Role.RadioButton,
-                    onClick = onClick,
-                )
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .indication(interaction, ripple())
+                .padding(horizontal = 11.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         ) {
@@ -1039,16 +1211,17 @@ fun MassEmptyState(
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(mc.surfaceAlt),
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(mc.surfaceAlt)
+                    .border(1.dp, mc.line, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painter = painterResource(icon),
                     contentDescription = null,
                     tint = mc.inkSoft,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
             Text(
@@ -1084,7 +1257,7 @@ fun MassErrorBox(
     onRetry: (() -> Unit)? = null,
 ) {
     val mc = MassColors.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(10.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1117,7 +1290,7 @@ fun MassErrorBox(
 fun MassSkeleton(
     modifier: Modifier = Modifier,
     height: Dp = 64.dp,
-    cornerRadius: Dp = 14.dp,
+    cornerRadius: Dp = 10.dp,
 ) {
     val mc = MassColors.current
     Box(
@@ -1135,6 +1308,7 @@ fun MassSkeleton(
 fun MassSheet(
     onDismiss: () -> Unit,
     title: String? = null,
+    scrollable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val mc = MassColors.current
@@ -1149,6 +1323,7 @@ fun MassSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
@@ -1242,7 +1417,7 @@ fun MassTextField(
         modifier = modifier.fillMaxWidth(),
         singleLine = singleLine,
         maxLines = maxLines,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = mc.ink),
         placeholder = if (placeholder.isNotBlank()) {
             { Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = mc.inkMuted) }

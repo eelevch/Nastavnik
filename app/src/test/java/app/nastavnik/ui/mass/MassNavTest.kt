@@ -12,6 +12,7 @@ class MassNavTest {
     fun encodeDecodeRoundTripForEveryRoute() {
         val routes = listOf(
             MassRoute.Home(MassTab.STUDY),
+            MassRoute.Home(MassTab.SHELF),
             MassRoute.Home(MassTab.NOTEBOOKS),
             MassRoute.Home(MassTab.ME),
             MassRoute.Subject("algebra"),

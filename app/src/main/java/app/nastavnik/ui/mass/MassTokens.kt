@@ -1,52 +1,53 @@
 package app.nastavnik.ui.mass
 
 /**
- * Семантические цветовые токены дизайн-системы массовой редакции v2 — «Тихая полка».
- * Чистый Kotlin (`Long` ARGB) без Android/Compose-зависимостей для строгой JVM-проверки контрастности WCAG AA.
+ * Архитектурные цветовые токены массовой редакции v3 (уровень Linear / Notion / Vercel):
+ * сдержанная монохромная шкала поверхностей, тонкие структурные линии 1.dp и один точный индиго-акцент.
+ * Чистый Kotlin (`0xAARRGGBB`) без Android-зависимостей — все текстовые пары проверяются на WCAG 2.1 AA (≥ 4.5:1)
+ * в `MassTokensContrastTest`.
  */
 object MassTokens {
     object Light {
-        const val bg: Long = 0xFFF7F6F3
+        const val bg: Long = 0xFFF9F9FB
         const val surface: Long = 0xFFFFFFFF
-        const val surfaceAlt: Long = 0xFFF0EEEA
-        const val line: Long = 0xFFE6E3DD
-        const val lineStrong: Long = 0xFFD2CEC6
-        const val ink: Long = 0xFF1B1D21
-        const val inkSoft: Long = 0xFF565B63
-        /** Подстроен с #6E737A до #62676E с сохранением холодного оттенка ради WCAG AA ≥ 4.5 на bg/surfaceAlt. */
-        const val inkMuted: Long = 0xFF62676E
-        const val accent: Long = 0xFF3346D3
+        const val surfaceAlt: Long = 0xFFF2F3F7
+        const val line: Long = 0xFFE5E7EE
+        const val lineStrong: Long = 0xFFD0D5E0
+        const val ink: Long = 0xFF111318
+        const val inkSoft: Long = 0xFF4E5564
+        const val inkMuted: Long = 0xFF616877
+        const val accent: Long = 0xFF3B49DF
         const val onAccent: Long = 0xFFFFFFFF
-        const val accentSoft: Long = 0xFFECEEFD
-        const val accentText: Long = 0xFF2B3BB5
-        const val success: Long = 0xFF17784B
-        const val successSoft: Long = 0xFFE4F3EB
-        const val warning: Long = 0xFF9A5A00
-        const val warningSoft: Long = 0xFFFFF1DB
-        const val danger: Long = 0xFFC2372E
-        const val dangerSoft: Long = 0xFFFCEBE9
-        const val focus: Long = accent
+        const val accentSoft: Long = 0xFFEEF0FF
+        const val accentText: Long = 0xFF2D3AB8
+        const val success: Long = 0xFF157347
+        const val successSoft: Long = 0xFFE9F7EF
+        const val warning: Long = 0xFF945300
+        const val warningSoft: Long = 0xFFFEF4E6
+        const val danger: Long = 0xFFC02626
+        const val dangerSoft: Long = 0xFFFDECEC
+        const val focus: Long = 0xFF3B49DF
     }
 
     object Dark {
-        const val bg: Long = 0xFF121316
-        const val surface: Long = 0xFF1B1D21
-        const val surfaceAlt: Long = 0xFF24262B
-        const val line: Long = 0xFF30333A
-        const val lineStrong: Long = 0xFF3D4048
-        const val ink: Long = 0xFFECEDEF
-        const val inkSoft: Long = 0xFFB0B4BB
-        const val inkMuted: Long = 0xFF969AA2
-        const val accent: Long = 0xFF8E9CFF
-        const val onAccent: Long = 0xFF10121A
-        const val accentSoft: Long = 0xFF23284A
-        const val accentText: Long = 0xFFA9B4FF
-        const val success: Long = 0xFF5CC48D
-        const val successSoft: Long = 0xFF17301F
-        const val warning: Long = 0xFFF0B357
-        const val warningSoft: Long = 0xFF33270F
-        const val danger: Long = 0xFFFF8A80
-        const val dangerSoft: Long = 0xFF3A1D1B
-        const val focus: Long = accent
+        const val bg: Long = 0xFF0D0E12
+        const val surface: Long = 0xFF14161C
+        const val surfaceAlt: Long = 0xFF1C1F27
+        const val line: Long = 0xFF232731
+        const val lineStrong: Long = 0xFF333947
+        const val ink: Long = 0xFFF2F3F7
+        const val inkSoft: Long = 0xFFA0A7B5
+        const val inkMuted: Long = 0xFF8890A0
+        const val accent: Long = 0xFF818CF8
+        const val onAccent: Long = 0xFF0B0D14
+        const val accentSoft: Long = 0xFF1D2240
+        const val accentText: Long = 0xFFA5B4FC
+        const val success: Long = 0xFF4ADE80
+        const val successSoft: Long = 0xFF122B1E
+        const val warning: Long = 0xFFFBBF24
+        const val warningSoft: Long = 0xFF2D210B
+        const val danger: Long = 0xFFF87171
+        const val dangerSoft: Long = 0xFF311518
+        const val focus: Long = 0xFF818CF8
     }
 }
