@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -81,10 +82,10 @@ private val STUDY_GRADE_ROWS = listOf(
 fun StudyHomeScreen(
     resumeTick: Int,
     onOpenSubject: (SchoolSubject) -> Unit,
-    onOpenCoach: (SchoolSubject?, String?, Uri?) -> Unit,
-    onOpenCoachConversation: (Long) -> Unit,
-    onOpenReview: () -> Unit,
-    onConnectAi: () -> Unit,
+    onOpenPractice: () -> Unit,
+    onOpenLab: () -> Unit,
+    onOpenMap: () -> Unit,
+    onOpenTaskByCode: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val host = context.app
@@ -94,30 +95,14 @@ fun StudyHomeScreen(
     val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
     val progState by host.programs.flow.collectAsStateWithLifecycle()
     val grade = Prompts.effectiveMassGrade(settings.learnerGrade)
-    val aiReady by host.settings.aiReady.collectAsStateWithLifecycle()
 
-    var dueCards by remember { mutableIntStateOf(0) }
-    var recentCoach by remember { mutableStateOf<Conversation?>(null) }
     var showShelfEditor by remember { mutableStateOf(false) }
     var showGradeSheet by remember { mutableStateOf(false) }
+    var showCodeDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(grade) {
+    LaunchedEffect(grade, resumeTick) {
         withContext(Dispatchers.IO) {
             host.programs.ensureDefaultsForGrade(grade)
-        }
-    }
-
-    LaunchedEffect(resumeTick) {
-        withContext(Dispatchers.IO) {
-            val now = System.currentTimeMillis()
-            val due = runCatching { host.db.cards().dueCount(now) }.getOrDefault(0)
-            val cutoff = now - RECENT_COACH_WINDOW_MS
-            val recent = runCatching {
-                host.db.conversations().all()
-                    .firstOrNull { it.subject.startsWith("coach:") && it.updatedAt >= cutoff }
-            }.getOrNull()
-            dueCards = due
-            recentCoach = recent
         }
     }
 
@@ -130,40 +115,30 @@ fun StudyHomeScreen(
         }
     }
 
-    val quickCamera = rememberImporters(
-        onImages = { uris ->
-            val first = uris.firstOrNull() ?: return@rememberImporters
-            onOpenCoach(null, null, first)
-        },
-        onPdf = { _ -> },
-    )
-
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(mc.bg)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // Верхний центрированный блок (maxWidth = 720.dp)
         Column(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. Заголовок «Учёба» + чип класса
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Учёба",
-                    style = MaterialTheme.typography.displaySmall,
+                    text = "Учебники",
+                    style = MaterialTheme.typography.headlineMedium,
                     color = mc.ink,
                 )
                 MassChip(
@@ -173,106 +148,38 @@ fun StudyHomeScreen(
                 )
             }
 
-            // 2. Главная карточка «Разобрать задание»
-            MassCard(
-                onClick = { onOpenCoach(null, null, null) },
-                backgroundColor = mc.surface,
-                borderColor = mc.lineStrong,
-                contentPadding = PaddingValues(16.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(mc.accentSoft)
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = "Сфотографировать задание",
-                            ) { quickCamera.camera() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_camera),
-                            contentDescription = "Камера",
-                            tint = mc.accentText,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Text(
-                            text = "Разобрать задание",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = mc.ink,
-                        )
-                        Text(
-                            text = "Сфоткай или напиши — разберём по шагам, без готового ответа",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = mc.inkSoft,
-                        )
-                    }
-                    Icon(
-                        painter = painterResource(R.drawable.ic_chevron),
-                        contentDescription = null,
-                        tint = mc.inkMuted,
-                        modifier = Modifier.size(18.dp),
+            // Быстрый вход в офлайн-инструменты математики (0 ₽, работают без интернета)
+            MassGroupCard {
+                MassGroupRow(
+                    title = "Тренажёр задач",
+                    subtitle = "Офлайн-задачи с диагностикой ошибок и второй попыткой",
+                    icon = R.drawable.ic_target,
+                    showDivider = true,
+                    onClick = onOpenPractice,
+                )
+                if (grade !in 1..4) {
+                    MassGroupRow(
+                        title = "Живые графики и фигуры",
+                        subtitle = "Интерактивные параболы, прямые, треугольники и логарифмы",
+                        icon = R.drawable.ic_axes,
+                        showDivider = true,
+                        onClick = onOpenLab,
                     )
                 }
-            }
-
-            // 3. Не более 2 контекстных строк по приоритету
-            val contextRows = buildList<@Composable () -> Unit> {
-                if (!aiReady) {
-                    add {
-                        MassListRow(
-                            title = "Подключить бесплатный ИИ · 1 минута",
-                            subtitle = "Вход по Сбер ID без VPN — ключ подхватится сам",
-                            icon = R.drawable.ic_sparkle,
-                            iconTint = mc.accentText,
-                            iconBg = mc.accentSoft,
-                            onClick = onConnectAi,
-                        )
-                    }
-                }
-                val rc = recentCoach
-                if (rc != null && size < 2) {
-                    val subjTitle = SchoolSubject.byId(rc.subject.removePrefix("coach:"))?.title
-                    add {
-                        MassListRow(
-                            title = "Продолжить: ${rc.title}",
-                            subtitle = subjTitle ?: "Прошлый разбор задания",
-                            icon = R.drawable.ic_bulb,
-                            iconTint = mc.accentText,
-                            iconBg = mc.surfaceAlt,
-                            onClick = { onOpenCoachConversation(rc.id) },
-                        )
-                    }
-                }
-                if (dueCards > 0 && size < 2) {
-                    add {
-                        MassListRow(
-                            title = "Повторить карточки · $dueCards",
-                            subtitle = "Интервальное повторение по конспектам",
-                            icon = R.drawable.ic_cards,
-                            iconTint = mc.warning,
-                            iconBg = mc.warningSoft,
-                            onClick = onOpenReview,
-                        )
-                    }
-                }
-            }
-
-            if (contextRows.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    contextRows.forEach { it() }
-                }
+                MassGroupRow(
+                    title = "Карта знаний",
+                    subtitle = if (grade in 1..4) "Базовые темы по школьной математике" else "Освоенные темы и пробелы по школьной математике",
+                    icon = R.drawable.ic_chart,
+                    showDivider = true,
+                    onClick = onOpenMap,
+                )
+                MassGroupRow(
+                    title = "Открыть задачу по коду",
+                    subtitle = "Введи код задачи, которым поделился друг или учитель",
+                    icon = R.drawable.ic_search,
+                    showDivider = false,
+                    onClick = { showCodeDialog = true },
+                )
             }
         }
 
@@ -372,16 +279,17 @@ fun StudyHomeScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(40.dp)
-                                                    .clip(CircleShape)
-                                                    .background(mc.surfaceAlt),
+                                                    .size(36.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(mc.surfaceAlt)
+                                                    .border(1.dp, mc.line, RoundedCornerShape(10.dp)),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Icon(
                                                     painter = painterResource(R.drawable.ic_plus),
                                                     contentDescription = "Добавить предмет",
                                                     tint = mc.inkSoft,
-                                                    modifier = Modifier.size(20.dp),
+                                                    modifier = Modifier.size(18.dp),
                                                 )
                                             }
                                         }
@@ -405,7 +313,31 @@ fun StudyHomeScreen(
             }
         }
 
-        Spacer(Modifier.height(96.dp))
+        Spacer(Modifier.navigationBarsPadding().height(96.dp))
+    }
+
+    if (showCodeDialog) {
+        var codeDraft by remember { mutableStateOf("") }
+        MassDialog(
+            onDismiss = { showCodeDialog = false },
+            title = "Код задачи",
+            bodyContent = {
+                MassTextField(
+                    value = codeDraft,
+                    onValueChange = { codeDraft = it },
+                    placeholder = "Например: LIN_EQ-1-1A",
+                    onClear = if (codeDraft.isNotEmpty()) ({ codeDraft = "" }) else null,
+                )
+            },
+            confirmText = "Открыть",
+            onConfirm = {
+                val clean = codeDraft.trim()
+                if (clean.isNotEmpty()) {
+                    showCodeDialog = false
+                    onOpenTaskByCode(clean)
+                }
+            },
+        )
     }
 
     if (showGradeSheet) {
@@ -501,6 +433,7 @@ private fun ShelfEditorSheet(
     MassSheet(
         onDismiss = onDismiss,
         title = "Предметы на полке",
+        scrollable = false,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -574,7 +507,7 @@ private fun ShelfSubjectToggleRow(
     onClick: () -> Unit,
 ) {
     val mc = MassColors.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(10.dp)
     val enabled = !selected || canDeselect
     val interaction = remember { MutableInteractionSource() }
 
@@ -612,12 +545,13 @@ private fun ShelfSubjectToggleRow(
             color = mc.ink,
             modifier = Modifier.weight(1f),
         )
+        val checkShape = RoundedCornerShape(6.dp)
         Box(
             modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
+                .size(20.dp)
+                .clip(checkShape)
                 .background(if (selected) mc.accent else Color.Transparent)
-                .border(1.5.dp, if (selected) mc.accent else mc.lineStrong, CircleShape),
+                .border(1.5.dp, if (selected) mc.accent else mc.lineStrong, checkShape),
             contentAlignment = Alignment.Center,
         ) {
             if (selected) {

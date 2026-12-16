@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -94,7 +95,7 @@ fun CoachHistoryScreen(
             when {
                 coachItems == null -> {
                     items(3) {
-                        MassSkeleton(height = 72.dp, cornerRadius = 16.dp)
+                        MassSkeleton(height = 72.dp, cornerRadius = 12.dp)
                     }
                 }
                 coachItems.isEmpty() -> {
@@ -167,7 +168,7 @@ fun CoachHistoryScreen(
                 }
             }
             item("bottom_pad") {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.navigationBarsPadding().height(16.dp))
             }
         }
     }

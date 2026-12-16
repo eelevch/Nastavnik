@@ -5,12 +5,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -111,7 +114,7 @@ fun TextbookPickerScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             MassTopBar(
-                title = "Учебник · ${subject.shortTitle}",
+                title = "Учебник · ${SubjectStyle.shelfTitle(subject)}",
                 onBack = onBack,
             )
 
@@ -123,10 +126,11 @@ fun TextbookPickerScreen(
                 onClear = { query = "" },
             )
 
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (grade in 1..11) {
                     MassChip(
@@ -176,7 +180,7 @@ fun TextbookPickerScreen(
                         grade = grade,
                         selected = book.id == currentBookId && prog.mode == ProgramMode.TEXTBOOK,
                         onSelect = {
-                            scope.launch(Dispatchers.IO) {
+                            host.appScope.launch(Dispatchers.IO) {
                                 host.programs.selectTextbook(subject, book.id)
                             }
                             onBack()
@@ -197,7 +201,7 @@ fun TextbookPickerScreen(
                     icon = R.drawable.ic_pen,
                     onClick = { showCustomDialog = true },
                 )
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.navigationBarsPadding().height(20.dp))
             }
         }
     }
@@ -206,7 +210,7 @@ fun TextbookPickerScreen(
         var customDraft by remember(prog.customTitle) { mutableStateOf(prog.customTitle) }
         MassDialog(
             onDismiss = { showCustomDialog = false },
-            title = "Своя программа · ${subject.shortTitle}",
+            title = "Своя программа · ${SubjectStyle.shelfTitle(subject)}",
             bodyContent = {
                 MassTextField(
                     value = customDraft,
@@ -217,7 +221,7 @@ fun TextbookPickerScreen(
             },
             confirmText = "Сохранить",
             onConfirm = {
-                scope.launch(Dispatchers.IO) {
+                host.appScope.launch(Dispatchers.IO) {
                     host.programs.setExperimental(subject, customDraft)
                 }
                 showCustomDialog = false
@@ -235,7 +239,7 @@ private fun TextbookPickerRow(
     onSelect: () -> Unit,
 ) {
     val mc = MassColors.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     val interaction = remember { MutableInteractionSource() }
 
     Row(

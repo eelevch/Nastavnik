@@ -1,7 +1,11 @@
 package app.nastavnik.ui.mass
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,12 +15,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,25 +36,33 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.R
 import app.nastavnik.ai.Prompts
 import app.nastavnik.app
 import app.nastavnik.learn.ProgramRepo
+import app.nastavnik.theme.MascotColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Вкладка «Я» массовой редакции («Тихая полка»):
- * класс с быстрым изменением, карточки для повторения, карта знаний, история разборов, чистовики и настройки.
+ * Вкладка «Профиль» массовой редакции (уровень Linear / Notion):
+ * статус Сбер GigaChat, выбор цвета круглого маскота, класс и единый сгруппированный список разделов.
  */
 @Composable
 fun MeScreen(
     resumeTick: Int,
+    onConnectAi: () -> Unit,
     onOpenReview: () -> Unit,
     onOpenMap: () -> Unit,
     onOpenCoachHistory: () -> Unit,
@@ -58,9 +75,9 @@ fun MeScreen(
     val mc = MassColors.current
 
     val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
-    val progState by host.programs.flow.collectAsStateWithLifecycle()
+    val aiReady by host.settings.aiReady.collectAsStateWithLifecycle()
     val grade = Prompts.effectiveMassGrade(settings.learnerGrade)
-    val summary = remember(progState, grade) { host.programs.shortProgramSummary(grade) }
+    val currentMascotColor = MascotColor.fromId(settings.mascotColor)
 
     var dueCards by remember { mutableIntStateOf(0) }
     var coachCount by remember { mutableIntStateOf(0) }
@@ -81,108 +98,154 @@ fun MeScreen(
             .background(mc.bg)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "Я",
-                style = MaterialTheme.typography.displaySmall,
+                text = "Профиль",
+                style = MaterialTheme.typography.headlineMedium,
                 color = mc.ink,
             )
 
-            // Карточка профиля (класс + учебники + «Изменить»)
-            MassCard(
-                onClick = { showGradeSheet = true },
-                contentPadding = PaddingValues(16.dp),
-            ) {
+            // 1. Облик круглого маскота + статус ИИ
+            MassCard(contentPadding = PaddingValues(14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    MassMascot(
+                        sizeDp = 50.dp,
+                        mascotColorId = settings.mascotColor,
+                    )
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = ProgramRepo.gradeFullLabel(grade),
-                            style = MaterialTheme.typography.titleLarge,
+                            text = "Облик наставника · ${currentMascotColor.title}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = mc.ink,
                         )
                         Text(
-                            text = summary,
+                            text = if (aiReady) "Сбер GigaChat подключён и готов к разбору" else "Бесплатный ИИ подключается по Сбер ID за 1 мин",
                             style = MaterialTheme.typography.bodySmall,
-                            color = mc.inkSoft,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            color = if (aiReady) mc.success else mc.inkSoft,
                         )
                     }
+                }
+
+                // Все 7 цветовых тем маскота (Персик, Индиго, Изумруд, Океан, Орхидея, Янтарь, Обсидиан) без обрезки
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MascotColor.entries.filter { it != MascotColor.THEME }.forEach { preset ->
+                        val selected = preset == currentMascotColor ||
+                            (currentMascotColor == MascotColor.THEME && preset == MascotColor.VIOLET)
+                        val stops = preset.resolveStops(0xFF3B49DF.toInt())
+                        Box(
+                            modifier = Modifier
+                                .width(42.dp)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(role = Role.RadioButton) {
+                                    host.settings.setMascotColor(preset)
+                                }
+                                .semantics { contentDescription = "Цвет маскота ${preset.title}" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (selected) Modifier.border(2.dp, mc.ink, CircleShape)
+                                        else Modifier.border(1.dp, mc.line, CircleShape),
+                                    )
+                                    .padding(3.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(stops.coreArgb), Color(stops.midArgb), Color(stops.rimArgb)),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
+                }
+
+                if (!aiReady) {
                     MassButton(
-                        text = "Изменить",
-                        onClick = { showGradeSheet = true },
-                        kind = MassButtonKind.Text,
+                        text = "Подключить по Сбер ID",
+                        onClick = onConnectAi,
+                        modifier = Modifier.fillMaxWidth(),
+                        kind = MassButtonKind.Primary,
                         size = MassButtonSize.Medium,
+                        icon = R.drawable.ic_sparkle,
                     )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                MassListRow(
+            // 2. Сгруппированный список разделов (Linear / Notion)
+            MassGroupCard {
+                MassGroupRow(
+                    title = "Класс обучения",
+                    subtitle = "Подбирает учебники ФПУ и глубину объяснений",
+                    icon = R.drawable.ic_book,
+                    badgeText = ProgramRepo.gradeFullLabel(grade),
+                    showDivider = true,
+                    onClick = { showGradeSheet = true },
+                )
+                MassGroupRow(
                     title = "Повторение карточек",
-                    subtitle = if (dueCards > 0) "К повторению сегодня: $dueCards" else "Определения, правила и формулы из конспектов",
+                    subtitle = if (dueCards > 0) "К повторению сегодня: $dueCards" else "Интервальные карточки по конспектам",
                     icon = R.drawable.ic_cards,
-                    iconTint = mc.warning,
-                    iconBg = mc.warningSoft,
                     badgeText = if (dueCards > 0) dueCards.toString() else null,
-                    badgeBg = mc.warningSoft,
-                    badgeFg = mc.warning,
+                    showDivider = true,
                     onClick = onOpenReview,
                 )
-
-                MassListRow(
+                MassGroupRow(
+                    title = "История разборов",
+                    subtitle = if (coachCount > 0) "Сохранённых диалогов: $coachCount" else "Прошлые разборы заданий с наставником",
+                    icon = R.drawable.ic_history,
+                    badgeText = if (coachCount > 0) coachCount.toString() else null,
+                    showDivider = true,
+                    onClick = onOpenCoachHistory,
+                )
+                MassGroupRow(
                     title = "Карта знаний",
                     subtitle = "Освоенные темы и пробелы по математике",
                     icon = R.drawable.ic_chart,
-                    iconTint = mc.accentText,
-                    iconBg = mc.accentSoft,
+                    showDivider = true,
                     onClick = onOpenMap,
                 )
-
-                MassListRow(
-                    title = "История разборов",
-                    subtitle = if (coachCount > 0) "Сохранённых диалогов: $coachCount" else "Прошлые разборы заданий с наставником",
-                    icon = R.drawable.ic_bulb,
-                    iconTint = mc.accentText,
-                    iconBg = mc.surfaceAlt,
-                    onClick = onOpenCoachHistory,
-                )
-
-                MassListRow(
-                    title = "Чистовики",
-                    subtitle = "Оформленные конспекты и PDF по снимкам тетрадей",
-                    icon = R.drawable.ic_history,
-                    iconTint = mc.inkSoft,
-                    iconBg = mc.surfaceAlt,
+                MassGroupRow(
+                    title = "Чистовики (PDF)",
+                    subtitle = "Аккуратно оформленные конспекты из тетрадей",
+                    icon = R.drawable.ic_note,
+                    showDivider = true,
                     onClick = onOpenCleanHistory,
                 )
-
-                MassListRow(
-                    title = "Настройки",
-                    subtitle = "Класс, ИИ-наставник, тема, размер текста и резервная копия",
+                MassGroupRow(
+                    title = "Настройки и резервная копия",
+                    subtitle = "Ключ GigaChat, тема оформления, размер текста, экспорт",
                     icon = R.drawable.ic_tune,
-                    iconTint = mc.inkSoft,
-                    iconBg = mc.surfaceAlt,
+                    showDivider = false,
                     onClick = onOpenSettings,
                 )
             }
 
-            Spacer(Modifier.navigationBarsPadding().height(92.dp))
+            Spacer(Modifier.navigationBarsPadding().height(96.dp))
         }
     }
 

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -156,7 +157,14 @@ fun SubjectScreen(
     val homeworkImporters = rememberImporters(
         onImages = { uris ->
             val first = uris.firstOrNull() ?: return@rememberImporters
-            onOpenCoach(subject, null, first)
+            scope.launch {
+                val staged = stageCoachAttachment(context, first)
+                if (staged != null) {
+                    onOpenCoach(subject, null, staged)
+                } else {
+                    statusMsg = "Не удалось прочитать снимок"
+                }
+            }
         },
         onPdf = { _ -> },
     )
@@ -291,12 +299,27 @@ fun SubjectScreen(
                             )
                         }
                     }
-                    MassButton(
-                        text = "Сменить учебник",
-                        onClick = onPickTextbook,
-                        kind = MassButtonKind.Text,
-                        size = MassButtonSize.Medium,
-                    )
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(role = Role.Button, onClick = onPickTextbook)
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "Сменить учебник",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = mc.accentText,
+                        )
+                        Icon(
+                            painter = painterResource(R.drawable.ic_chevron),
+                            contentDescription = null,
+                            tint = mc.accentText,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         }
@@ -341,21 +364,20 @@ fun SubjectScreen(
             icon = R.drawable.ic_camera,
         )
 
-        // 4. Вторичные учебные действия
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MassListRow(
+        // 4. Вторичные учебные действия (сгруппированная карточка Linear / Notion)
+        MassGroupCard {
+            MassGroupRow(
                 title = "Объяснить тему",
                 subtitle = "Коротко по учебнику + пример и задача на проверку",
                 icon = R.drawable.ic_bulb,
-                iconTint = mc.accentText,
-                iconBg = mc.accentSoft,
+                showDivider = true,
                 onClick = {
                     val prompt = "Объясни мне тему «$topicForPrompt» простыми словами строго по нашей школьной программе: главная идея, один понятный пример и типичная ошибка. Потом задай один короткий вопрос на понимание."
                     onOpenCoach(subject, prompt, null)
                 },
             )
 
-            MassListRow(
+            MassGroupRow(
                 title = "Проверить себя",
                 subtitle = if (deterministicTopicId != null) {
                     "Тренажёр с мгновенной проверкой без интернета"
@@ -363,8 +385,7 @@ fun SubjectScreen(
                     "Мини-опрос из 5 вопросов по текущей теме"
                 },
                 icon = R.drawable.ic_target,
-                iconTint = mc.success,
-                iconBg = mc.successSoft,
+                showDivider = labId != null || subject.isMathTrack,
                 onClick = {
                     if (deterministicTopicId != null) {
                         onPracticeTopic(deterministicTopicId)
@@ -376,23 +397,21 @@ fun SubjectScreen(
             )
 
             if (labId != null) {
-                MassListRow(
+                MassGroupRow(
                     title = "Живой график",
                     subtitle = "Интерактивная модель функций и фигур",
                     icon = R.drawable.ic_axes,
-                    iconTint = mc.accentText,
-                    iconBg = mc.surfaceAlt,
+                    showDivider = subject.isMathTrack,
                     onClick = { onOpenLab(labId) },
                 )
             }
 
             if (subject.isMathTrack) {
-                MassListRow(
+                MassGroupRow(
                     title = "Карта знаний",
                     subtitle = "Освоенные темы и пробелы по математике",
                     icon = R.drawable.ic_chart,
-                    iconTint = mc.inkSoft,
-                    iconBg = mc.surfaceAlt,
+                    showDivider = false,
                     onClick = onOpenMap,
                 )
             }
@@ -612,6 +631,7 @@ fun SubjectScreen(
         MassSheet(
             onDismiss = { showChapterSheet = false },
             title = "Какую главу сейчас проходите?",
+            scrollable = false,
         ) {
             Text(
                 text = "Наставник не использует формулы и теоремы из ещё не пройденных глав.",
@@ -626,7 +646,7 @@ fun SubjectScreen(
             ) {
                 itemsIndexed(book.chapters) { idx, ch ->
                     val isSelected = idx == currentIdx && prog.currentTopicText.isBlank()
-                    val shape = RoundedCornerShape(14.dp)
+                    val shape = RoundedCornerShape(10.dp)
                     val interaction = remember { MutableInteractionSource() }
                     Row(
                         modifier = Modifier

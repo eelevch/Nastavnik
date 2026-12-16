@@ -182,7 +182,7 @@ private fun GeneratedTextbookCover(
                     maxLines = 1,
                 )
                 Text(
-                    text = authorText.ifBlank { subject.shortTitle },
+                    text = authorText.ifBlank { SubjectStyle.shelfTitle(subject) },
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 8.sp,
                         fontWeight = FontWeight.Medium,
@@ -244,7 +244,7 @@ private fun GeneratedTextbookCover(
 
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = subject.shortTitle,
+                        text = SubjectStyle.shelfTitle(subject),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,

@@ -107,18 +107,18 @@ fun MassNotebooksScreen(
             .background(mc.bg)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
                 text = "Тетради",
-                style = MaterialTheme.typography.displaySmall,
+                style = MaterialTheme.typography.headlineMedium,
                 color = mc.ink,
             )
 
@@ -131,15 +131,15 @@ fun MassNotebooksScreen(
                     onClick = { showCreateSheet = true },
                     modifier = Modifier.weight(1f),
                     kind = MassButtonKind.Primary,
-                    size = MassButtonSize.Large,
+                    size = MassButtonSize.Medium,
                     icon = R.drawable.ic_plus,
                 )
                 MassButton(
-                    text = "Импорт PDF или фото",
+                    text = "Импорт файла",
                     onClick = { showImportSheet = true },
                     modifier = Modifier.weight(1f),
                     kind = MassButtonKind.Secondary,
-                    size = MassButtonSize.Large,
+                    size = MassButtonSize.Medium,
                     icon = R.drawable.ic_pdf,
                 )
             }
@@ -163,7 +163,7 @@ fun MassNotebooksScreen(
                 items == null -> {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         repeat(3) {
-                            MassSkeleton(height = 72.dp, cornerRadius = 16.dp)
+                            MassSkeleton(height = 72.dp, cornerRadius = 12.dp)
                         }
                     }
                 }
