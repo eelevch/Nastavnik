@@ -39,5 +39,14 @@ class QTest {
         assertNull(Q.parse("1/0"))
         assertNull(Q.parse("1/2/3"))
         assertNull(Q.parse("abc"))
+
+        // Смешанные дроби «1 1/2», «−2 3/4» и защита от склейки «1 2» -> 12
+        assertEquals(Q.of(3, 2), Q.parse("1 1/2"))
+        assertEquals(Q.of(3, 2), Q.parse("  1\u00A01/2 "))
+        assertEquals(Q.of(-11, 4), Q.parse("−2 3/4"))
+        assertEquals(Q.of(-11, 4), Q.parse("-2 3/4"))
+        assertNull(Q.parse("1 1/0"))
+        assertNull(Q.parse("1 2"))
+        assertNull(Q.parse("1 2 3"))
     }
 }

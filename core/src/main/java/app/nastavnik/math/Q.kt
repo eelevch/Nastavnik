@@ -106,12 +106,27 @@ class Q private constructor(val num: BigInteger, val den: BigInteger) : Comparab
             return Q(nn.divide(g), dd.divide(g))
         }
 
+        private val MIXED_FRAC_RE = Regex("""^\s*([+-])?\s*(\d+)[\s\u00A0]+(\d+)\s*/\s*(\d+)\s*$""")
+        private val SPACED_DIGITS_RE = Regex("""\d[\s\u00A0]+\d""")
+
         /**
          * Разбирает число: целое («-5», «−5»), обыкновенную дробь («3/4», «-6/8»),
-         * десятичную («0,75», «0.75», «-1,25»). Возвращает null при неверном формате.
+         * смешанное число («1 1/2», «−2 3/4»), десятичную («0,75», «0.75», «-1,25»).
+         * Возвращает null при неверном формате.
          */
         fun parse(raw: String): Q? {
-            val s = normalizeMinus(raw).replace(" ", "").replace("\u00A0", "")
+            val norm = normalizeMinus(raw)
+            MIXED_FRAC_RE.matchEntire(norm)?.let { m ->
+                val neg = m.groupValues[1] == "-"
+                val whole = m.groupValues[2].toBigIntegerOrNull() ?: return null
+                val num = m.groupValues[3].toBigIntegerOrNull() ?: return null
+                val den = m.groupValues[4].toBigIntegerOrNull() ?: return null
+                if (den == BigInteger.ZERO) return null
+                val total = whole * den + num
+                return of(if (neg) total.negate() else total, den)
+            }
+            if (SPACED_DIGITS_RE.containsMatchIn(norm)) return null
+            val s = norm.replace(" ", "").replace("\u00A0", "")
             if (s.isEmpty()) return null
             val slashIdx = s.indexOf('/')
             if (slashIdx >= 0) {

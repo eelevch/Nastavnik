@@ -198,9 +198,19 @@ sealed interface Expr {
                         if (word in FUNCTIONS || word == "pi") {
                             out += Token(TokKind.IDENT, word)
                         } else {
-                            // Несколько букв подряд (например, xy) — как произведение переменных.
+                            // Несколько букв подряд (например, xy) — как произведение переменных;
+                            // кириллические двойники (х, у, а, с, е, р) приводим к латинице.
                             for (ch in word) {
-                                out += Token(TokKind.IDENT, ch.toString())
+                                val latin = when (ch) {
+                                    'х' -> 'x'
+                                    'у' -> 'y'
+                                    'а' -> 'a'
+                                    'с' -> 'c'
+                                    'е' -> 'e'
+                                    'р' -> 'p'
+                                    else -> ch
+                                }
+                                out += Token(TokKind.IDENT, latin.toString())
                             }
                         }
                     }

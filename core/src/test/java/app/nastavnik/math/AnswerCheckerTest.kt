@@ -56,6 +56,13 @@ class AnswerCheckerTest {
         val expr = Answer.ExprAns("2x + 6", listOf("x"))
         assertEquals(Check.Correct, AnswerChecker.check(expr, "2(x + 3)"))
         assertEquals(Check.Correct, AnswerChecker.check(expr, "6 + 2*x"))
+        // Кириллический «х» и префиксы производных «f'(x) =», «y' =»
+        assertEquals(Check.Correct, AnswerChecker.check(expr, "2х + 6"))
+        assertEquals(Check.Correct, AnswerChecker.check(expr, "f'(x) = 2x + 6"))
+        assertEquals(Check.Correct, AnswerChecker.check(expr, "y' = 2·х + 6"))
         assertEquals(Check.Wrong, AnswerChecker.check(expr, "2x + 3"))
+
+        val mixedAns = Answer.Num(Q.of(3, 2))
+        assertEquals(Check.Correct, AnswerChecker.check(mixedAns, "1 1/2"))
     }
 }

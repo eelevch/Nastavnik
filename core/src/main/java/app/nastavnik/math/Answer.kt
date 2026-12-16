@@ -43,7 +43,7 @@ sealed interface Check {
  */
 object AnswerChecker {
     private val LEADING_PREFIX = Regex("""^(?:ответ\s*[:=]\s*)""", RegexOption.IGNORE_CASE)
-    private val VAR_ASSIGN = Regex("""^[a-zа-яё][0-9₀₁₂₃₄₅₆₇₈₉]*\s*=\s*""", RegexOption.IGNORE_CASE)
+    private val VAR_ASSIGN = Regex("""^[a-zа-яё][0-9₀₁₂₃₄₅₆₇₈₉]*'?\s*(?:\(\s*[a-zа-яё]\s*\))?\s*=\s*""", RegexOption.IGNORE_CASE)
     private val NO_ROOTS_TOKENS = setOf("нет", "нет корней", "нет решений", "корней нет", "решений нет", "∅", "ø", "пусто")
 
     fun check(expected: Answer, rawInput: String): Check {
