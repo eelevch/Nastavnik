@@ -140,7 +140,7 @@ fun rememberNotebookPdfExporter(): NotebookPdfExportState {
                         strokeWidth = 2.5.dp,
                     )
                     Text(
-                        "Собираю страницы и штрихи в векторный PDF-документ…",
+                        "Сохраняю готовые страницы конспекта в PDF…",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

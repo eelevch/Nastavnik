@@ -831,8 +831,9 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         }
     }
 
-    /** Сбросить несохранённые штрихи и вернуть снимок метаданных и страниц для экспорта конспекта в PDF. */
+    /** Сбросить активное выделение и несохранённые штрихи, затем вернуть снимок страниц для экспорта в PDF. */
     suspend fun preparePdfExport(): Pair<NotebookMeta, List<InkPage>>? {
+        clearSelection()
         saveJob?.cancel()
         flushSaveNow()
         val m = meta ?: return null

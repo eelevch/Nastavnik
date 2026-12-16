@@ -3,6 +3,7 @@ package app.nastavnik.ink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 
 class NotebookPdfExporterTest {
 
@@ -23,6 +24,18 @@ class NotebookPdfExporterTest {
         val (wFallback, hFallback) = NotebookPdfExporter.pageSizePt(Float.NaN, -10f)
         assertEquals(595, wFallback)
         assertEquals(841, hFallback)
+    }
+
+    @Test
+    fun renderDimensionsPxProvidesPrintResolutionAndCapsHugePages() {
+        val (wA4, hA4) = NotebookPdfExporter.renderDimensionsPx(PAGE_W, A4_H)
+        assertEquals(2200, wA4)
+        assertEquals(3111, hA4)
+        assertTrue(wA4.toLong() * hA4.toLong() <= NotebookPdfExporter.MAX_RENDER_PIXELS.toLong())
+
+        val (wLong, hLong) = NotebookPdfExporter.renderDimensionsPx(1000f, 8000f)
+        assertTrue(wLong >= 400)
+        assertTrue(wLong.toLong() * hLong.toLong() <= NotebookPdfExporter.MAX_RENDER_PIXELS.toLong() + 10_000L)
     }
 
     @Test
@@ -64,5 +77,45 @@ class NotebookPdfExporterTest {
         assertEquals(1, snap[0].strokes.size)
         assertEquals(1, snap[0].texts.size)
         assertEquals("Дано: f(x)", snap[0].texts[0].text)
+    }
+
+    @Test
+    fun streamingJpegPdfWriterProducesExactXrefOffsetsAndIsoStructure() {
+        val fakeJpeg1 = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x01, 0x02, 0xFF.toByte(), 0xD9.toByte())
+        val fakeJpeg2 = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x03, 0x04, 0x05, 0xFF.toByte(), 0xD9.toByte())
+
+        val baos = ByteArrayOutputStream()
+        val writer = StreamingJpegPdfWriter(baos)
+        writer.addJpegPage(fakeJpeg1, 2200, 3111, 595, 841)
+        writer.addJpegPage(fakeJpeg2, 2200, 1238, 595, 335)
+        writer.finish()
+
+        val bytes = baos.toByteArray()
+        val text = String(bytes, Charsets.ISO_8859_1)
+
+        assertTrue(text.startsWith("%PDF-1.4\n"))
+        assertTrue(text.endsWith("%%EOF\n"))
+        assertTrue(text.contains("/Count 2"))
+        assertTrue(text.contains("/Kids [ 5 0 R 8 0 R ]"))
+        assertTrue(text.contains("/Filter /DCTDecode"))
+        assertTrue(text.contains("/MediaBox [0 0 595 841]"))
+        assertTrue(text.contains("/MediaBox [0 0 595 335]"))
+
+        // Verify startxref points directly to "xref\n" and every xref entry offset matches "<id> 0 obj\n"
+        val startXrefMatch = Regex("""startxref\n(\d+)\n%%EOF\n$""").find(text)
+        assertTrue("Missing startxref footer", startXrefMatch != null)
+        val xrefPos = startXrefMatch!!.groupValues[1].toInt()
+        assertEquals("xref\n", text.substring(xrefPos, xrefPos + 5))
+
+        val xrefBlock = text.substring(xrefPos).lines()
+        assertEquals("0 9", xrefBlock[1])
+        assertEquals("0000000000 65535 f ", xrefBlock[2])
+        for (objId in 1..8) {
+            val entry = xrefBlock[2 + objId]
+            assertEquals("xref entry must be 19 chars before \\n", 19, entry.length)
+            val off = entry.substring(0, 10).toInt()
+            val expectedPrefix = "$objId 0 obj\n"
+            assertEquals("Exact byte offset mismatch for obj #$objId", expectedPrefix, text.substring(off, off + expectedPrefix.length))
+        }
     }
 }

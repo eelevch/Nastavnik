@@ -3,29 +3,40 @@ package app.nastavnik.ink
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.pdf.PdfDocument
+import android.graphics.Canvas
 import app.nastavnik.notes.NoteStorage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
- * Векторный экспорт рукописного конспекта (тетради) в многостраничный PDF формата A4:
- * - разлиновка бумаги (клетка, линейка, точки), рукописные штрихи ручки, маркера, фигуры и печатные блоки текста
- *   рисуются векторными командами в [PdfDocument] без потери чёткости при любом увеличении;
- * - подложки страниц (фото или страницы импортированного PDF) декодируются по одной в высоком разрешении
- *   и освобождаются сразу после записи страницы, чтобы не расходовать лишнюю память на больших тетрадях;
- * - результат сохраняется в `cacheDir/export/` (для отправки через `FileProvider`) и публикуется
- *   в `Documents/Конспекты/<Предмет>/` через [NoteStorage].
+ * Экспорт рукописного конспекта (тетради) в многостраничный PDF формата A4 («итог на листе»):
+ * - каждая страница полностью рендерится тем же [PageDrawer], что рисует лист на экране,
+ *   в единое чёткое растровое изображение печатного качества (~266 DPI, ширина 2200 px):
+ *   бумага/разлиновка + подложка (фото/PDF) + полупрозрачный маркер (`BlendMode.MULTIPLY`)
+ *   + печатный текст + сглаженные чернила ручки и фигур;
+ * - итоговое изображение страницы потоково записывается в стандартный PDF 1.4 (`/Filter /DCTDecode`),
+ *   а битмапы страницы и подложки сразу освобождаются — без утечек памяти, без дефектов `SkPDFDevice`
+ *   и без «рассыпающихся» отдельных штрихов в сторонних просмотрщиках;
+ * - копия сохраняется в `cacheDir/export/` (для `FileProvider`) и в `Documents/Конспекты/<Предмет>/`.
  */
 object NotebookPdfExporter {
 
     const val A4_W_PT: Int = 595
-    private const val MAX_BG_SIDE: Int = 2200
+    const val TARGET_RENDER_WIDTH_PX: Int = 2200
+    const val MAX_RENDER_PIXELS: Int = 7_500_000
+    private const val MAX_BG_SIDE: Int = 2400
+    private const val JPEG_QUALITY: Int = 94
     private const val STALE_EXPORT_MS: Long = 24L * 60L * 60L * 1000L
 
     data class Result(
@@ -63,6 +74,25 @@ object NotebookPdfExporter {
         return wPt to hPt
     }
 
+    /** Размер растрового холста страницы в пикселях (~266 DPI для A4 с защитой от OOM на длинных листах). */
+    fun renderDimensionsPx(
+        pageWidthUnits: Float = PAGE_W,
+        pageHeightUnits: Float = A4_H,
+        targetWidthPx: Int = TARGET_RENDER_WIDTH_PX,
+        maxPixels: Int = MAX_RENDER_PIXELS,
+    ): Pair<Int, Int> {
+        val safeW = pageWidthUnits.takeIf { it.isFinite() && it > 1f } ?: PAGE_W
+        val safeH = pageHeightUnits.takeIf { it.isFinite() && it > 1f } ?: A4_H
+        val ratio = safeH / safeW
+        var w = targetWidthPx.coerceIn(400, 3200)
+        var h = (w * ratio).roundToInt().coerceAtLeast(1)
+        if (w.toLong() * h.toLong() > maxPixels.toLong()) {
+            w = sqrt(maxPixels.toDouble() / ratio).toInt().coerceIn(400, targetWidthPx)
+            h = (w * ratio).roundToInt().coerceAtLeast(1)
+        }
+        return w to h
+    }
+
     /** Безопасное имя PDF-файла конспекта. */
     fun exportFileName(title: String): String {
         val base = NoteStorage.sanitize(NoteStorage.plainTitle(title)).ifBlank { "Конспект" }.take(80).trim()
@@ -95,37 +125,51 @@ object NotebookPdfExporter {
         val tmpFile = File(exportDir, ".export_${meta.id}_${System.nanoTime()}.pdf.tmp")
 
         val drawer = PageDrawer().apply { dark = false }
-        val pdf = PdfDocument()
         try {
-            for ((index, page) in pages.withIndex()) {
-                val (wPt, hPt) = pageSizePt(PAGE_W, page.height, A4_W_PT)
-                val info = PdfDocument.PageInfo.Builder(wPt, hPt, index + 1).create()
-                val pdfPage = pdf.startPage(info)
-                val bg = decodePrintBackground(notebooks.store, meta.id, page.background)
-                try {
-                    val scale = wPt.toFloat() / PAGE_W
-                    pdfPage.canvas.save()
-                    pdfPage.canvas.scale(scale, scale)
-                    drawer.drawPage(
-                        c = pdfPage.canvas,
-                        paper = page.paper,
-                        pageHeight = page.height,
-                        strokes = page.strokes,
-                        texts = page.texts,
-                        background = bg,
+            BufferedOutputStream(FileOutputStream(tmpFile), 64 * 1024).use { bos ->
+                val writer = StreamingJpegPdfWriter(bos)
+                for (page in pages) {
+                    currentCoroutineContext().ensureActive()
+                    val (wPt, hPt) = pageSizePt(PAGE_W, page.height, A4_W_PT)
+                    val (wPx, hPx) = renderDimensionsPx(PAGE_W, page.height)
+                    val bg = decodePrintBackground(notebooks.store, meta.id, page.background)
+                    val pageBmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
+                    val jpegBytes = try {
+                        val canvas = Canvas(pageBmp)
+                        val scale = wPx.toFloat() / PAGE_W
+                        canvas.save()
+                        canvas.scale(scale, scale)
+                        drawer.drawPage(
+                            c = canvas,
+                            paper = page.paper,
+                            pageHeight = page.height,
+                            strokes = page.strokes,
+                            texts = page.texts,
+                            background = bg,
+                        )
+                        canvas.restore()
+                        val baos = ByteArrayOutputStream(256 * 1024)
+                        if (!pageBmp.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, baos)) {
+                            throw IllegalStateException("Не удалось закодировать страницу конспекта.")
+                        }
+                        baos.toByteArray()
+                    } finally {
+                        pageBmp.recycle()
+                        bg?.recycle()
+                    }
+                    writer.addJpegPage(
+                        jpegBytes = jpegBytes,
+                        imageWidthPx = wPx,
+                        imageHeightPx = hPx,
+                        pageWidthPt = wPt,
+                        pageHeightPt = hPt,
                     )
-                    pdfPage.canvas.restore()
-                } finally {
-                    pdf.finishPage(pdfPage)
-                    bg?.recycle()
                 }
+                writer.finish()
             }
-            FileOutputStream(tmpFile).use { out -> pdf.writeTo(out) }
         } catch (e: Throwable) {
             runCatching { tmpFile.delete() }
             throw e
-        } finally {
-            pdf.close()
         }
 
         if (outFile.exists()) {
@@ -181,5 +225,114 @@ object NotebookPdfExporter {
                 runCatching { f.delete() }
             }
         }
+    }
+}
+
+/**
+ * Потоковый генератор стандартного PDF 1.4 (`ISO 32000-1`) из готовых JPEG-страниц (`/Filter /DCTDecode`).
+ * Не держит страницы в оперативной памяти: каждую страницу сразу дописывает в поток, фиксируя точные
+ * байтовые смещения для таблицы `xref`. Работает в чистой JVM и покрыт юнит-тестами.
+ */
+internal class StreamingJpegPdfWriter(private val out: OutputStream) {
+    private var bytesWritten: Long = 0L
+    private var nextObjId: Int = 3 // 1 = Catalog, 2 = Pages
+    private val offsets = LinkedHashMap<Int, Long>()
+    private val pageObjIds = ArrayList<Int>()
+    private var finished = false
+
+    init {
+        writeAscii("%PDF-1.4\n")
+        // Стандартный бинарный комментарий PDF (4 байта > 127), чтобы программы считали файл бинарным.
+        writeRaw(byteArrayOf('%'.code.toByte(), 0xE2.toByte(), 0xE3.toByte(), 0xCF.toByte(), 0xD3.toByte(), '\n'.code.toByte()))
+    }
+
+    fun addJpegPage(
+        jpegBytes: ByteArray,
+        imageWidthPx: Int,
+        imageHeightPx: Int,
+        pageWidthPt: Int,
+        pageHeightPt: Int,
+    ) {
+        check(!finished) { "PDF уже завершён." }
+        require(jpegBytes.isNotEmpty()) { "Пустое изображение страницы." }
+        require(imageWidthPx > 0 && imageHeightPx > 0) { "Некорректный размер изображения." }
+        require(pageWidthPt > 0 && pageHeightPt > 0) { "Некорректный размер страницы PDF." }
+
+        val imgObjId = nextObjId++
+        val contentObjId = nextObjId++
+        val pageObjId = nextObjId++
+
+        // 1. Image XObject (сырой JPEG без повторного перекодирования)
+        offsets[imgObjId] = bytesWritten
+        writeAscii(
+            "$imgObjId 0 obj\n" +
+                "<< /Type /XObject /Subtype /Image " +
+                "/Width $imageWidthPx /Height $imageHeightPx " +
+                "/ColorSpace /DeviceRGB /BitsPerComponent 8 " +
+                "/Filter /DCTDecode /Length ${jpegBytes.size} >>\n" +
+                "stream\n",
+        )
+        writeRaw(jpegBytes)
+        writeAscii("\nendstream\nendobj\n")
+
+        // 2. Content stream: растянуть картинку ровно на всю страницу (0,0)-(pageWidthPt,pageHeightPt)
+        val cmdBytes = "q\n$pageWidthPt 0 0 $pageHeightPt 0 0 cm\n/Im0 Do\nQ\n".toByteArray(Charsets.US_ASCII)
+        offsets[contentObjId] = bytesWritten
+        writeAscii("$contentObjId 0 obj\n<< /Length ${cmdBytes.size} >>\nstream\n")
+        writeRaw(cmdBytes)
+        writeAscii("endstream\nendobj\n")
+
+        // 3. Page dictionary
+        offsets[pageObjId] = bytesWritten
+        writeAscii(
+            "$pageObjId 0 obj\n" +
+                "<< /Type /Page /Parent 2 0 R " +
+                "/MediaBox [0 0 $pageWidthPt $pageHeightPt] " +
+                "/Resources << /ProcSet [/PDF /ImageC] /XObject << /Im0 $imgObjId 0 R >> >> " +
+                "/Contents $contentObjId 0 R >>\n" +
+                "endobj\n",
+        )
+        pageObjIds += pageObjId
+    }
+
+    fun finish() {
+        check(!finished) { "PDF уже завершён." }
+        check(pageObjIds.isNotEmpty()) { "Нельзя завершить PDF без страниц." }
+        finished = true
+
+        // Catalog (1 0 obj)
+        offsets[1] = bytesWritten
+        writeAscii("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+
+        // Pages tree (2 0 obj)
+        val kids = pageObjIds.joinToString(" ") { "$it 0 R" }
+        offsets[2] = bytesWritten
+        writeAscii("2 0 obj\n<< /Type /Pages /Kids [ $kids ] /Count ${pageObjIds.size} >>\nendobj\n")
+
+        val totalObjects = nextObjId // IDs: 1..(nextObjId - 1)
+        val xrefOffset = bytesWritten
+        writeAscii("xref\n0 $totalObjects\n")
+        writeAscii("0000000000 65535 f \n")
+        for (id in 1 until totalObjects) {
+            val off = offsets[id] ?: error("Отсутствует смещение для объекта PDF #$id")
+            writeAscii(String.format(Locale.US, "%010d 00000 n \n", off))
+        }
+        writeAscii(
+            "trailer\n" +
+                "<< /Size $totalObjects /Root 1 0 R >>\n" +
+                "startxref\n" +
+                "$xrefOffset\n" +
+                "%%EOF\n",
+        )
+        out.flush()
+    }
+
+    private fun writeAscii(s: String) {
+        writeRaw(s.toByteArray(Charsets.US_ASCII))
+    }
+
+    private fun writeRaw(bytes: ByteArray) {
+        out.write(bytes)
+        bytesWritten += bytes.size
     }
 }
