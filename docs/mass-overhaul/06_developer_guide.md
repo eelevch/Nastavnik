@@ -1,12 +1,12 @@
-# Руководство разработчика массовой версии «Наставник» (`v1.9.0`)
+# Руководство разработчика массовой версии «Наставник» (`v2.0.0`)
 
 ## 1. Структура модулей и сборок
 
 - **`:core`** — чистый Kotlin без Android-зависимостей: каталог 1 142 российских учебников ФПУ по 27 предметам (`ProgramCatalog`), генераторы математических задач и диагностика ошибок (`TaskBank`, `TaskDiagnoser`), граф тем и адаптивное планирование (`Curriculum`, `Mastery`, `SessionPlanner`).
 - **`:gateway`** — опциональный легковесный сервер-шлюз с квотированием по SHA-256 хэшу анонимного токена устройства.
 - **`:app`** — Android-приложение на Jetpack Compose с двумя flavor-редакциями (`edition`):
-  - `mass` (`app.nastavnik.mass`, `BuildConfig.MASS == true`, версия `1.9.0 / 10900`) — школьная и студенческая массовая редакция;
-  - `sirius` (`app.nastavnik`, `BuildConfig.MASS == false`, версия `1.6.0 / 10600`) — отдельная редакция «Сириус» (её файлы `Theme.kt`, `PhoneShell.kt`, `TabletShell.kt`, `HomeScreen.kt` изолированы).
+  - `mass` (`app.nastavnik.mass`, `BuildConfig.MASS == true`, версия `2.0.0 / 20000`) — школьная и студенческая массовая редакция (4 вкладки: «Наставник · Учебники · Тетради · Профиль»);
+  - `sirius` (`app.nastavnik`, `BuildConfig.MASS == false`, версия `1.6.0 / 10600`) — отдельная редакция «Сириус» (её файлы `Theme.kt`, `PhoneShell.kt`, `TabletShell.kt`, `HomeScreen.kt`, `MascotIcon.kt`, `ReviewScreen.kt`, `AppearanceScreen.kt`, `SettingsScreen.kt`, `AiSettings.kt` изолированы).
 
 ## 2. Навигация массовой версии (`ui/mass/MassNav.kt`, `MassRoot.kt`)
 
@@ -16,10 +16,10 @@
   1. Добавьте подтип `MassRoute` и его кодирование/декодирование в `MassNav.kt` + тест в `MassNavTest.kt`.
   2. Добавьте ветку `when (route)` в `MassRoot.kt`.
 
-## 3. Дизайн-система «Тихая полка» (`ui/mass/MassTokens.kt`, `MassKit.kt`)
+## 3. Дизайн-система массовой версии (`ui/mass/MassTokens.kt`, `MassKit.kt`)
 
-- Цветовые токены светлой и тёмной тем заданы в `MassTokens.kt` и проверяются на контраст WCAG 2.1 AA (`≥ 4.5:1`) автотестом `MassTokensContrastTest.kt`.
-- Все экраны массовой версии рендерятся внутри `MassTheme` и используют компоненты `MassScaffold`, `MassTopBar`, `MassBottomBar` (с аппаратным размытием `BlurEffect` `36.dp`), `MassCard`, `MassListRow`, `MassButton`, `MassIconButton`, `MassChip`, `MassSectionHeader`, `MassSheet`, `MassDialog`, `MassTextField`, `MassEmptyState`, `MassErrorBox`, `MassSkeleton`.
+- Цветовые токены светлой и тёмной тем v3 (монохромная архитектурная шкала + акцент `#3B49DF`/`#818CF8`) заданы в `MassTokens.kt` и проверяются на контраст WCAG 2.1 AA (`≥ 4.5:1`) автотестом `MassTokensContrastTest.kt`.
+- Все экраны массовой версии рендерятся внутри `MassTheme` (радиусы строго `6–12.dp`, контуры `1.dp`, табличные цифры `tnum`) и используют компоненты `MassScaffold`, `MassTopBar`, `MassBottomBar` (с аппаратным размытием `BlurEffect` `36.dp`), `MassMascot` (обёртка над 120 FPS сферическим маскотом), `MassCard`, `MassGroupCard` / `MassGroupRow`, `MassListRow`, `MassButton`, `MassIconButton`, `MassChip`, `MassSectionHeader`, `MassSheet` (с вертикальной прокруткой по умолчанию), `MassDialog`, `MassTextField`, `MassEmptyState`, `MassErrorBox`, `MassSkeleton`, а также нативные экраны `MentorHomeScreen`, `StudyHomeScreen`, `MassNotebooksScreen`, `MeScreen`, `MassReviewScreen` и `MassCleanScreens`.
 
 ## 4. ИИ-конвейер и детская безопасность
 
