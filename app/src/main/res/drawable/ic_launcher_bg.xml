@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Строгий тёмный графитовый фон (Linear / Notion) для Наставник · Сириус -->
+<!-- Строгий тёмный графитовый фон с тонкой тетрадной клеткой (Наставник · Сириус) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
@@ -14,21 +14,26 @@
                 android:startY="6"
                 android:endX="92"
                 android:endY="102">
-                <item android:color="#FF1E2026" android:offset="0" />
-                <item android:color="#FF111317" android:offset="0.52" />
-                <item android:color="#FF090A0D" android:offset="1" />
+                <item android:color="#FF1E2128" android:offset="0" />
+                <item android:color="#FF121419" android:offset="0.54" />
+                <item android:color="#FF0A0B0E" android:offset="1" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- Едва заметный студийный свет сверху для глубины поверхности -->
+    <!-- Тончайшая инженерная тетрадная сетка -->
+    <path
+        android:pathData="M18,0V108 M30,0V108 M42,0V108 M54,0V108 M66,0V108 M78,0V108 M90,0V108 M0,18H108 M0,30H108 M0,42H108 M0,54H108 M0,66H108 M0,78H108 M0,90H108"
+        android:strokeWidth="0.6"
+        android:strokeColor="#14FFFFFF" />
+    <!-- Мягкий студийный свет сверху -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="radial"
                 android:centerX="54"
                 android:centerY="18"
-                android:gradientRadius="64">
-                <item android:color="#24FFFFFF" android:offset="0" />
+                android:gradientRadius="62">
+                <item android:color="#22FFFFFF" android:offset="0" />
                 <item android:color="#00FFFFFF" android:offset="1" />
             </gradient>
         </aapt:attr>
