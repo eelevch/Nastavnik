@@ -305,7 +305,9 @@ private fun AddHomework(sharedFile: Uri?, onBack: () -> Unit, onAdded: (Homework
                                 busy = null
                             }
                         }
-                        LinkText(if (subjectBooks.isEmpty()) "Загрузить учебник (PDF)" else "Загрузить другой учебник") { pickBook.launch(arrayOf("application/pdf")) }
+                        LinkText(if (subjectBooks.isEmpty()) "Загрузить учебник (PDF)" else "Загрузить другой учебник") {
+                            runCatching { pickBook.launch(arrayOf("application/pdf")) }.onFailure { error = "Не удалось открыть выбор файла." }
+                        }
                         if (book != null) {
                             AppTextField(numbers, { numbers = it }, label = "Номера задач", placeholder = "245, 247–251, 260а")
                             val parsed = HomeworkRules.parseNumbers(numbers)
@@ -318,7 +320,9 @@ private fun AddHomework(sharedFile: Uri?, onBack: () -> Unit, onAdded: (Homework
                         if (file == null) "PDF с заданиями — выбери здесь или пришли через «Поделиться → Наставник» из Telegram, почты." else "Файл: ${app.notebooks.displayName(file!!) ?: "выбран"}",
                         style = MaterialTheme.typography.bodyMedium, color = Brand.InkSoft,
                     )
-                    SoftButton(if (file == null) "Выбрать PDF" else "Другой файл", icon = R.drawable.ic_pdf) { pickPdf.launch(arrayOf("application/pdf")) }
+                    SoftButton(if (file == null) "Выбрать PDF" else "Другой файл", icon = R.drawable.ic_pdf) {
+                        runCatching { pickPdf.launch(arrayOf("application/pdf")) }.onFailure { error = "Не удалось открыть выбор файла." }
+                    }
                 }
             }
         }

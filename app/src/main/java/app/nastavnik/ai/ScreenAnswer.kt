@@ -166,13 +166,15 @@ object ScreenAnswerParser {
         var after: Int? = null
         var lines: IntRange? = null
         afterRe.find(rest)?.let { m ->
-            after = m.groupValues[1].toInt()
+            after = m.groupValues[1].toIntOrNull()
             rest = rest.removeRange(m.range)
         }
         (linesRe.find(rest) ?: rangeAtStart.find(rest))?.let { m ->
-            val a = m.groupValues[1].toInt()
-            val b = m.groupValues[2].toIntOrNull() ?: a
-            lines = minOf(a, b)..maxOf(a, b)
+            val a = m.groupValues[1].toIntOrNull()
+            if (a != null) {
+                val b = m.groupValues[2].toIntOrNull() ?: a
+                lines = minOf(a, b)..maxOf(a, b)
+            }
             rest = rest.removeRange(m.range)
         }
         val nums = numberRe.findAll(rest).map { it.value.toFloat() }.toMutableList()

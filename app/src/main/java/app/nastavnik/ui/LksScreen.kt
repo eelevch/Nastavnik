@@ -186,8 +186,8 @@ fun LksScreen(onBack: () -> Unit, onDone: () -> Unit) {
                     done = true
                     status = "Вошёл. Забираю оценки…"
                     scope.launch {
-                        app.grades.connectLksSession(cookies)
-                        web.wipeData()
+                        runCatching { app.grades.connectLksSession(cookies) }
+                        runCatching { web.wipeData() }
                         onDone()
                     }
                 }

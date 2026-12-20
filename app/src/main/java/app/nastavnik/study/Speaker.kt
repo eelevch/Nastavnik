@@ -93,6 +93,16 @@ class Speaker(private val context: Context) {
                         suspendCancellableCoroutine<Unit> { continuation ->
                             val media = MediaPlayer()
                             player = media
+                            continuation.invokeOnCancellation {
+                                runCatching {
+                                    media.setOnPreparedListener(null)
+                                    media.setOnCompletionListener(null)
+                                    media.setOnErrorListener(null)
+                                    media.reset()
+                                    media.release()
+                                }
+                                if (player === media) player = null
+                            }
                             media.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                             media.setOnCompletionListener { if (continuation.isActive) continuation.resume(Unit) }
@@ -101,7 +111,12 @@ class Speaker(private val context: Context) {
                                 true
                             }
                             media.setDataSource(file.absolutePath)
-                            media.setOnPreparedListener { it.start() }
+                            media.setOnPreparedListener { mp ->
+                                if (!continuation.isActive) return@setOnPreparedListener
+                                runCatching { mp.start() }.onFailure { err ->
+                                    if (continuation.isActive) continuation.resumeWithException(err)
+                                }
+                            }
                             media.prepareAsync()
                         }
                         releaseAudio()
@@ -114,10 +129,13 @@ class Speaker(private val context: Context) {
                         releaseAudio()
                         _isSpeaking.value = false
                         speakSystem(text)
+                        return@launch
                     }
                 } finally {
-                    if (generation == playbackGeneration) {
+                    if (generation == playbackGeneration && player != null) {
                         releaseAudio()
+                    }
+                    if (generation == playbackGeneration && tts?.isSpeaking != true) {
                         _isSpeaking.value = false
                     }
                 }
@@ -138,15 +156,17 @@ class Speaker(private val context: Context) {
     }
 
     private fun initTts() {
-        tts = TextToSpeech(context.applicationContext) { status ->
-            ready = status == TextToSpeech.SUCCESS
-            if (ready) {
-                setupBestVoice()
-                setupProgressListener()
-                pending?.let { say(it) }
+        tts = runCatching {
+            TextToSpeech(context.applicationContext) { status ->
+                ready = status == TextToSpeech.SUCCESS
+                if (ready) {
+                    setupBestVoice()
+                    setupProgressListener()
+                    pending?.let { say(it) }
+                }
+                pending = null
             }
-            pending = null
-        }
+        }.getOrNull()
     }
 
     private fun setupProgressListener() {

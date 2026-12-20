@@ -90,9 +90,12 @@ class OpenAiClient(
             val req = b.get().build()
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) throw HttpCalls.errorFromResponse(resp, provider)
-                val obj = HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val obj = runCatching { HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject }.getOrNull()
+                    ?: throw AiErrors.badResponse()
                 (obj["data"] as? JsonArray).orEmpty().mapNotNull { HttpCalls.str(it as? JsonObject, "id") }.sorted()
             }
+        } catch (e: AiException) {
+            throw e
         } catch (e: IOException) {
             throw AiErrors.fromIo(e)
         } catch (e: IllegalArgumentException) {
@@ -112,11 +115,12 @@ class OpenAiClient(
     private fun post(apiKey: String, request: ChatRequest, stream: Boolean): Request {
         val url = "$base/chat/completions"
         val builder = try {
-            Request.Builder().url(url)
+            Request.Builder().url(url).apply {
+                if (apiKey.isNotBlank()) header("authorization", "Bearer $apiKey")
+            }
         } catch (e: IllegalArgumentException) {
-            throw AiErrors.badBaseUrl(base)
+            throw AiErrors.badRequest("Некорректный адрес сервиса или символы в ключе API.")
         }
-        if (apiKey.isNotBlank()) builder.header("authorization", "Bearer $apiKey")
         return builder
             .header("content-type", "application/json")
             // OpenRouter показывает эти заголовки в статистике; другим сервисам они не мешают.

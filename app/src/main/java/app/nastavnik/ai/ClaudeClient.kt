@@ -111,6 +111,8 @@ class ClaudeClient(
                     else -> KeyCheck.Failed(HttpCalls.errorFromResponse(resp, provider).userMessage)
                 }
             }
+        } catch (e: AiException) {
+            KeyCheck.Failed(e.userMessage)
         } catch (e: IOException) {
             KeyCheck.Failed(AiErrors.fromIo(e).userMessage)
         }
@@ -121,10 +123,13 @@ class ClaudeClient(
         try {
             http.newCall(authGet(apiKey, "$base/v1/models?limit=1000")).execute().use { resp ->
                 if (!resp.isSuccessful) throw HttpCalls.errorFromResponse(resp, provider)
-                val obj = HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val obj = runCatching { HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject }.getOrNull()
+                    ?: throw AiErrors.badResponse()
                 (obj["data"] as? JsonArray).orEmpty()
                     .mapNotNull { HttpCalls.str(it as? JsonObject, "id") }
             }
+        } catch (e: AiException) {
+            throw e
         } catch (e: IOException) {
             throw AiErrors.fromIo(e)
         }
@@ -132,13 +137,14 @@ class ClaudeClient(
 
     private fun authGet(apiKey: String, url: String): Request {
         val b = try {
-            Request.Builder().url(url)
+            Request.Builder().url(url).apply {
+                if (apiKey.isNotBlank()) {
+                    if (authMode != AuthMode.BEARER) header("x-api-key", apiKey)
+                    if (authMode != AuthMode.X_API_KEY) header("authorization", "Bearer $apiKey")
+                }
+            }
         } catch (_: IllegalArgumentException) {
-            throw AiErrors.badBaseUrl(baseUrl)
-        }
-        if (apiKey.isNotBlank()) {
-            if (authMode != AuthMode.BEARER) b.header("x-api-key", apiKey)
-            if (authMode != AuthMode.X_API_KEY) b.header("authorization", "Bearer $apiKey")
+            throw AiErrors.badRequest("Некорректный адрес прокси или символы в ключе API.")
         }
         return b.header("anthropic-version", API_VERSION).get().build()
     }
@@ -163,11 +169,12 @@ class ClaudeClient(
     private fun newRequest(apiKey: String, req: MessageRequest): Request {
         val body = RequestBuilder.build(req).toString().toRequestBody(HttpCalls.JSON_MEDIA)
         val builder = try {
-            Request.Builder().url("$base/v1/messages").post(body)
+            Request.Builder().url("$base/v1/messages").post(body).apply {
+                RequestBuilder.headers(apiKey, req, authMode).forEach { (k, v) -> header(k, v) }
+            }
         } catch (_: IllegalArgumentException) {
-            throw AiErrors.badBaseUrl(baseUrl)
+            throw AiErrors.badRequest("Некорректный адрес сервиса или символы в ключе API.")
         }
-        RequestBuilder.headers(apiKey, req, authMode).forEach { (k, v) -> builder.header(k, v) }
         return builder.build()
     }
 

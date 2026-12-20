@@ -219,7 +219,7 @@ fun DeviceSection(tablet: Boolean = false, showRole: Boolean = false) {
             AppSwitch(quiet) {
                 quiet = it
                 repo.setQuietLessons(it)
-                if (it && !access) context.startActivity(LessonQuiet.accessIntent())
+                if (it && !access) runCatching { context.startActivity(LessonQuiet.accessIntent()) }
                 Alarms.rescheduleAll(context)
             }
         }
@@ -229,7 +229,7 @@ fun DeviceSection(tablet: Boolean = false, showRole: Boolean = false) {
                     "Нужно разрешить «Наставнику» доступ к режиму «Не беспокоить».",
                     style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft, modifier = Modifier.weight(1f),
                 )
-                LinkText("Разрешить") { context.startActivity(LessonQuiet.accessIntent()) }
+                LinkText("Разрешить") { runCatching { context.startActivity(LessonQuiet.accessIntent()) } }
             }
         }
     }

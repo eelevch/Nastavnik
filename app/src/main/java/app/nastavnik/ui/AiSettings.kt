@@ -281,13 +281,22 @@ fun ApiKeyEditor(provider: AiProvider, onSaved: () -> Unit) {
             checking = true
             status = null
             scope.launch {
-                val s = repo.load()
-                status = when (val r = context.app.ai(s).checkKey(key, s.model)) {
-                    KeyCheck.Ok -> "Ключ работает, модель ${s.model} доступна." to Tone.OK
-                    is KeyCheck.ModelMissing -> "Ключ работает, но модели ${r.modelId} нет — выбери другую в «Моделях»." to Tone.ERROR
-                    is KeyCheck.Failed -> r.message to Tone.ERROR
+                try {
+                    val s = repo.load()
+                    status = when (val r = context.app.ai(s).checkKey(key, s.model)) {
+                        KeyCheck.Ok -> "Ключ работает, модель ${s.model} доступна." to Tone.OK
+                        is KeyCheck.ModelMissing -> "Ключ работает, но модели ${r.modelId} нет — выбери другую в «Моделях»." to Tone.ERROR
+                        is KeyCheck.Failed -> r.message to Tone.ERROR
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: AiException) {
+                    status = e.userMessage to Tone.ERROR
+                } catch (e: Exception) {
+                    status = (e.message ?: "Не удалось проверить ключ.") to Tone.ERROR
+                } finally {
+                    checking = false
                 }
-                checking = false
             }
         }
         if (key.isNotBlank()) {
@@ -334,8 +343,12 @@ fun ModelPicker(provider: AiProvider, presets: List<ModelPreset>, current: Strin
                     val s = context.app.settings.load()
                     val list = context.app.ai(s).listModels(context.app.settings.apiKey(s.provider))
                     if (list.isEmpty()) error = "Сервис вернул пустой список моделей." else models = list
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: AiException) {
                     error = e.userMessage
+                } catch (e: Exception) {
+                    error = e.message ?: "Не удалось загрузить список моделей."
                 } finally {
                     loading = false
                 }

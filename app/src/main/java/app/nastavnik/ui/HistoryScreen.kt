@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.compose.foundation.clickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -254,17 +255,30 @@ private fun ConversationDetail(id: Long, onBack: () -> Unit) {
                     .weight(1f)
                     .enter().glass(),
                 factory = { ctx ->
-                    WebView(ctx).apply {
-                        WebViews.setupLocal(this)
-                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        addJavascriptInterface(object {
-                            @JavascriptInterface
-                            fun onReady() {
-                                post { evaluateJavascript("Chat.setMessages($json)", null) }
+                    FrameLayout(ctx).also { frame ->
+                        runCatching {
+                            val web = WebView(ctx).apply {
+                                WebViews.setupLocal(this)
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                addJavascriptInterface(object {
+                                    @JavascriptInterface
+                                    fun onReady() {
+                                        post { runCatching { evaluateJavascript("Chat.setMessages($json)", null) } }
+                                    }
+                                }, "NativeChat")
+                                loadUrl("file:///android_asset/chat.html")
                             }
-                        }, "NativeChat")
-                        loadUrl("file:///android_asset/chat.html")
+                            frame.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                            frame.tag = web
+                        }
                     }
+                },
+                onRelease = { frame ->
+                    (frame.tag as? WebView)?.let { w ->
+                        runCatching { w.removeJavascriptInterface("NativeChat") }
+                        runCatching { w.destroy() }
+                    }
+                    frame.tag = null
                 },
             )
         }

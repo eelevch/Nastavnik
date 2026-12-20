@@ -222,16 +222,21 @@ class GigaChatClient(
         return concurrencyGate.withPermit {
             withAuthRetry(apiKey) { token ->
                 withContext(Dispatchers.IO) {
-                    val req = Request.Builder()
-                        .url("$base/models")
-                        .header("Accept", "application/json")
-                        .header("Authorization", "Bearer $token")
-                        .get()
-                        .build()
+                    val req = try {
+                        Request.Builder()
+                            .url("$base/models")
+                            .header("Accept", "application/json")
+                            .header("Authorization", "Bearer $token")
+                            .get()
+                            .build()
+                    } catch (_: IllegalArgumentException) {
+                        throw AiErrors.badRequest("Некорректные символы в токене GigaChat.")
+                    }
                     try {
                         http.newCall(req).execute().use { resp ->
                             if (!resp.isSuccessful) throw errorFromGigaChatResponse(resp)
-                            val obj = HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                            val obj = runCatching { HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject }.getOrNull()
+                                ?: throw AiErrors.badResponse()
                             (obj["data"] as? JsonArray).orEmpty()
                                 .mapNotNull { HttpCalls.str(it as? JsonObject, "id") }
                                 .sorted()
@@ -297,14 +302,18 @@ class GigaChatClient(
 
         withContext(Dispatchers.IO) {
             val formBody = "scope=$scope".toRequestBody(FORM_MEDIA)
-            val req = Request.Builder()
-                .url(oauthUrl)
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .header("Accept", "application/json")
-                .header("RqUID", UUID.randomUUID().toString())
-                .header("Authorization", "Basic $clean")
-                .post(formBody)
-                .build()
+            val req = try {
+                Request.Builder()
+                    .url(oauthUrl)
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .header("Accept", "application/json")
+                    .header("RqUID", UUID.randomUUID().toString())
+                    .header("Authorization", "Basic $clean")
+                    .post(formBody)
+                    .build()
+            } catch (_: IllegalArgumentException) {
+                throw AiErrors.badRequest("Ключ GigaChat содержит недопустимые символы.")
+            }
             try {
                 http.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()

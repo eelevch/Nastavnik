@@ -322,7 +322,9 @@ class NoteRoot(context: Context) : FrameLayout(context) {
     private val zoneLoc = IntArray(2)
 
     private fun isPen(e: MotionEvent): Boolean {
-        val tool = e.getToolType(e.actionIndex.coerceAtLeast(0))
+        if (e.pointerCount <= 0) return false
+        val idx = e.actionIndex.coerceIn(0, e.pointerCount - 1)
+        val tool = e.getToolType(idx)
         return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
     }
 

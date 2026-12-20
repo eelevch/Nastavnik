@@ -316,10 +316,13 @@ private fun ParabolaCanvas(a: Float, b: Float, c: Float, d: Float, x0: Float, y0
             val vp = Offset(sx(x0), sy(y0))
             drawCircle(color = bg, radius = 6.dp.toPx(), center = vp)
             drawCircle(color = accent, radius = 4.5.dp.toPx(), center = vp)
+            val maxX = (size.width - 88.dp.toPx()).coerceAtLeast(pad)
+            val minY = pad + 12.dp.toPx()
+            val maxY = (size.height - 8.dp.toPx()).coerceAtLeast(minY)
             drawContext.canvas.nativeCanvas.drawText(
                 "В(${fmtNum(x0)}; ${fmtNum(y0)})",
-                (vp.x + 8.dp.toPx()).coerceIn(pad, size.width - 88.dp.toPx()),
-                (vp.y - 8.dp.toPx()).coerceIn(pad + 12.dp.toPx(), size.height - 8.dp.toPx()),
+                (vp.x + 8.dp.toPx()).coerceIn(pad, maxX),
+                (vp.y - 8.dp.toPx()).coerceIn(minY, maxY),
                 labelPaint,
             )
         }

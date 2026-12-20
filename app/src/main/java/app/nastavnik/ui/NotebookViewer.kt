@@ -116,7 +116,8 @@ private fun PageImage(notebookId: Long, page: InkPage, number: Int) {
     val bmp by produceState<ImageBitmap?>(null, page.id) {
         value = runCatching { context.app.notebooks.render(notebookId, page, 1_800_000).asImageBitmap() }.getOrNull()
     }
-    val ratio = PAGE_W / page.height.coerceAtLeast(1f)
+    val safeH = page.height.takeIf { it.isFinite() && it > 1f } ?: 1414f
+    val ratio = (PAGE_W / safeH).let { if (it.isFinite() && it > 0.05f) it else 0.707f }
     Box(
         Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(12.dp)).background(Color.White),
         contentAlignment = Alignment.Center,

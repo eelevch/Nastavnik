@@ -280,8 +280,11 @@ private fun FunctionPlotCanvas(plot: Figure.FunctionPlot, modifier: Modifier) {
             drawCircle(color = bg, radius = 6.dp.toPx(), center = p)
             drawCircle(color = accent, radius = 4.2.dp.toPx(), center = p)
             val txt = "(${fmtCoord(mx)}; ${fmtCoord(my)})"
-            val tx = (p.x + 8.dp.toPx()).coerceIn(8f, size.width - 68.dp.toPx())
-            val ty = (p.y - 8.dp.toPx()).coerceIn(16.dp.toPx(), size.height - 8.dp.toPx())
+            val maxTx = (size.width - 68.dp.toPx()).coerceAtLeast(8f)
+            val minTy = 16.dp.toPx()
+            val maxTy = (size.height - 8.dp.toPx()).coerceAtLeast(minTy)
+            val tx = (p.x + 8.dp.toPx()).coerceIn(8f, maxTx)
+            val ty = (p.y - 8.dp.toPx()).coerceIn(minTy, maxTy)
             drawContext.canvas.nativeCanvas.drawText(txt, tx, ty, labelPaint)
         }
     }

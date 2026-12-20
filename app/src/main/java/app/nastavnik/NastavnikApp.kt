@@ -4,7 +4,11 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.util.Log
 import android.webkit.WebView
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.SupervisorJob
+import java.io.File
 import app.nastavnik.ai.AiBackend
 import app.nastavnik.ai.AiProvider
 import app.nastavnik.ai.ClaudeClient
@@ -71,8 +75,26 @@ class NastavnikApp : Application() {
     private val gemini: GeminiClient by lazy { GeminiClient(http) }
     internal val gigaChat: GigaChatClient by lazy { GigaChatClient(http) }
 
+    private val appCrashHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("NastavnikApp", "Uncaught coroutine exception in appScope", throwable)
+        recordCrashSilently("coroutine", throwable)
+    }
+
     /** Живёт, пока живёт процесс: чистовик продолжает сохраняться, даже если экран закрыли. */
-    val appScope: CoroutineScope = MainScope()
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + appCrashHandler)
+
+    private fun recordCrashSilently(source: String, t: Throwable) {
+        runCatching {
+            val out = File(filesDir, "last_crash.txt")
+            val text = buildString {
+                append("time=").append(System.currentTimeMillis()).append('\n')
+                append("source=").append(source).append('\n')
+                append("version=").append(BuildConfig.VERSION_NAME).append(" (").append(BuildConfig.VERSION_CODE).append(")\n")
+                append(Log.getStackTraceString(t))
+            }.take(16_384)
+            out.writeText(text)
+        }
+    }
 
     /** Читает подсказки вслух. */
     val speaker: Speaker by lazy { Speaker(this) }
@@ -184,6 +206,11 @@ class NastavnikApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            recordCrashSilently("thread:${thread.name}", throwable)
+            prevHandler?.uncaughtException(thread, throwable)
+        }
         // Обычные настройки и база доступны после первой разблокировки.
         if (getSystemService(android.os.UserManager::class.java)?.isUserUnlocked == false) {
             createChannels()
@@ -206,10 +233,10 @@ class NastavnikApp : Application() {
     private fun startUnlocked() {
         // Нужно до создания первого WebView: иначе при экспорте в PDF
         // WebView рисует только видимую часть страницы.
-        WebView.enableSlowWholeDocumentDraw()
+        runCatching { WebView.enableSlowWholeDocumentDraw() }
         createChannels()
-        settings.migrateToParentDesign()
-        Palettes.installWallpaper(this)
+        runCatching { settings.migrateToParentDesign() }
+        runCatching { Palettes.installWallpaper(this) }
         // Фоновая инициализация хранилища ключей, каталога и планировщика — первый кадр открывается сразу без рывков.
         appScope.launch(Dispatchers.IO) {
             runCatching { settings.warmUpVault() }

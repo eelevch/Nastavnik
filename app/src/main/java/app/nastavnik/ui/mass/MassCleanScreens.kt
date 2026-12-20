@@ -658,17 +658,24 @@ fun MassCleanScreen(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         FrameLayout(ctx).also { frame ->
-                            val web = WebView(ctx)
-                            frame.addView(
-                                web,
-                                FrameLayout.LayoutParams(
-                                    FrameLayout.LayoutParams.MATCH_PARENT,
-                                    FrameLayout.LayoutParams.MATCH_PARENT,
-                                ),
-                            )
-                            view = CleanView(web, "preview")
+                            runCatching {
+                                val web = WebView(ctx)
+                                frame.addView(
+                                    web,
+                                    FrameLayout.LayoutParams(
+                                        FrameLayout.LayoutParams.MATCH_PARENT,
+                                        FrameLayout.LayoutParams.MATCH_PARENT,
+                                    ),
+                                )
+                                view = CleanView(web, "preview")
+                                frame.tag = web
+                            }
                             hostFrame = frame
                         }
+                    },
+                    onRelease = { frame ->
+                        (frame.tag as? WebView)?.let { runCatching { it.destroy() } }
+                        frame.tag = null
                     },
                     update = {
                         if (shownJson != json) {
@@ -742,7 +749,8 @@ fun MassCleanTestScreen(onBack: () -> Unit) {
                                 status = "Готово: страниц ${result.pageCount}, размер ${result.pdf.length() / 1024} КБ. " +
                                     (published.publicPath ?: published.error ?: "")
                                 isError = false
-                            } catch (e: Exception) {
+                            } catch (e: Throwable) {
+                                if (e is kotlinx.coroutines.CancellationException) throw e
                                 status = "Не удалось создать PDF: ${e.message ?: e.javaClass.simpleName}"
                                 isError = true
                             }
@@ -789,22 +797,32 @@ fun MassCleanTestScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     FrameLayout(ctx).also { frame ->
-                        val web = WebView(ctx)
-                        frame.addView(
-                            web,
-                            FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                            ),
-                        )
-                        val view = CleanView(web, "preview")
-                        view.onError = {
-                            status = "Ошибка вёрстки: $it"
+                        runCatching {
+                            val web = WebView(ctx)
+                            frame.addView(
+                                web,
+                                FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                ),
+                            )
+                            val view = CleanView(web, "preview")
+                            view.onError = {
+                                status = "Ошибка вёрстки: $it"
+                                isError = true
+                            }
+                            view.show(json)
+                            frame.tag = web
+                        }.onFailure {
+                            status = "Системный WebView недоступен на устройстве."
                             isError = true
                         }
-                        view.show(json)
                         hostFrame = frame
                     }
+                },
+                onRelease = { frame ->
+                    (frame.tag as? WebView)?.let { runCatching { it.destroy() } }
+                    frame.tag = null
                 },
             )
         }

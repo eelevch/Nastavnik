@@ -265,7 +265,8 @@ internal fun PaperPreview(p: Paper) {
     val line = Color(PageDrawer.RULE)
     val margin = Color(PageDrawer.MARGIN)
     Canvas(Modifier.fillMaxSize().padding(6.dp)) {
-        val cell = size.width / 10f
+        if (size.width <= 1f || size.height <= 1f) return@Canvas
+        val cell = (size.width / 10f).coerceAtLeast(2f)
         when (p) {
             Paper.GRID -> {
                 var y = cell

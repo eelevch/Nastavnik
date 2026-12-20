@@ -144,11 +144,18 @@ fun CleanScreen(onClose: () -> Unit, onSettings: () -> Unit, onExample: () -> Un
                     .enter().glass(RoundedCornerShape(24.dp)),
                 factory = { ctx ->
                     FrameLayout(ctx).also { frame ->
-                        val web = WebView(ctx)
-                        frame.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-                        view = CleanView(web, "preview")
+                        runCatching {
+                            val web = WebView(ctx)
+                            frame.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                            view = CleanView(web, "preview")
+                            frame.tag = web
+                        }
                         host = frame
                     }
+                },
+                onRelease = { frame ->
+                    (frame.tag as? WebView)?.let { runCatching { it.destroy() } }
+                    frame.tag = null
                 },
                 update = {
                     if (shownJson != json) {

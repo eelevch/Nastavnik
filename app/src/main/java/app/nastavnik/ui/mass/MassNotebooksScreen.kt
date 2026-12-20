@@ -282,8 +282,8 @@ fun MassNotebooksScreen(
             onConfirm = {
                 val nextTitle = titleDraft.trim().ifEmpty { target.title }
                 notebookToRename = null
-                scope.launch(Dispatchers.IO) {
-                    nbs.store.rename(target, nextTitle)
+                scope.launch {
+                    runCatching { withContext(Dispatchers.IO) { nbs.store.rename(target, nextTitle) } }
                     reload++
                 }
             },
@@ -300,8 +300,8 @@ fun MassNotebooksScreen(
             onConfirm = {
                 val id = target.id
                 notebookToDelete = null
-                scope.launch(Dispatchers.IO) {
-                    nbs.store.delete(id)
+                scope.launch {
+                    runCatching { withContext(Dispatchers.IO) { nbs.store.delete(id) } }
                     reload++
                 }
             },

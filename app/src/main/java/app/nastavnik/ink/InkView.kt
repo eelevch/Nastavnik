@@ -287,6 +287,10 @@ class InkView(context: Context) : View(context) {
     private val lassoPath = ArrayList<Float>()
     private var antsPhase = 0f
     private var antsAnim: ValueAnimator? = null
+    private var selectAnim: ValueAnimator? = null
+    private var marksAnim: ValueAnimator? = null
+    private var morphAnim: ValueAnimator? = null
+    private val dyingAnims = ArrayList<ValueAnimator>()
     private var selectionAppear = 1f
 
     val hasSelection: Boolean get() = selStrokes.isNotEmpty() || selTexts.isNotEmpty()
@@ -316,7 +320,8 @@ class InkView(context: Context) : View(context) {
         invalidateCache()
         if (hasSelection) {
             startAnts()
-            ValueAnimator.ofFloat(0f, 1f).apply {
+            selectAnim?.cancel()
+            selectAnim = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 260
                 interpolator = OvershootInterpolator(1.6f)
                 addUpdateListener { selectionAppear = it.animatedValue as Float; invalidate() }
@@ -494,7 +499,12 @@ class InkView(context: Context) : View(context) {
     // ---------------- масштаб ----------------
 
     private val values = FloatArray(9)
-    private val scale: Float get() = values.also { pageMatrix.getValues(it) }[Matrix.MSCALE_X]
+    private val scale: Float
+        get() {
+            pageMatrix.getValues(values)
+            val s = values[Matrix.MSCALE_X]
+            return if (s.isFinite() && s > 0.01f) s else 0.01f
+        }
 
     /**
      * Справа лист закрыт панелью (наставник) на столько пикселей: лист вписывается в оставшуюся часть
@@ -797,10 +807,14 @@ class InkView(context: Context) : View(context) {
             }
         }
 
-        val bw = (outRect.width() * targetScale).roundToInt().coerceIn(1, maxSide)
-        val bh = (outRect.height() * targetScale).roundToInt().coerceIn(1, maxSide)
-        return Triple(bw, bh, targetScale)
+        val rawBw = outRect.width() * targetScale
+        val rawBh = outRect.height() * targetScale
+        val bw = (if (rawBw.isFinite()) rawBw.roundToInt() else 1).coerceIn(1, maxSide)
+        val bh = (if (rawBh.isFinite()) rawBh.roundToInt() else 1).coerceIn(1, maxSide)
+        return Triple(bw, bh, targetScale.takeIf { it.isFinite() && it > 0.01f } ?: 0.01f)
     }
+
+    private val bgDrawerLock = Any()
 
     private fun renderPageIntoBitmap(
         targetBmp: Bitmap?,
@@ -827,7 +841,7 @@ class InkView(context: Context) : View(context) {
         ) {
             targetBmp
         } else {
-            if (targetBmp != null && !targetBmp.isRecycled) targetBmp.recycle()
+            // Не вызываем targetBmp.recycle(): на API 29+ HWUI RenderThread может ещё дорисовывать предыдущий кадр.
             try {
                 Bitmap.createBitmap(bw, bh, cfg)
             } catch (_: OutOfMemoryError) {
@@ -885,6 +899,7 @@ class InkView(context: Context) : View(context) {
         val heightSnap = p.height
         val bgSnap = bgBitmap
 
+        // Не переиспользуем прежний frontBmp сразу в том же кадре (защита от HWUI RenderThread race).
         val workBmp = spareBmp
         spareBmp = null
         if (renderExecutor.isShutdown) renderExecutor = newRenderExecutor()
@@ -894,38 +909,35 @@ class InkView(context: Context) : View(context) {
 
         try {
             renderExecutor.execute {
-                if (detached) {
-                    if (workBmp != null && !workBmp.isRecycled) workBmp.recycle()
-                    return@execute
+                if (detached) return@execute
+                val resultBmp = synchronized(bgDrawerLock) {
+                    if (detached) return@synchronized null
+                    renderPageIntoBitmap(
+                        targetBmp = workBmp,
+                        targetDrawer = bgDrawer,
+                        paper = paperSnap,
+                        pageHeight = heightSnap,
+                        strokes = strokesSnap,
+                        texts = textsSnap,
+                        exclude = excludeSnap,
+                        bg = bgSnap,
+                        rect = targetRect,
+                        bw = bw,
+                        bh = bh,
+                    )
                 }
-                val resultBmp = renderPageIntoBitmap(
-                    targetBmp = workBmp,
-                    targetDrawer = bgDrawer,
-                    paper = paperSnap,
-                    pageHeight = heightSnap,
-                    strokes = strokesSnap,
-                    texts = textsSnap,
-                    exclude = excludeSnap,
-                    bg = bgSnap,
-                    rect = targetRect,
-                    bw = bw,
-                    bh = bh,
-                )
                 post {
                     renderInFlight = false
                     if (detached || page !== p || resultBmp == null) {
-                        if (resultBmp != null && resultBmp !== frontBmp && !resultBmp.isRecycled) resultBmp.recycle()
                         return@post
                     }
                     if (gen != renderGen.get()) {
                         if (resultBmp !== frontBmp) {
-                            if (spareBmp != null && spareBmp !== resultBmp && !spareBmp!!.isRecycled) spareBmp!!.recycle()
                             spareBmp = resultBmp
                         }
                         scheduleAsyncRender(p)
                         return@post
                     }
-                    val oldFront = frontBmp
                     frontBmp = resultBmp
                     frontCanvas = Canvas(resultBmp)
                     frontRect.set(targetRect)
@@ -935,10 +947,6 @@ class InkView(context: Context) : View(context) {
                     frontScale = targetScale
                     frontPage = p
                     frontValid = true
-                    if (oldFront != null && oldFront !== resultBmp) {
-                        if (spareBmp != null && spareBmp !== oldFront && !spareBmp!!.isRecycled) spareBmp!!.recycle()
-                        spareBmp = oldFront
-                    }
                     if (inFlightStrokes.isNotEmpty()) {
                         val fc = frontCanvas
                         if (fc != null) {
@@ -962,7 +970,6 @@ class InkView(context: Context) : View(context) {
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
             renderInFlight = false
-            if (workBmp != null && !workBmp.isRecycled) workBmp.recycle()
         }
     }
 
@@ -1175,7 +1182,8 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun animateMarks() {
-        ValueAnimator.ofFloat(0f, 1f).apply {
+        marksAnim?.cancel()
+        marksAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 420
             interpolator = DecelerateInterpolator()
             addUpdateListener {
@@ -1197,18 +1205,20 @@ class InkView(context: Context) : View(context) {
         if (strokes.isEmpty()) return
         val d = Dying(strokes)
         dying += d
-        ValueAnimator.ofFloat(1f, 0f).apply {
+        val anim = ValueAnimator.ofFloat(1f, 0f).apply {
             duration = 240
             interpolator = DecelerateInterpolator()
             addUpdateListener { d.alpha = it.animatedValue as Float; invalidate() }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    dying.remove(d)
-                    invalidate()
-                }
-            })
-            start()
         }
+        anim.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                dying.remove(d)
+                dyingAnims.remove(anim)
+                invalidate()
+            }
+        })
+        dyingAnims += anim
+        anim.start()
     }
 
     private fun drawDying(c: Canvas) {
@@ -1229,7 +1239,6 @@ class InkView(context: Context) : View(context) {
     private fun cancelTurn() {
         turnAnim?.cancel()
         turnAnim = null
-        turning?.old?.let { if (!it.isRecycled) it.recycle() }
         turning = null
     }
 
@@ -1264,7 +1273,6 @@ class InkView(context: Context) : View(context) {
                         turning = null
                         turnAnim = null
                     }
-                    if (!old.isRecycled) old.recycle()
                     invalidate()
                 }
             })
@@ -1326,7 +1334,9 @@ class InkView(context: Context) : View(context) {
     }
 
     override fun onHoverEvent(e: MotionEvent): Boolean {
-        if (e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS && e.getToolType(0) != MotionEvent.TOOL_TYPE_ERASER) return super.onHoverEvent(e)
+        if (e.pointerCount <= 0) return super.onHoverEvent(e)
+        val tt = e.getToolType(0)
+        if (tt != MotionEvent.TOOL_TYPE_STYLUS && tt != MotionEvent.TOOL_TYPE_ERASER) return super.onHoverEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
                 hovering = true
@@ -1621,7 +1631,8 @@ class InkView(context: Context) : View(context) {
         val a = Shapes.resample(FloatArray(from.rawSize / 3 * 2) { k -> from.rawPts[(k / 2) * 3 + k % 2] }, n)
         val b = Shapes.resample(FloatArray(to.size * 2) { k -> to.points[(k / 2) * 3 + k % 2] }, n)
         current = null
-        ValueAnimator.ofFloat(0f, 1f).apply {
+        morphAnim?.cancel()
+        morphAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 280
             interpolator = OvershootInterpolator(1.2f)
             addUpdateListener {
@@ -1692,6 +1703,7 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun isPen(e: MotionEvent, i: Int): Boolean {
+        if (i !in 0 until e.pointerCount) return false
         val t = e.getToolType(i)
         return t == MotionEvent.TOOL_TYPE_STYLUS || t == MotionEvent.TOOL_TYPE_ERASER
     }
@@ -1953,6 +1965,7 @@ class InkView(context: Context) : View(context) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val p = page ?: return false
+        if (e.pointerCount <= 0) return false
         if (e.actionMasked == MotionEvent.ACTION_DOWN) cancelTurn()
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1999,6 +2012,7 @@ class InkView(context: Context) : View(context) {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 maxPointers = maxOf(maxPointers, e.pointerCount)
                 val ai = e.actionIndex
+                if (ai !in 0 until e.pointerCount) return true
                 if (isPen(e, ai) && (mode == Mode.PAN || mode == Mode.NONE)) {
                     // Ладонь легла раньше пера: ладонь не двигает лист, работает перо.
                     endMoving()
@@ -2008,7 +2022,8 @@ class InkView(context: Context) : View(context) {
                     return true
                 }
                 // Второй палец, когда пишут пальцем, — хотят двигать или увеличивать лист.
-                if (!isPen(e, e.findPointerIndex(activePointer).coerceAtLeast(0)) && mode != Mode.PAN) {
+                val activeIdx = e.findPointerIndex(activePointer).takeIf { it in 0 until e.pointerCount } ?: 0
+                if (!isPen(e, activeIdx) && mode != Mode.PAN) {
                     removeCallbacks(holdEraser); removeCallbacks(snapShape)
                     when (mode) {
                         Mode.DRAW -> if ((current?.rawSize ?: 0) < 3 * 6) current = null else commitStroke(p)
@@ -2059,15 +2074,21 @@ class InkView(context: Context) : View(context) {
                     }
                 }
             }
-            MotionEvent.ACTION_POINTER_UP -> if (e.getPointerId(e.actionIndex) == activePointer && mode != Mode.PAN && mode != Mode.NONE) {
-                // Перо подняли, а ладонь ещё лежит — действие закончено.
-                endPen(e, e.actionIndex, isPen(e, e.actionIndex), p)
-            } else if (mode == Mode.PAN) {
-                val rest = (0 until e.pointerCount).firstOrNull { it != e.actionIndex } ?: 0
-                lastX = e.getX(rest); lastY = e.getY(rest)
-                downX = lastX; downY = lastY
-                if (e.pointerCount - 1 >= 2) startTwoFinger(e)
-                velocity?.clear()
+            MotionEvent.ACTION_POINTER_UP -> {
+                val ai = e.actionIndex
+                if (ai !in 0 until e.pointerCount) return true
+                if (e.getPointerId(ai) == activePointer && mode != Mode.PAN && mode != Mode.NONE) {
+                    // Перо подняли, а ладонь ещё лежит — действие закончено.
+                    endPen(e, ai, isPen(e, ai), p)
+                } else if (mode == Mode.PAN) {
+                    val rest = (0 until e.pointerCount).firstOrNull { it != ai }
+                    if (rest != null) {
+                        lastX = e.getX(rest); lastY = e.getY(rest)
+                        downX = lastX; downY = lastY
+                    }
+                    if (e.pointerCount - 1 >= 2) startTwoFinger(e)
+                    velocity?.clear()
+                }
             }
             MotionEvent.ACTION_UP -> {
                 when (mode) {
@@ -2077,7 +2098,10 @@ class InkView(context: Context) : View(context) {
                         mode = Mode.NONE
                     }
                     Mode.NONE -> Unit
-                    else -> endPen(e, 0, isPen(e, 0), p)
+                    else -> {
+                        val idx = e.findPointerIndex(activePointer).takeIf { it in 0 until e.pointerCount } ?: 0
+                        endPen(e, idx, isPen(e, idx), p)
+                    }
                 }
                 velocity?.recycle()
                 velocity = null
@@ -2272,8 +2296,6 @@ class InkView(context: Context) : View(context) {
         renderGen.incrementAndGet()
         renderExecutor.shutdownNow()
         cancelTurn()
-        if (frontBmp?.isRecycled == false) frontBmp?.recycle()
-        if (spareBmp != null && spareBmp !== frontBmp && spareBmp?.isRecycled == false) spareBmp?.recycle()
         frontBmp = null
         frontCanvas = null
         spareBmp = null
@@ -2285,6 +2307,15 @@ class InkView(context: Context) : View(context) {
         removeCallbacks(snapShape)
         matrixAnim?.cancel()
         antsAnim?.cancel()
+        selectAnim?.cancel()
+        marksAnim?.cancel()
+        morphAnim?.cancel()
+        ringAnim?.cancel()
+        dyingAnims.toList().forEach { it.cancel() }
+        dyingAnims.clear()
+        dying.clear()
+        velocity?.recycle()
+        velocity = null
     }
 
     companion object {

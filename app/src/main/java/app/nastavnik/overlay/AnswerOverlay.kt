@@ -529,6 +529,7 @@ class AnswerOverlay(baseContext: Context, private val wm: WindowManager, private
             @JavascriptInterface
             fun onReady() {
                 root.post {
+                    if (removed) return@post
                     ready = true
                     pendingText?.let { push(it, pendingStreaming) }
                 }
@@ -537,6 +538,7 @@ class AnswerOverlay(baseContext: Context, private val wm: WindowManager, private
             @JavascriptInterface
             fun onHeight(cssPx: Float) {
                 root.post {
+                    if (removed) return@post
                     webH = (cssPx * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(dp(20f))
                     relayout()
                 }
@@ -796,10 +798,15 @@ class AnswerOverlay(baseContext: Context, private val wm: WindowManager, private
             }
         }
 
+        private var removed = false
+
         fun remove() {
+            if (removed) return
+            removed = true
             main.removeCallbacks(unfade)
             if (root.isAttachedToWindow) runCatching { wm.removeView(root) }
-            web.destroy()
+            runCatching { web.removeJavascriptInterface("N") }
+            runCatching { web.destroy() }
         }
     }
 

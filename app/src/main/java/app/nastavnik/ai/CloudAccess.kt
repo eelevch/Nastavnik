@@ -39,11 +39,15 @@ object CloudAccess {
 
         val url = "${gatewayUrl.trimEnd('/')}/v1/device"
         return withContext(Dispatchers.IO) {
-            val req = Request.Builder()
-                .url(url)
-                .post("{}".toRequestBody(JSON_MEDIA))
-                .build()
             try {
+                val req = try {
+                    Request.Builder()
+                        .url(url)
+                        .post("{}".toRequestBody(JSON_MEDIA))
+                        .build()
+                } catch (_: IllegalArgumentException) {
+                    throw AiErrors.badBaseUrl(gatewayUrl)
+                }
                 http.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
@@ -118,10 +122,15 @@ object CloudAccess {
                 delegate.complete(tok, request.copy(modelId = AUTO_MODEL))
             }
 
-        override suspend fun checkKey(apiKey: String, modelId: String): KeyCheck =
+        override suspend fun checkKey(apiKey: String, modelId: String): KeyCheck = try {
             withTokenRetry { tok ->
                 delegate.checkKey(tok, AUTO_MODEL)
             }
+        } catch (e: AiException) {
+            KeyCheck.Failed(e.userMessage)
+        } catch (e: Exception) {
+            KeyCheck.Failed(e.message ?: "Шлюз временно недоступен.")
+        }
 
         override suspend fun listModels(apiKey: String): List<String> =
             withTokenRetry { tok ->

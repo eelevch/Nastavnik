@@ -85,7 +85,7 @@ data class Homework(
 ) {
     val statuses get() = tasks.map { it.status }
     val complete get() = HomeworkRules.complete(statuses)
-    val dueDate: LocalDate get() = LocalDate.parse(due)
+    val dueDate: LocalDate get() = runCatching { LocalDate.parse(due) }.getOrElse { LocalDate.now() }
 }
 
 /** Номер задачи на странице учебника и где её условие (доли высоты). */
@@ -208,12 +208,26 @@ object Homeworks {
     fun condition(file: File, parts: List<Crop>, width: Int = 1400): Bitmap? {
         val pieces = parts.mapNotNull { c ->
             val page = renderPage(file, c.page, width) ?: return@mapNotNull null
-            val top = (c.top.coerceIn(0f, 1f) * page.height).toInt()
-            val bottom = (c.bottom.coerceIn(0f, 1f) * page.height).toInt().coerceAtLeast(top + 20).coerceAtMost(page.height)
-            Bitmap.createBitmap(page, 0, top, page.width, bottom - top)
+            try {
+                if (page.height <= 0 || page.width <= 0) return@mapNotNull null
+                val top = (c.top.coerceIn(0f, 1f) * page.height).toInt().coerceIn(0, (page.height - 1).coerceAtLeast(0))
+                val bottom = (c.bottom.coerceIn(0f, 1f) * page.height).toInt().coerceIn((top + 20).coerceAtMost(page.height), page.height)
+                val cropH = (bottom - top).coerceAtLeast(1)
+                Bitmap.createBitmap(page, 0, top, page.width, cropH)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                if (!page.isRecycled) page.recycle()
+            }
         }
         if (pieces.isEmpty()) return null
-        val out = Bitmap.createBitmap(width, pieces.sumOf { it.height }, Bitmap.Config.ARGB_8888)
+        val totalH = pieces.sumOf { it.height }.coerceAtLeast(1)
+        val out = try {
+            Bitmap.createBitmap(width.coerceAtLeast(1), totalH, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            pieces.forEach { if (!it.isRecycled) it.recycle() }
+            return null
+        }
         val canvas = Canvas(out)
         var y = 0f
         pieces.forEach { canvas.drawBitmap(it, 0f, y, null); y += it.height; it.recycle() }

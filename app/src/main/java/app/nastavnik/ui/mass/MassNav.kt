@@ -91,7 +91,8 @@ sealed interface MassRoute {
 
     companion object {
         private fun enc(s: String): String = URLEncoder.encode(s, StandardCharsets.UTF_8.name())
-        private fun dec(s: String): String = URLDecoder.decode(s, StandardCharsets.UTF_8.name())
+        private fun dec(s: String): String =
+            runCatching { URLDecoder.decode(s, StandardCharsets.UTF_8.name()) }.getOrDefault(s)
 
         fun decode(raw: String?): MassRoute? {
             if (raw.isNullOrBlank()) return null

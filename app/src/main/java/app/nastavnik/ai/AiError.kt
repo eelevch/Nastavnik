@@ -54,6 +54,11 @@ object AiErrors {
         "Сервер вернул непонятный ответ" + (detail?.let { ": $it" } ?: ".") + " Попробуй ещё раз.",
     )
 
+    fun badRequest(detail: String) = AiException(
+        AiException.Kind.BAD_REQUEST,
+        detail,
+    )
+
     /**
      * HTTP-ошибка API. [apiType] и [apiMessage] — из тела ответа
      * (`error.type` у Anthropic и OpenAI, `error.status` у Google).
