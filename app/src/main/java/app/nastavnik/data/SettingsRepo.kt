@@ -244,8 +244,8 @@ class SettingsRepo(private val context: Context) {
     fun railRight(): Boolean = prefs.getBoolean(K_RAIL_RIGHT, false)
     fun railY(): Float = prefs.getFloat(K_RAIL_Y, 0.15f)
     fun setRail(right: Boolean, y: Float) = prefs.edit { putBoolean(K_RAIL_RIGHT, right); putFloat(K_RAIL_Y, y.coerceIn(0f, 1f)) }
-    fun toolBarTop(): Boolean = prefs.getBoolean(K_TOOLBAR_TOP, true)
-    fun setToolBarTop(top: Boolean) = prefs.edit { putBoolean(K_TOOLBAR_TOP, top) }
+    fun toolBarTop(): Boolean = true
+    fun setToolBarTop(top: Boolean) = prefs.edit { putBoolean(K_TOOLBAR_TOP, true) }
     fun toolBarExpanded(): Boolean = prefs.getBoolean(K_TOOLBAR_EXPANDED, true)
     fun setToolBarExpanded(expanded: Boolean) = prefs.edit { putBoolean(K_TOOLBAR_EXPANDED, expanded) }
     fun notebookTopBarItems(): String = prefs.getString(K_NOTEBOOK_TOP_BAR, "").orEmpty()

@@ -131,15 +131,8 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     var railY by mutableStateOf(app.settings.railY())
         private set
 
-    /** Панель кистей перенесена наверх (в отдельную полную строку под верхней панелью). */
-    var toolBarTop by mutableStateOf(app.settings.toolBarTop())
-        private set
-
-    fun toggleToolBarPosition() {
-        toolBarTop = !toolBarTop
-        app.settings.setToolBarTop(toolBarTop)
-        showHint(if (toolBarTop) "Кисти перенесены наверх" else "Кисти перенесены сбоку")
-    }
+    /** Панель кистей всегда закреплена наверху в верхней строке конспекта. */
+    val toolBarTop: Boolean = true
 
     /** Развёрнута ли верхняя панель кистей во всю ширину экрана. */
     var toolBarExpanded by mutableStateOf(app.settings.toolBarExpanded())

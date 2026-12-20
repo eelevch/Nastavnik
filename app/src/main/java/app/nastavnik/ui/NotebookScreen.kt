@@ -447,30 +447,13 @@ fun NotebookScreen(
                         ctl,
                         Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(start = 72.dp, end = 16.dp, bottom = 56.dp)
+                            .padding(start = 16.dp, end = 16.dp, bottom = 56.dp)
                             .graphicsLayer {
                                 if (wide) {
                                     translationX = -panelSlideState.value * (effectivePanelWidth.dp.toPx() + 16.dp.toPx()) * 0.5f
                                 }
                             },
                     )
-
-                    // Плавающая боковая панель инструментов (когда выбрано «Панель кистей: сбоку»).
-                    val railMaxHeight = maxHeight
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .zIndex(2f)
-                            .graphicsLayer {
-                                translationX = if (wide && ctl.railRight) {
-                                    -panelSlideState.value * (effectivePanelWidth.dp.toPx() + 16.dp.toPx())
-                                } else {
-                                    0f
-                                }
-                            },
-                    ) {
-                        EditorRail(ctl, railMaxHeight)
-                    }
 
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !ctl.loaded,
@@ -681,7 +664,7 @@ private fun NotebookTopBar(
     val effectiveBusy = mentorState.busy || (ctl.debugVisionAnswer?.streaming == true)
     val rowScroll = rememberScrollState()
     val isWide = LocalConfiguration.current.screenWidthDp >= 600
-    val inlineTools = isWide && ctl.toolBarTop && (NotebookBarItem.TOOL_BAR_TOGGLE in ctl.topBarItems)
+    val inlineTools = isWide && (NotebookBarItem.TOOL_BAR_TOGGLE in ctl.topBarItems)
 
     @Composable
     fun renderBarItem(item: NotebookBarItem) {
@@ -799,14 +782,10 @@ private fun NotebookTopBar(
             NotebookBarItem.TOOL_BAR_TOGGLE -> {
                 BarButton(
                     R.drawable.ic_pen,
-                    if (ctl.toolBarTop && ctl.toolBarExpanded) "Свернуть панель кистей" else "Развернуть панель кистей",
-                    active = ctl.toolBarTop && ctl.toolBarExpanded,
+                    if (ctl.toolBarExpanded) "Свернуть панель кистей" else "Развернуть панель кистей",
+                    active = ctl.toolBarExpanded,
                 ) {
-                    if (!ctl.toolBarTop) {
-                        ctl.toggleToolBarPosition()
-                    } else {
-                        ctl.toggleToolBarExpanded()
-                    }
+                    ctl.toggleToolBarExpanded()
                 }
             }
             NotebookBarItem.PAPER -> {
@@ -928,11 +907,7 @@ private fun NotebookTopBar(
                         moreMenu = false
                         customizeBarDialog = true
                     }
-                    MenuItem(if (ctl.toolBarTop) "Панель кистей: сбоку" else "Панель кистей: сверху", R.drawable.ic_panel) {
-                        moreMenu = false
-                        ctl.toggleToolBarPosition()
-                    }
-                    if (!isWide && ctl.toolBarTop) {
+                    if (!isWide) {
                         MenuItem(if (ctl.toolBarExpanded) "Свернуть панель кистей" else "Развернуть панель кистей", R.drawable.ic_pen) {
                             moreMenu = false
                             ctl.toggleToolBarExpanded()
@@ -974,7 +949,7 @@ private fun NotebookTopBar(
         }
 
         // На узком экране (< 600dp) тонкая полоса кистей 34.dp размещается сразу под верхней строкой
-        if (!isWide && ctl.toolBarTop && ctl.toolBarExpanded) {
+        if (!isWide && ctl.toolBarExpanded) {
             Box(
                 Modifier
                     .fillMaxWidth()

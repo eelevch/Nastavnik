@@ -282,43 +282,44 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // Инструменты + развёрнутые параметры в единой тонкой строке на всю свободную ширину
+        // 1. Все 6 основных инструментов — слева
         Row(
-            modifier = Modifier
-                .weight(1f)
-                .horizontalScroll(scroll),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            // 1. Все 6 основных инструментов
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                TOOLS.forEach { spec ->
-                    val on = shown == spec.tool
-                    val bg by animateColorAsState(if (on) Brand.Accent else Color.Transparent, tween(150), label = "topToolBg")
-                    val tint by animateColorAsState(if (on) Brand.OnAccent else Brand.Ink, tween(150), label = "topToolTint")
-                    Box(
-                        Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(bg)
-                            .clickable {
-                                if (on) openSettings = true else ctl.pickTool(spec.tool)
-                            }
-                            .semantics { contentDescription = spec.label },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(painterResource(spec.icon), contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
-                    }
+            TOOLS.forEach { spec ->
+                val on = shown == spec.tool
+                val bg by animateColorAsState(if (on) Brand.Accent else Color.Transparent, tween(150), label = "topToolBg")
+                val tint by animateColorAsState(if (on) Brand.OnAccent else Brand.Ink, tween(150), label = "topToolTint")
+                Box(
+                    Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(bg)
+                        .clickable {
+                            if (on) openSettings = true else ctl.pickTool(spec.tool)
+                        }
+                        .semantics { contentDescription = spec.label },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(painterResource(spec.icon), contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
                 }
             }
+        }
 
-            ToolSubDivider()
+        ToolSubDivider()
 
-            // 2. Развёрнутые параметры активного инструмента (сразу видны без открытия подменю)
-            when (shown) {
+        // 2. Доп. параметры активного инструмента — строго по середине свободного пространства
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                modifier = Modifier.horizontalScroll(scroll),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                when (shown) {
                 EditTool.SHAPE -> {
                     // Все 5 фигур (без координатной оси) видны сразу; активная подсвечена с коротким названием
                     SHAPES.forEach { (kind, iconRes) ->
@@ -486,48 +487,29 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
                             Text("Вставить", style = MaterialTheme.typography.labelSmall, color = Brand.Accent, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                    }
                 }
             }
         }
 
         ToolSubDivider()
 
-        // 3. Правые быстрые кнопки внутри капсулы: письмо пальцем и перенос кистей сбоку
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        // 3. Справа: переключатель письма пальцем (панель кистей всегда закреплена наверху)
+        Box(
+            Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .then(if (ctl.fingerDraws) Modifier.background(Brand.Accent.copy(alpha = 0.18f)) else Modifier)
+                .clickable { ctl.toggleFinger() }
+                .semantics { contentDescription = if (ctl.fingerDraws) "Пальцем пишу" else "Пальцем двигаю лист" },
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .then(if (ctl.fingerDraws) Modifier.background(Brand.Accent.copy(alpha = 0.18f)) else Modifier)
-                    .clickable { ctl.toggleFinger() }
-                    .semantics { contentDescription = if (ctl.fingerDraws) "Пальцем пишу" else "Пальцем двигаю лист" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_hand),
-                    contentDescription = null,
-                    tint = if (ctl.fingerDraws) Brand.Accent else Brand.InkSoft,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            Box(
-                Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .clickable { ctl.toggleToolBarPosition() }
-                    .semantics { contentDescription = "Перенести кисти сбоку" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_panel),
-                    contentDescription = null,
-                    tint = Brand.InkSoft,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
+            Icon(
+                painterResource(R.drawable.ic_hand),
+                contentDescription = null,
+                tint = if (ctl.fingerDraws) Brand.Accent else Brand.InkSoft,
+                modifier = Modifier.size(14.dp),
+            )
         }
     }
     if (openSettings) {
