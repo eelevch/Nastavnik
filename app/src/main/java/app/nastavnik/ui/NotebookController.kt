@@ -168,6 +168,14 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     /** Свободная позиция плавающей кнопки наставника на листе (нормированные 0..1). */
+    var dockScale by mutableStateOf(app.settings.mentorDockScale())
+        private set
+
+    fun resizeDock(percent: Int) {
+        dockScale = percent.coerceIn(100, 200)
+        app.settings.setMentorDockScale(dockScale)
+    }
+
     var dockX by mutableFloatStateOf(app.settings.mentorDockX())
         private set
     var dockY by mutableFloatStateOf(app.settings.mentorDockY())

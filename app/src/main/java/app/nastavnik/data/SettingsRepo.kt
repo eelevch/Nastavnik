@@ -253,6 +253,9 @@ class SettingsRepo(private val context: Context) {
     fun resetNotebookTopBarItems() = prefs.edit { remove(K_NOTEBOOK_TOP_BAR) }
     fun notebookTextOnlyChat(): Boolean = prefs.getBoolean(K_NOTEBOOK_TEXT_ONLY, false)
     fun setNotebookTextOnlyChat(on: Boolean) = prefs.edit { putBoolean(K_NOTEBOOK_TEXT_ONLY, on) }
+    fun mentorDockScale(): Int = prefs.getInt("mentor_dock_scale", 100).coerceIn(100, 200)
+    fun setMentorDockScale(percent: Int) = prefs.edit { putInt("mentor_dock_scale", percent.coerceIn(100, 200)) }
+
     fun mentorDockX(): Float = prefs.getFloat(K_MENTOR_DOCK_X, 0.94f).coerceIn(0f, 1f)
     fun mentorDockY(): Float = prefs.getFloat(K_MENTOR_DOCK_Y, 0.92f).coerceIn(0f, 1f)
     fun setMentorDockPosition(x: Float, y: Float) = prefs.edit {

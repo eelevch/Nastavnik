@@ -220,7 +220,8 @@ fun BoxScope.MentorDock(
             .fillMaxSize()
             .zIndex(3f),
     ) {
-        val orbSizeDp = 62.dp
+        val scale = ctl.dockScale / 100f
+        val orbSizeDp = 62.dp * scale
         val padDp = 12.dp
         val orbPx = with(density) { orbSizeDp.toPx() }
         val padPx = with(density) { padDp.toPx() }
@@ -358,6 +359,17 @@ fun BoxScope.MentorDock(
                         ) {
                             Icon(painterResource(R.drawable.ic_panel), contentDescription = null, tint = Brand.InkSoft, modifier = Modifier.size(16.dp))
                         }
+                    }
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Размер кнопки", color = Brand.Ink)
+                        LinkText("−", Modifier.padding(4.dp)) { ctl.resizeDock(ctl.dockScale - 25) }
+                        LinkText("${ctl.dockScale}%") { ctl.resizeDock(100) }
+                        LinkText("+", Modifier.padding(4.dp)) { ctl.resizeDock(ctl.dockScale + 25) }
                     }
 
                     val primaryActions = remember {
@@ -573,7 +585,7 @@ fun BoxScope.MentorDock(
         ) {
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(56.dp * scale)
                     .graphicsLayer {
                         val s = effectiveBreathe * pressScale
                         scaleX = s
@@ -669,7 +681,7 @@ fun BoxScope.MentorDock(
                     happy = !busy && isHappy,
                     alert = !busy && hasError,
                     voiceLevel = voiceRms,
-                    sizeDp = 46.dp,
+                    sizeDp = 46.dp * scale,
                     gazeTarget = gazeTarget,
                 )
             }
