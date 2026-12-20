@@ -25,7 +25,7 @@ class StudyWidget : AppWidgetProvider() {
         val pending = goAsync()
         scope.launch {
             try {
-                render(context, manager, ids)
+                runCatching { render(context.applicationContext, manager, ids) }
             } finally {
                 pending.finish()
             }
@@ -33,7 +33,9 @@ class StudyWidget : AppWidgetProvider() {
     }
 
     companion object {
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val scope = CoroutineScope(
+            SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> },
+        )
 
         /** Перерисовать все виджеты (после повторения, нового экзамена, запуска приложения). */
         fun refresh(context: Context) {
@@ -59,11 +61,10 @@ class StudyWidget : AppWidgetProvider() {
                 exam?.let {
                     val left = ExamPlan.daysLeft(it.at, now)
                     if (left == 0) "Сегодня экзамен: ${it.subject}" else "${it.subject}: экзамен через $left ${ruPlural(left, "день", "дня", "дней")}"
-                } ?: "Застрял — нажми «Наставник», подскажу прямо на записях.",
+                } ?: "Открой тетрадь — наставник поможет с решением.",
             )
             views.setOnClickPendingIntent(R.id.widget_review, open(context, MainActivity.SCREEN_REVIEW, 1))
             views.setOnClickPendingIntent(R.id.widget_notebook, open(context, MainActivity.SCREEN_NOTEBOOKS, 2))
-            views.setOnClickPendingIntent(R.id.widget_mentor, open(context, MainActivity.ACTION_START_MENTOR, 3))
             views.setOnClickPendingIntent(R.id.widget_root, open(context, MainActivity.SCREEN_HOME, 4))
             manager.updateAppWidget(ids, views)
         }

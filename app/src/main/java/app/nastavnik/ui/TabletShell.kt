@@ -1106,6 +1106,6 @@ private fun TabletStudyTab(resumeTick: Int, go: (String) -> Unit) {
             }
         }
         SectionLabel("Разделы")
-        SectionsGrid(go = go, columns = 2, items = TABLET_SECTIONS)
+        SectionsGrid(go = go, columns = 2, items = TABLET_STUDY_SECTIONS)
     }
 }

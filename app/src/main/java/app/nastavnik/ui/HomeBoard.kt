@@ -57,14 +57,12 @@ private val WIDGETS = listOf(
     Widget("exam", "Экзамен", R.drawable.ic_target, listOf(Size.S, Size.M, Size.L)),
     Widget("grades", "Успеваемость", R.drawable.ic_chart, listOf(Size.S, Size.M, Size.L)),
     Widget("notebooks", "Тетради", R.drawable.ic_notebook, listOf(Size.M, Size.L), tabletOnly = true),
-    Widget("mentor", "Наставник", R.drawable.ic_sparkle, listOf(Size.M, Size.L), tabletOnly = true),
     Widget("sections", "Разделы", R.drawable.ic_chart, listOf(Size.M, Size.L), tabletOnly = true),
 )
 
 private fun defaults(tablet: Boolean) = if (tablet) listOf(
     Item("notebooks", Size.L),
     Item("day", Size.M), Item("grades", Size.M),
-    Item("mentor", Size.L),
     Item("sections", Size.L),
 ) else listOf(
     Item("day", Size.L),

@@ -51,6 +51,8 @@ import app.nastavnik.ai.Prompts
 import app.nastavnik.app
 import app.nastavnik.learn.ProgramRepo
 import app.nastavnik.theme.MascotColor
+import app.nastavnik.ui.CustomMascotDialog
+import app.nastavnik.ui.CustomMascotSprites
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,14 +84,20 @@ fun MeScreen(
     var dueCards by remember { mutableIntStateOf(0) }
     var coachCount by remember { mutableIntStateOf(0) }
     var showGradeSheet by remember { mutableStateOf(false) }
+    var showSpriteDialog by remember { mutableStateOf(false) }
+    val spriteVersion = CustomMascotSprites.version
+    val spriteCount = remember(spriteVersion) { CustomMascotSprites.configuredCount(context) }
 
     LaunchedEffect(resumeTick) {
-        withContext(Dispatchers.IO) {
-            dueCards = runCatching { host.db.cards().dueCount(System.currentTimeMillis()) }.getOrDefault(0)
-            coachCount = runCatching {
+        val (due, count) = withContext(Dispatchers.IO) {
+            val d = runCatching { host.db.cards().dueCount(System.currentTimeMillis()) }.getOrDefault(0)
+            val c = runCatching {
                 host.db.conversations().all().count { it.subject.startsWith("coach:") }
             }.getOrDefault(0)
+            d to c
         }
+        dueCards = due
+        coachCount = count
     }
 
     Column(
@@ -184,6 +192,19 @@ fun MeScreen(
                     }
                 }
 
+                MassButton(
+                    text = if (settings.customMascotEnabled) {
+                        "Свой спрайт и эмоции ($spriteCount/7)"
+                    } else {
+                        "Свой спрайт и эмоции…"
+                    },
+                    onClick = { showSpriteDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    kind = MassButtonKind.Outline,
+                    size = MassButtonSize.Medium,
+                    icon = R.drawable.ic_image,
+                )
+
                 if (!aiReady) {
                     MassButton(
                         text = "Подключить по Сбер ID",
@@ -215,26 +236,11 @@ fun MeScreen(
                     onClick = onOpenReview,
                 )
                 MassGroupRow(
-                    title = "История разборов",
-                    subtitle = if (coachCount > 0) "Сохранённых диалогов: $coachCount" else "Прошлые разборы заданий с наставником",
-                    icon = R.drawable.ic_history,
-                    badgeText = if (coachCount > 0) coachCount.toString() else null,
-                    showDivider = true,
-                    onClick = onOpenCoachHistory,
-                )
-                MassGroupRow(
                     title = "Карта знаний",
                     subtitle = "Освоенные темы и пробелы по математике",
                     icon = R.drawable.ic_chart,
                     showDivider = true,
                     onClick = onOpenMap,
-                )
-                MassGroupRow(
-                    title = "Чистовики (PDF)",
-                    subtitle = "Аккуратно оформленные конспекты из тетрадей",
-                    icon = R.drawable.ic_note,
-                    showDivider = true,
-                    onClick = onOpenCleanHistory,
                 )
                 MassGroupRow(
                     title = "Настройки и резервная копия",
@@ -247,6 +253,13 @@ fun MeScreen(
 
             Spacer(Modifier.navigationBarsPadding().height(96.dp))
         }
+    }
+
+    if (showSpriteDialog) {
+        CustomMascotDialog(
+            repo = host.settings,
+            onDismiss = { showSpriteDialog = false },
+        )
     }
 
     if (showGradeSheet) {

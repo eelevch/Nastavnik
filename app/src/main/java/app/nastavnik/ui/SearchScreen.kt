@@ -82,14 +82,13 @@ fun SearchScreen(onBack: () -> Unit, onOpenNotebook: (Long) -> Unit, onHistory: 
         val list = hits
         when {
             list == null -> Text(
-                if (BuildConfig.MASS) "Ищу по чистовикам, ответам наставника и названиям тетрадей." else "Ищу по чистовикам, ответам наставника, названиям тетрадей и карточкам повторения.",
+                if (BuildConfig.MASS) "Ищу по ответам наставника и названиям тетрадей." else "Ищу по ответам наставника, названиям тетрадей и карточкам повторения.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             list.isEmpty() -> Text("Ничего не нашлось. Попробуй другое слово или часть слова.", style = MaterialTheme.typography.bodyMedium)
             else -> {
                 val groups = listOf(
-                    "Чистовики" to list.filterIsInstance<Hit.Note>(),
                     "Задачи с наставником" to list.filterIsInstance<Hit.Task>(),
                     "Тетради" to list.filterIsInstance<Hit.Notebook>(),
                     "Карточки" to list.filterIsInstance<Hit.Card>(),

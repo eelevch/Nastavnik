@@ -394,14 +394,8 @@ class MainActivity : ComponentActivity() {
                                 home()
                             },
                         )
-                        SCREEN_TRAINING, SCREEN_EXAMS -> TrainingScreen(
-                            initialTab = if (target == SCREEN_EXAMS) TrainTab.EXAMS else TrainTab.VARIANT,
-                            onBack = home,
-                            onOpenNotebook = openNotebook,
-                            onReview = { go(SCREEN_REVIEW) },
-                            onSettings = { go(SCREEN_SETTINGS) },
-                        )
-                        SCREEN_ONBOARDING -> OnboardingScreen(resumeTick, onDone = { screen = SCREEN_HOME; moveTaskToBack(true) }, onSkip = { screen = SCREEN_HOME })
+                        SCREEN_EXAMS -> ExamsScreen(onBack = home)
+                        SCREEN_ONBOARDING -> OnboardingScreen(resumeTick, onDone = { screen = SCREEN_HOME }, onSkip = { screen = SCREEN_HOME })
                         SCREEN_SETTINGS -> if (BuildConfig.MASS) MassSettingsScreen(
                             onBack = home,
                             onRunDiagnostic = startDiagnosticFromSettings,
@@ -429,21 +423,13 @@ class MainActivity : ComponentActivity() {
                             sharedFile = sharedHomework, onSharedUsed = { sharedHomework = null },
                         )
                         SCREEN_APPEARANCE -> AppearanceScreen(onBack = { go(SCREEN_SETTINGS) }, initialMascotDemoMode = debugAppearanceDemo)
-                        SCREEN_HISTORY -> HistoryScreen(onBack = home, onCleanReady = { go(SCREEN_CLEAN) })
                         SCREEN_SEARCH -> SearchScreen(
                             onBack = home,
                             onOpenNotebook = openNotebook,
-                            onHistory = { go(SCREEN_HISTORY) },
+                            onHistory = home,
                         )
-                        SCREEN_CLEAN_TEST -> CleanTestScreen(onBack = { go(SCREEN_CLEAN) })
-                        SCREEN_REVIEW -> ReviewScreen(onBack = home, onExample = { go(SCREEN_CLEAN_TEST) })
+                        SCREEN_REVIEW -> ReviewScreen(onBack = home, onExample = {})
                         SCREEN_PROGRESS -> ProgressScreen(onBack = home, onReview = { go(SCREEN_REVIEW) })
-                        SCREEN_CLEAN -> CleanScreen(
-                            // Чистовик открыла кнопка наставника — закрыв его, возвращаемся к записям.
-                            onClose = home,
-                            onSettings = { go(SCREEN_SETTINGS) },
-                            onExample = { go(SCREEN_CLEAN_TEST) },
-                        )
                         else -> if (BuildConfig.MASS) {
                             MassShell(
                                 tab = massTab,
@@ -519,7 +505,9 @@ class MainActivity : ComponentActivity() {
     private fun receiveShared(intent: Intent) {
         val uris = sharedUris(intent)
         if (uris.isEmpty()) return
-        val type = intent.type ?: uris.firstOrNull()?.let { contentResolver.getType(it) }.orEmpty()
+        val type = intent.type ?: uris.firstOrNull()?.let { u ->
+            runCatching { contentResolver.getType(u) }.getOrNull()
+        }.orEmpty()
         // PDF — может быть домашкой: спросим.
         if (type.contains("pdf")) { importShared(uris, "pdf"); return }
         importShared(uris, type)
@@ -649,11 +637,7 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.MASS && !app.settings.profileDone() && (s == SCREEN_PRACTICE || s == SCREEN_MAP)) {
             return SCREEN_PROFILE
         }
-        if (s == ACTION_START_MENTOR) {
-            if (!BuildConfig.MASS && Permissions.overlay(this)) {
-                BubbleService.start(this)
-                moveTaskToBack(true)
-            }
+        if (s == ACTION_START_MENTOR || s == SCREEN_HISTORY || s == SCREEN_CLEAN || s == SCREEN_CLEAN_TEST || s == SCREEN_TRAINING) {
             return SCREEN_HOME
         }
         return s
@@ -895,4 +879,6 @@ internal fun appearanceOf(st: AppSettings) = Appearance(
     textScale = st.textScale,
     mascotColor = MascotColor.fromId(st.mascotColor),
     visionStyle = MentorVisionStyle.fromId(st.mentorVisionStyle),
+    customMascotEnabled = st.customMascotEnabled,
+    customMascotCircle = st.customMascotCircle,
 )

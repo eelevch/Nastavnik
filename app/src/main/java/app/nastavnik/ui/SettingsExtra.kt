@@ -158,7 +158,7 @@ fun BackupSection() {
             onDismissRequest = { confirmUri = null },
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Восстановить из копии?") },
-            text = { Text("Тетради, чистовики, карточки, прогресс и настройки заменятся тем, что в копии. Потом приложение перезапустится. API-ключ останется прежним.") },
+            text = { Text("Тетради, карточки, прогресс и настройки заменятся тем, что в копии. Потом приложение перезапустится. API-ключ останется прежним.") },
             confirmButton = {
                 InkButton("Восстановить", danger = true) {
                     confirmUri = null
@@ -175,14 +175,18 @@ fun BackupSection() {
     SectionCard("Резервная копия") {
         FieldLabel(
             "Все записи в одном файле",
-            "Тетради, чистовики, задачи с наставником, карточки и прогресс. Сохрани на Диск — и на новом планшете всё вернётся.",
+            "Тетради, карточки, прогресс и настройки. Сохрани на Диск — и на новом устройстве всё вернётся.",
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             InkButton("Сохранить копию", icon = R.drawable.ic_share) {
                 val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                save.launch("Наставник-копия-$date.zip")
+                runCatching { save.launch("Наставник-копия-$date.zip") }
+                    .onFailure { status = "На устройстве не найден файловый менеджер." to Tone.ERROR }
             }
-            SoftButton("Восстановить") { open.launch(arrayOf("application/zip", "application/octet-stream")) }
+            SoftButton("Восстановить") {
+                runCatching { open.launch(arrayOf("application/zip", "application/octet-stream")) }
+                    .onFailure { status = "На устройстве не найден файловый менеджер." to Tone.ERROR }
+            }
         }
         status?.let { (text, tone) -> StatusLine(text, tone) }
     }

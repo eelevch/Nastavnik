@@ -278,15 +278,19 @@ fun SectionsGrid(go: (String) -> Unit, columns: Int, items: List<Triple<Int, Str
     }
 }
 
-/** Разделы планшета для сетки. */
+/** Разделы планшета для сетки на главном экране. */
 val TABLET_SECTIONS = listOf(
     Triple(R.drawable.ic_calendar, "Расписание", MainActivity.SCREEN_SCHEDULE),
     Triple(R.drawable.ic_chart, "Оценки", MainActivity.SCREEN_GRADES),
-    Triple(R.drawable.ic_target, "Тренировка", MainActivity.SCREEN_TRAINING),
     Triple(R.drawable.ic_chart, "Прогресс", MainActivity.SCREEN_PROGRESS),
     Triple(R.drawable.ic_calendar, "Экзамены", MainActivity.SCREEN_EXAMS),
-    Triple(R.drawable.ic_history, "История", MainActivity.SCREEN_HISTORY),
-    Triple(R.drawable.ic_note, "Чистовик", MainActivity.SCREEN_CLEAN),
+)
+
+/** Разделы вкладки «Учёба» на планшете (без дублирования вкладки «Оценки»). */
+val TABLET_STUDY_SECTIONS = listOf(
+    Triple(R.drawable.ic_notebook, "Тетради", MainActivity.SCREEN_NOTEBOOKS),
+    Triple(R.drawable.ic_chart, "Прогресс", MainActivity.SCREEN_PROGRESS),
+    Triple(R.drawable.ic_calendar, "Экзамены", MainActivity.SCREEN_EXAMS),
 )
 
 /**
@@ -317,7 +321,7 @@ fun PlanCard(resumeTick: Int) {
             }
         }
         if (!usage) LinkText("Учитывать время в телефоне") {
-            context.startActivity(DayPlan.usageIntent())
+            runCatching { context.startActivity(DayPlan.usageIntent()) }
         }
     }
 }

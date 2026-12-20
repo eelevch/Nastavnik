@@ -140,9 +140,9 @@ fun MentorHomeScreen(
     }
 
     LaunchedEffect(resumeTick) {
-        withContext(Dispatchers.IO) {
+        recentCoach = withContext(Dispatchers.IO) {
             val cutoff = System.currentTimeMillis() - HOME_RECENT_COACH_MS
-            recentCoach = runCatching {
+            runCatching {
                 host.db.conversations().all()
                     .firstOrNull { it.subject.startsWith("coach:") && it.updatedAt >= cutoff }
             }.getOrNull()
@@ -321,11 +321,7 @@ fun MentorHomeScreen(
                 }
             }
 
-            MassIconButton(
-                icon = R.drawable.ic_history,
-                contentDescription = "История разборов",
-                onClick = onOpenCoachHistory,
-            )
+            // Кнопка истории убрана по запросу пользователя (чистый главный экран).
         }
 
         // 2. Центральная сцена: живой круглый маскот + единый блок ввода
@@ -613,44 +609,6 @@ fun MentorHomeScreen(
             attachError?.let { err ->
                 Spacer(Modifier.height(10.dp))
                 MassErrorBox(message = err)
-            }
-
-            // Тихая однострочная ссылка продолжения прошлого разбора (только если есть диалог за 48 ч)
-            recentCoach?.let { recent ->
-                Spacer(Modifier.height(12.dp))
-                val subj = recent.subject.removePrefix("coach:").takeIf { it.isNotBlank() }?.let(SchoolSubject::byId)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(mc.surface)
-                        .border(1.dp, mc.line, RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button) { onOpenCoachConversation(recent.id) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(if (subj != null) SubjectStyle.color(subj) else mc.accent),
-                    )
-                    Text(
-                        text = "Продолжить: ${recent.title.ifBlank { subj?.title ?: "разбор задания" }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = mc.inkSoft,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        painter = painterResource(R.drawable.ic_chevron),
-                        contentDescription = null,
-                        tint = mc.inkMuted,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
             }
 
             Spacer(Modifier.weight(1f))

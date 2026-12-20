@@ -44,6 +44,8 @@ import app.nastavnik.data.TrustResult
 import app.nastavnik.data.UpdateInfo
 import app.nastavnik.data.Updater
 import app.nastavnik.study.ruPlural
+import app.nastavnik.ui.CustomMascotDialog
+import app.nastavnik.ui.CustomMascotSprites
 import app.nastavnik.ui.ThemeMode
 import app.nastavnik.ui.mass.MassButton
 import app.nastavnik.ui.mass.MassButtonKind
@@ -392,6 +394,28 @@ fun MassSettingsScreen(
                     )
                 }
             }
+
+            var showSpriteDialog by remember { mutableStateOf(false) }
+            val spriteVersion = CustomMascotSprites.version
+            val spriteCount = remember(spriteVersion) { CustomMascotSprites.configuredCount(context) }
+            MassButton(
+                text = if (s.customMascotEnabled) {
+                    "Свой спрайт наставника и эмоции ($spriteCount/7)"
+                } else {
+                    "Свой спрайт наставника и эмоции…"
+                },
+                onClick = { showSpriteDialog = true },
+                modifier = Modifier.fillMaxWidth(),
+                kind = MassButtonKind.Outline,
+                size = MassButtonSize.Medium,
+                icon = R.drawable.ic_image,
+            )
+            if (showSpriteDialog) {
+                CustomMascotDialog(
+                    repo = repo,
+                    onDismiss = { showSpriteDialog = false },
+                )
+            }
         }
 
         // 4. Данные (резервная копия + сброс карты знаний в нативном стиле MassKit)
@@ -410,7 +434,7 @@ fun MassSettingsScreen(
         MassDialog(
             onDismiss = { showResetDialog = false },
             title = "Сбросить прогресс карты знаний?",
-            body = "История попыток по математике очистится. Тетради, выбранные учебники и история разборов останутся на месте.",
+            body = "История попыток по математике очистится. Тетради и выбранные учебники останутся на месте.",
             confirmText = "Сбросить",
             destructive = true,
             onConfirm = {
@@ -463,7 +487,7 @@ private fun MassBackupCard(
             color = mc.ink,
         )
         Text(
-            text = "Сохраняет учебники на полке, свои обложки, тетради, чистовики, карточки и карту знаний в один ZIP-файл.",
+            text = "Сохраняет учебники на полке, свои обложки, тетради, карточки и карту знаний в один ZIP-файл.",
             style = MaterialTheme.typography.bodySmall,
             color = mc.inkSoft,
         )
@@ -475,7 +499,8 @@ private fun MassBackupCard(
                 text = "Экспорт копии",
                 onClick = {
                     val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                    saveLauncher.launch("Наставник-копия-$date.zip")
+                    runCatching { saveLauncher.launch("Наставник-копия-$date.zip") }
+                        .onFailure { isError = true; statusText = "На устройстве не найден файловый менеджер." }
                 },
                 modifier = Modifier.weight(1f),
                 kind = MassButtonKind.Secondary,
@@ -484,7 +509,10 @@ private fun MassBackupCard(
             )
             MassButton(
                 text = "Восстановить",
-                onClick = { openLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+                onClick = {
+                    runCatching { openLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }
+                        .onFailure { isError = true; statusText = "На устройстве не найден файловый менеджер." }
+                },
                 modifier = Modifier.weight(1f),
                 kind = MassButtonKind.Outline,
                 size = MassButtonSize.Medium,
@@ -517,7 +545,7 @@ private fun MassBackupCard(
         MassDialog(
             onDismiss = { confirmRestoreUri = null },
             title = "Восстановить данные из копии?",
-            body = "Учебники, тетради, история и карта знаний будут заменены содержимым копии, после чего приложение перезапустится.",
+            body = "Учебники, тетради, карточки и карта знаний будут заменены содержимым копии, после чего приложение перезапустится.",
             confirmText = "Восстановить",
             destructive = true,
             onConfirm = {

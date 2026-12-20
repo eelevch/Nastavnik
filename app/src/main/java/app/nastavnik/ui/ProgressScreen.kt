@@ -72,7 +72,7 @@ fun ProgressScreen(onBack: () -> Unit, onReview: () -> Unit) {
                 IconBadge(R.drawable.ic_chart, 52)
                 Text("Здесь появится твой прогресс", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Каждый вопрос наставнику, найденная ошибка, чистовик и повторённая карточка считаются. " +
+                    "Каждый вопрос наставнику, найденная ошибка и повторённая карточка считаются. " +
                         "Здесь можно посмотреть активность и темы с ошибками.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -84,7 +84,6 @@ fun ProgressScreen(onBack: () -> Unit, onReview: () -> Unit) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Stat(s.questions.toString(), ruPlural(s.questions, "вопрос наставнику", "вопроса наставнику", "вопросов наставнику"), R.drawable.ic_bulb, Modifier.weight(1f))
             Stat(s.errorsFound.toString(), ruPlural(s.errorsFound, "ошибка найдена", "ошибки найдены", "ошибок найдено"), R.drawable.ic_search, Modifier.weight(1f))
-            Stat(s.cleanNotes.toString(), ruPlural(s.cleanNotes, "чистовик", "чистовика", "чистовиков"), R.drawable.ic_note, Modifier.weight(1f))
             Stat("$learned/$allCards", "карточек выучено", R.drawable.ic_cards, Modifier.weight(1f), onClick = onReview)
         }
         if (s.weakTopics.isNotEmpty()) WeakTopics(s.weakTopics)

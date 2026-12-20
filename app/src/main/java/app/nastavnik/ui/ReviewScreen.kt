@@ -295,7 +295,7 @@ private fun NoCards(onSample: () -> Unit, onExample: () -> Unit) {
         IconBadge(R.drawable.ic_cards, 52)
         Text("Карточки для повторения", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Каждый чистовик сам превращается в карточки: определения, теоремы и формулы из твоих записей. " +
+            "Карточки создаются из подсказок наставника в тетради: определения, теоремы и формулы из твоих записей. " +
                 "Повторяй их по паре минут в день — интервалы растут: завтра, через 3 дня, через неделю, через месяц. " +
                 "Так материал остаётся в голове к экзамену.",
             style = MaterialTheme.typography.bodyLarge,
@@ -303,7 +303,6 @@ private fun NoCards(onSample: () -> Unit, onExample: () -> Unit) {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             InkButton("Попробовать на примере", icon = R.drawable.ic_cards, onClick = onSample)
-            SoftButton("Пример чистовика", onClick = onExample)
         }
     }
 }

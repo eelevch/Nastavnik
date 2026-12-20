@@ -448,40 +448,6 @@ private fun MentorSettingsPage(tablet: Boolean, s: AppSettings, repo: SettingsRe
             }
         }
     }
-
-    if (tablet) {
-        CollapsibleBlock("Плавающая кнопка поверх других приложений") {
-            SectionCard(null) {
-                var alpha by remember(s.bubbleAlpha) { mutableFloatStateOf(s.bubbleAlpha) }
-                FieldLabel("Непрозрачность кнопки: ${(alpha * 100).roundToInt()}%")
-                AppSlider(
-                    value = alpha,
-                    onValueChange = { alpha = it },
-                    onValueChangeFinished = { repo.setBubbleAlpha(alpha) },
-                    valueRange = SettingsRepo.MIN_ALPHA..SettingsRepo.MAX_ALPHA,
-                )
-                var size by remember(s.bubbleSizeDp) { mutableFloatStateOf(s.bubbleSizeDp.toFloat()) }
-                FieldLabel("Размер кнопки: ${size.roundToInt()} dp")
-                AppSlider(
-                    value = size,
-                    onValueChange = { size = it },
-                    onValueChangeFinished = { repo.setBubbleSize(size.roundToInt()) },
-                    valueRange = 40f..72f,
-                    steps = 7,
-                )
-                FieldLabel("Сторона экрана")
-                Segmented(listOf(BubbleSide.LEFT to "Слева", BubbleSide.RIGHT to "Справа"), s.bubbleSide) { repo.setBubbleSide(it) }
-                var fa by remember(s.noteFadeAlpha) { mutableFloatStateOf(s.noteFadeAlpha) }
-                FieldLabel("Прозрачность заметки у стилуса: ${(fa * 100).roundToInt()}%")
-                AppSlider(
-                    value = fa,
-                    onValueChange = { fa = it },
-                    onValueChangeFinished = { repo.setNoteFadeAlpha(fa) },
-                    valueRange = 0.15f..0.8f,
-                )
-            }
-        }
-    }
 }
 
 @Composable
@@ -503,16 +469,11 @@ private fun AiSettingsPage(s: AppSettings, repo: SettingsRepo) {
         }
     }
 
-    SectionCard("Модели") {
+    SectionCard("Модель") {
         FieldLabel("Модель наставника")
         ModelPicker(s.provider, ModelPresets.mentor(s.provider), s.model) {
             repo.setModel(it, s.provider)
             if (s.cleanModel == s.model) repo.setCleanModel(it, s.provider)
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        FieldLabel("Модель для чистовика")
-        ModelPicker(s.provider, ModelPresets.mentor(s.provider), s.cleanModel) {
-            repo.setCleanModel(it, s.provider)
         }
     }
 
@@ -526,22 +487,9 @@ private fun AiSettingsPage(s: AppSettings, repo: SettingsRepo) {
 
 @Composable
 private fun StudySettingsPage(tablet: Boolean, s: AppSettings, repo: SettingsRepo) {
-    val context = LocalContext.current
     DeviceSection(tablet, showRole = false)
     LanguageSection()
     TeacherPhotosSection()
-    if (tablet) {
-        SectionCard("Экспорт чистовика (PDF)") {
-            FieldLabel("Куда отправлять PDF")
-            val targets = remember { NoteApps.pdfTargets(context) }
-            RadioRow(s.sendTarget == SettingsRepo.TARGET_CHOOSER, "Каждый раз спрашивать") {
-                repo.setSendTarget(SettingsRepo.TARGET_CHOOSER)
-            }
-            targets.forEach { t ->
-                RadioRow(s.sendTarget == t.encode(), t.label) { repo.setSendTarget(t.encode()) }
-            }
-        }
-    }
 }
 
 @Composable
@@ -716,7 +664,7 @@ private fun DeviceRoleSection(tablet: Boolean) {
     SectionCard("Режим устройства") {
         FieldLabel(
             "Вид приложения",
-            if (tablet) "Планшет: тетради со стилусом, наставник и чистовики." else "Телефон: расписание, оценки и карточки.",
+            if (tablet) "Планшет: тетради со стилусом и наставник." else "Телефон: расписание, оценки и карточки.",
         )
         Segmented(listOf("auto" to "Авто", "phone" to "Телефон", "tablet" to "Планшет"), role) {
             role = it
