@@ -5,7 +5,6 @@ import android.media.MediaPlayer
 import android.media.AudioAttributes
 import app.nastavnik.BuildConfig
 import app.nastavnik.NastavnikApp
-import app.nastavnik.ai.AiProvider
 import kotlinx.coroutines.*
 import java.io.File
 import kotlin.coroutines.resume
@@ -28,8 +27,8 @@ class Speaker(private val context: Context) {
     val problem = _problem.asStateFlow()
     fun neuralEnabled() = if (BuildConfig.MASS) false else prefs.getBoolean("neural", true)
     fun setNeural(enabled: Boolean) { stop(); prefs.edit().putBoolean("neural", if (BuildConfig.MASS) false else enabled).apply() }
-    fun neuralVoice() = prefs.getString("neural_voice", "Aoede") ?: "Aoede"
-    fun setNeuralVoice(name: String) { stop(); prefs.edit().putString("neural_voice", name).apply() }
+    fun neuralVoice() = prefs.getString("fish_voice", null) ?: NeuralSpeech.DEFAULT_VOICE
+    fun setNeuralVoice(name: String) { stop(); prefs.edit().putString("fish_voice", name).apply() }
     val neuralVoices get() = NeuralSpeech.voices
     private var tts: TextToSpeech? = null
     private val prefs = context.applicationContext.getSharedPreferences("speaker", Context.MODE_PRIVATE)
@@ -58,35 +57,21 @@ class Speaker(private val context: Context) {
         _problem.value = null
         if (neuralEnabled()) {
             val app = context.applicationContext as? NastavnikApp
-            val prefVoice = app?.settings?.ttsVoice() ?: "female"
-            val geminiKey = app?.settings?.apiKey(AiProvider.GEMINI).orEmpty()
+            val key = app?.settings?.fishKey().orEmpty()
+            if (key.isBlank()) {
+                speakSystem(text)
+                return
+            }
+            val voice = neuralVoice()
             _isSpeaking.value = true
             val generation = playbackGeneration
             neuralJob = scope.launch {
                 try {
                     // Последовательные фрагменты позволяют читать длинные ответы целиком.
                     for (chunk in NeuralSpeech.chunks(text)) {
-                        val (bytes, ext) = withContext(Dispatchers.IO) {
-                            if (BuildConfig.MASS) {
-                                if (geminiKey.isNotBlank()) {
-                                    NeuralSpeech.generate(geminiKey, chunk, neuralVoice()) to ".wav"
-                                } else {
-                                    throw IllegalStateException("System TTS fallback")
-                                }
-                            } else {
-                                runCatching {
-                                    EdgeNeuralSpeech.generate(chunk, female = prefVoice != "male") to ".mp3"
-                                }.getOrElse {
-                                    if (geminiKey.isNotBlank()) {
-                                        NeuralSpeech.generate(geminiKey, chunk, neuralVoice()) to ".wav"
-                                    } else {
-                                        throw it
-                                    }
-                                }
-                            }
-                        }
+                        val bytes = NeuralSpeech.generate(key, chunk, voice)
                         ensureActive()
-                        val file = File.createTempFile("mentor-voice-", ext, context.cacheDir)
+                        val file = File.createTempFile("mentor-voice-", ".mp3", context.cacheDir)
                         audioFile = file
                         withContext(Dispatchers.IO) { file.writeBytes(bytes) }
                         ensureActive()
@@ -123,9 +108,9 @@ class Speaker(private val context: Context) {
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
-                    // Если нет сети — плавно переключаемся на встроенный системный TTS без ошибок
+                } catch (e: Exception) {
                     if (generation == playbackGeneration) {
+                        _problem.value = if (e is IllegalStateException) e.message else "Fish Audio недоступен"
                         releaseAudio()
                         _isSpeaking.value = false
                         speakSystem(text)

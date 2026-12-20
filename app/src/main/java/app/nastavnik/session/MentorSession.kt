@@ -558,6 +558,7 @@ class MentorSession(
                 },
                 learnerContext = learnerContext,
                 massEdition = BuildConfig.MASS,
+                customTemplate = if (BuildConfig.MASS) null else settings.customSystemPrompt,
             ).let { s -> extraSystem?.takeIf { it.isNotBlank() }?.let { "$s\n\n$it" } ?: s }
             val request = ChatRequest(
                 modelId = settings.model,

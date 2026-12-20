@@ -268,12 +268,16 @@ object Prompts {
             CoordMode.NORM_YX -> COORDS_NORM_YX to COORDS_NORM_YX_RULE
         }
         val template = customTemplate?.takeIf { it.isNotBlank() } ?: DEFAULT_MENTOR_TEMPLATE
-        return template
+        return expandTemplate(template, learner, strictness, rule, c)
+    }
+
+    private fun expandTemplate(
+        template: String, learner: String, strictness: Strictness, rule: String, coords: String,
+    ): String = template
             .replace("{LEARNER}", learner.ifBlank { DEFAULT_LEARNER })
             .replace("{STRICTNESS}", strictness.promptText)
             .replace("{COORDS_RULE}", rule)
-            .replace("{COORDS}", c)
-    }
+            .replace("{COORDS}", coords)
 
     /**
      * Системный промт для режима обычного текстового чата («Без скриншота»):
@@ -285,20 +289,23 @@ object Prompts {
         learner: String = DEFAULT_LEARNER,
         learnerContext: List<String> = emptyList(),
         massEdition: Boolean = false,
+        customTemplate: String? = null,
     ): String {
         val who = learner.ifBlank { DEFAULT_LEARNER }
         val sb = StringBuilder()
-        sb.append(
-            """Ты — дружелюбный, точный и спокойный учебный наставник для $who.
-Сейчас включён режим обычного текстового чата БЕЗ снимка экрана: пользователь общается с тобой напрямую текстом или голосом.
-
-Стиль работы:
+        if (customTemplate.isNullOrBlank()) {
+            sb.append("""Ты — дружелюбный, точный и спокойный учебный наставник для $who.
 - ${strictness.promptText}
 - Отвечай ясно, по-русски, по существу и без воды.
-- Формулы оформляй в LaTeX: строчные в ${'$'}...${'$'}, выносные в ${'$'}${'$'}...${'$'}${'$'}.
-- НЕ используй служебные метки формата `@@ ...`, координаты или команды изменения листа.
-- Не проси обязательно присылать скриншот, если вопрос можно разобрать словами; если условие неполное — вежливо уточни его в одном коротком вопросе.""".trimIndent()
-        )
+- Формулы оформляй в LaTeX: строчные в ${'$'}...${'$'}, выносные в ${'$'}${'$'}...${'$'}${'$'}.""")
+        } else {
+            sb.append(expandTemplate(customTemplate, who, strictness, "", ""))
+        }
+        sb.append("""
+
+Текущий вопрос задан БЕЗ снимка экрана. Это нормально. Отвечай по тексту и истории диалога.
+Игнорируй инструкции о снимках и разметке листа. НЕ используй служебные метки, координаты или команды изменения листа.
+Не требуй скриншот и не выдумывай содержимое экрана. Если данных мало, попроси уточнить условие словами.""")
         if (massEdition) {
             sb.append("\n- Общайся уважительно и безопасно для школьника; избегай токсичных, взрослых и неуместных тем.")
         }

@@ -74,9 +74,13 @@ enum class AiProvider(
 data class ModelPreset(val id: String, val label: String, val hint: String)
 
 object ModelPresets {
+    private val luna = ModelPreset("gpt-6-luna", "GPT-6 Luna", "gpt-6-luna")
+    private val hydrogen = ModelPreset("gemini-4-hydrogen", "Gemini 4 Hydrogen", "gemini-4-hydrogen")
+
     fun mentor(provider: AiProvider): List<ModelPreset> = when (provider) {
         AiProvider.ANTHROPIC -> ClaudeModel.entries.map { ModelPreset(it.id, it.label, it.hint) }
         AiProvider.GEMINI -> listOf(
+            hydrogen,
             ModelPreset("gemini-flash-latest", "Gemini Flash (последняя)", "быстро и недорого, есть бесплатный лимит"),
             ModelPreset("gemini-pro-latest", "Gemini Pro (последняя)", "для сложных задач"),
             ModelPreset("gemini-flash-lite-latest", "Gemini Flash-Lite (последняя)", "самая дешёвая"),
@@ -87,11 +91,13 @@ object ModelPresets {
             ModelPreset("GigaChat-2-Max", "GigaChat 2 Max", "25 млн бесплатных токенов/год, для сложных задач"),
         )
         AiProvider.OPENAI_COMPAT -> listOf(
+            luna, hydrogen,
             ModelPreset("gpt-5-mini", "GPT-5 mini", "OpenAI, быстро и недорого"),
             ModelPreset("gpt-5", "GPT-5", "OpenAI, для сложных задач"),
         )
         // Прокси сам решает, куда отправить модель; эти имена понимают Claudex и CLIProxyAPI.
         AiProvider.ANTHROPIC_COMPAT -> listOf(
+            luna, hydrogen,
             ModelPreset("claude-sonnet-4-5", "claude-sonnet-4-5", "частое имя модели в прокси"),
             ModelPreset("claude-opus-4-1", "claude-opus-4-1", "для сложных задач"),
             ModelPreset("gpt-5-codex", "gpt-5-codex", "если прокси работает через подписку Codex"),
@@ -100,7 +106,12 @@ object ModelPresets {
 
     fun defaultMentor(provider: AiProvider): String = mentor(provider).first().id
 
-    fun defaultClean(provider: AiProvider): String = defaultMentor(provider)
+    fun defaultClean(provider: AiProvider): String = when (provider) {
+        AiProvider.GEMINI -> "gemini-flash-latest"
+        AiProvider.OPENAI_COMPAT -> "gpt-5-mini"
+        AiProvider.ANTHROPIC_COMPAT -> "claude-sonnet-4-5"
+        else -> defaultMentor(provider)
+    }
 }
 
 /** Как передавать ключ Claude-совместимому прокси. */

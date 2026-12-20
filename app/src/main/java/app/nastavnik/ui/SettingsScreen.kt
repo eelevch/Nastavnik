@@ -398,7 +398,7 @@ private fun MentorSettingsPage(tablet: Boolean, s: AppSettings, repo: SettingsRe
             AppSwitch(speak) { speak = it; repo.setSpeakHints(it) }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        FieldLabel("Тембр голоса")
+        FieldLabel("Тембр системного голоса")
         Segmented(
             listOf("female" to "Женский", "male" to "Мужской", "system" to "Авто"),
             s.ttsVoice,
@@ -417,21 +417,38 @@ private fun MentorSettingsPage(tablet: Boolean, s: AppSettings, repo: SettingsRe
             if (!BuildConfig.MASS) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        FieldLabel("Нейронный голос Gemini", "Живая интонация; нужен ключ Gemini и интернет.")
+                        FieldLabel("Fish Audio · s3-pro-free", "Текст для озвучки отправляется в Fish Audio. Без ключа используется системный голос.")
                     }
                     AppSwitch(neural) { neural = it; speaker.setNeural(it) }
                 }
             }
             if (!BuildConfig.MASS && neural) {
-                ApiKeyEditor(app.nastavnik.ai.AiProvider.GEMINI, onSaved = {})
+                var key by remember { mutableStateOf(repo.fishKey()) }
+                AppTextField(
+                    value = key,
+                    onValueChange = {
+                        speaker.stop()
+                        key = it.trim()
+                        repo.setFishKey(key)
+                    },
+                    label = "Ваш API-ключ с сайта Fish Audio",
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                    ),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                )
                 speaker.neuralVoices.forEach { (id, label) ->
                     RadioRow(neuralVoice == id, label) {
                         neuralVoice = id
                         speaker.setNeuralVoice(id)
-                        speaker.speak("Привет! Я помогу разобраться с задачей.")
                     }
                 }
-                SoftButton("Остановить") { speaker.stop() }
+                if (key.isNotBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SoftButton("Послушать") { speaker.speak("Привет! Я помогу разобраться с задачей.") }
+                        SoftButton("Остановить") { speaker.stop() }
+                    }
+                }
                 speechProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             } else {
                 RadioRow(selectedVoice.isEmpty(), "Системный автоматически") {

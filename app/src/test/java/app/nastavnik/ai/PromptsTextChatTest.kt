@@ -22,4 +22,23 @@ class PromptsTextChatTest {
         assertTrue(prompt.contains("школьника"))
         assertFalse(prompt.contains("@@ error стр"))
     }
+
+    @Test fun customTemplateAppliesToTextWithoutScreenInstructions() {
+        val template = "Объясняй через примеры для {LEARNER}. {STRICTNESS} {COORDS_RULE} {COORDS}"
+        val prompt = Prompts.mentorTextChatSystem(
+            Strictness.HINTS, learner = "студента", customTemplate = template,
+            mistakes = listOf("Пропускает знак"), learnerContext = listOf("Изучает дроби"),
+        )
+        assertTrue(prompt.startsWith("Объясняй через примеры для студента. " + Strictness.HINTS.promptText))
+        assertTrue(prompt.contains("БЕЗ снимка экрана"))
+        assertTrue(prompt.contains("Пропускает знак"))
+        assertTrue(prompt.contains("Изучает дроби"))
+        assertFalse(prompt.contains("{COORDS"))
+        assertFalse(prompt.contains("дружелюбный, точный"))
+    }
+
+    @Test fun blankTemplateKeepsDefault() {
+        assertTrue(Prompts.mentorTextChatSystem(Strictness.HINTS, customTemplate = "  ") ==
+            Prompts.mentorTextChatSystem(Strictness.HINTS))
+    }
 }

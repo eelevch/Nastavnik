@@ -474,6 +474,10 @@ class SettingsRepo(private val context: Context) {
     @Volatile private var memorySyncPassword: String? = null
     @Volatile private var memorySyncPassphrase: String? = null
 
+    private val fishVault by lazy { KeyStoreVault(context, allowPlaintextFallback = false) }
+    fun fishKey(): String = fishVault.getString("fish_api_key").orEmpty()
+    fun setFishKey(key: String) = fishVault.putString("fish_api_key", key.trim().ifEmpty { null })
+
     private fun keyName(p: AiProvider) = "${K_API_KEY}_${p.name}"
 
     private fun gatewayTokenKey(gatewayUrl: String): String {
