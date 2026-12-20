@@ -213,15 +213,26 @@ fun HomeTile(
     }
 }
 
-/** Плитка «Карточки»: сколько ждёт повторения. */
+/** Плитка «Конспекты» для компактного размера на телефоне. */
 @Composable
-fun CardsTile(modifier: Modifier, due: Int, go: (String) -> Unit) = HomeTile(
+fun NotebooksTile(modifier: Modifier, count: Int, go: (String) -> Unit) = HomeTile(
     modifier = modifier,
-    icon = R.drawable.ic_cards,
-    big = if (due > 0) due.toString() else "✓",
-    caption = if (due > 0) ruPlural(due, "карточка ждёт", "карточки ждут", "карточек ждут") else "всё повторено",
-    accent = due > 0,
-    onClick = { go(MainActivity.SCREEN_REVIEW) },
+    icon = R.drawable.ic_notebook,
+    big = if (count > 0) count.toString() else "Открыть",
+    caption = if (count > 0) ruPlural(count, "конспект", "конспекта", "конспектов") else "конспекты",
+    accent = false,
+    onClick = { go(MainActivity.SCREEN_NOTEBOOKS) },
+)
+
+/** Плитка «Прогресс»: активность и темы с ошибками. */
+@Composable
+fun ProgressTile(modifier: Modifier, go: (String) -> Unit) = HomeTile(
+    modifier = modifier,
+    icon = R.drawable.ic_chart,
+    big = "Рост",
+    caption = "активность и темы",
+    accent = false,
+    onClick = { go(MainActivity.SCREEN_PROGRESS) },
 )
 
 /** Ближайший экзамен. */
@@ -282,13 +293,6 @@ fun SectionsGrid(go: (String) -> Unit, columns: Int, items: List<Triple<Int, Str
 val TABLET_SECTIONS = listOf(
     Triple(R.drawable.ic_calendar, "Расписание", MainActivity.SCREEN_SCHEDULE),
     Triple(R.drawable.ic_chart, "Оценки", MainActivity.SCREEN_GRADES),
-    Triple(R.drawable.ic_chart, "Прогресс", MainActivity.SCREEN_PROGRESS),
-    Triple(R.drawable.ic_calendar, "Экзамены", MainActivity.SCREEN_EXAMS),
-)
-
-/** Разделы вкладки «Учёба» на планшете (без дублирования вкладки «Оценки»). */
-val TABLET_STUDY_SECTIONS = listOf(
-    Triple(R.drawable.ic_notebook, "Тетради", MainActivity.SCREEN_NOTEBOOKS),
     Triple(R.drawable.ic_chart, "Прогресс", MainActivity.SCREEN_PROGRESS),
     Triple(R.drawable.ic_calendar, "Экзамены", MainActivity.SCREEN_EXAMS),
 )

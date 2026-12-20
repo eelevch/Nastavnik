@@ -199,12 +199,14 @@ class MainActivity : ComponentActivity() {
                 }
                 val go: (String) -> Unit = { target ->
                     fromOverlay = false
-                    // На телефоне расписание и успеваемость — вкладки главного экрана.
+                    // На телефоне расписание, оценки и настройки — вкладки главного экрана.
                     when {
                         !tablet && target == SCREEN_SCHEDULE -> { phoneTab = PhoneTab.SCHEDULE; screen = SCREEN_HOME }
                         !tablet && target == SCREEN_GRADES -> { phoneTab = PhoneTab.GRADES; screen = SCREEN_HOME }
+                        !tablet && target == SCREEN_SETTINGS -> { phoneTab = PhoneTab.SETTINGS; screen = SCREEN_HOME }
                         tablet && target == SCREEN_SCHEDULE -> { tabletTab = TabletTab.SCHEDULE; screen = SCREEN_HOME }
                         tablet && target == SCREEN_GRADES -> { tabletTab = TabletTab.GRADES; screen = SCREEN_HOME }
+                        target == SCREEN_REVIEW -> { screen = SCREEN_HOME }
                         else -> screen = target
                     }
                 }
@@ -428,8 +430,7 @@ class MainActivity : ComponentActivity() {
                             onOpenNotebook = openNotebook,
                             onHistory = home,
                         )
-                        SCREEN_REVIEW -> ReviewScreen(onBack = home, onExample = {})
-                        SCREEN_PROGRESS -> ProgressScreen(onBack = home, onReview = { go(SCREEN_REVIEW) })
+                        SCREEN_PROGRESS -> ProgressScreen(onBack = home)
                         else -> if (BuildConfig.MASS) {
                             MassShell(
                                 tab = massTab,
@@ -473,6 +474,8 @@ class MainActivity : ComponentActivity() {
                             showSideCapsuleLabels = st.sideCapsuleShowLabels,
                             resumeTick = resumeTick,
                             go = go,
+                            openNotebook = openNotebook,
+                            onRunDiagnostic = startDiagnosticFromSettings,
                         )
                     }
                 }
@@ -625,10 +628,11 @@ class MainActivity : ComponentActivity() {
         }
         val s = intent.getStringExtra(EXTRA_SCREEN) ?: return null
         fromOverlay = intent.getBooleanExtra(EXTRA_FROM_OVERLAY, false)
-        // Расписание и успеваемость — вкладки оболочки.
+        // Расписание, успеваемость и настройки (на телефоне) — вкладки оболочки.
         if (!app.isTablet()) when (s) {
             SCREEN_GRADES -> { phoneTab = PhoneTab.GRADES; return SCREEN_HOME }
             SCREEN_SCHEDULE -> { phoneTab = PhoneTab.SCHEDULE; return SCREEN_HOME }
+            SCREEN_SETTINGS -> { phoneTab = PhoneTab.SETTINGS; return SCREEN_HOME }
         } else when (s) {
             SCREEN_GRADES -> { tabletTab = TabletTab.GRADES; return SCREEN_HOME }
             SCREEN_SCHEDULE -> { tabletTab = TabletTab.SCHEDULE; return SCREEN_HOME }
@@ -637,7 +641,7 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.MASS && !app.settings.profileDone() && (s == SCREEN_PRACTICE || s == SCREEN_MAP)) {
             return SCREEN_PROFILE
         }
-        if (s == ACTION_START_MENTOR || s == SCREEN_HISTORY || s == SCREEN_CLEAN || s == SCREEN_CLEAN_TEST || s == SCREEN_TRAINING) {
+        if (s == ACTION_START_MENTOR || s == SCREEN_HISTORY || s == SCREEN_CLEAN || s == SCREEN_CLEAN_TEST || s == SCREEN_TRAINING || s == SCREEN_REVIEW) {
             return SCREEN_HOME
         }
         return s

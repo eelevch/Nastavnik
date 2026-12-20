@@ -504,7 +504,7 @@ private fun MassBackupCard(
             color = mc.ink,
         )
         Text(
-            text = "Сохраняет учебники на полке, свои обложки, тетради, карточки и карту знаний в один ZIP-файл.",
+            text = "Сохраняет учебники на полке, свои обложки, тетради и карту знаний в один ZIP-файл.",
             style = MaterialTheme.typography.bodySmall,
             color = mc.inkSoft,
         )
@@ -562,7 +562,7 @@ private fun MassBackupCard(
         MassDialog(
             onDismiss = { confirmRestoreUri = null },
             title = "Восстановить данные из копии?",
-            body = "Учебники, тетради, карточки и карта знаний будут заменены содержимым копии, после чего приложение перезапустится.",
+            body = "Учебники, тетради и карта знаний будут заменены содержимым копии, после чего приложение перезапустится.",
             confirmText = "Восстановить",
             destructive = true,
             onConfirm = {

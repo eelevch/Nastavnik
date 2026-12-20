@@ -140,7 +140,6 @@ import app.nastavnik.overlay.SpeechInput
 import app.nastavnik.session.AnswerUi
 import app.nastavnik.session.AskKind
 import app.nastavnik.study.ruPlural
-import app.nastavnik.study.TrainResult
 import app.nastavnik.study.PracticeTask
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -2384,8 +2383,6 @@ private fun CalmNoteCard(
     var expanded by rememberSaveable(number, m.text) { mutableStateOf(false) }
     var actionsExpanded by remember(number, isLatest) { mutableStateOf(isLatest) }
     var notHereReported by rememberSaveable(number) { mutableStateOf(false) }
-    var carded by remember(m.text) { mutableStateOf<String?>(null) }
-    var carding by remember(m.text) { mutableStateOf(false) }
     val dotColor = when (m.kind) {
         app.nastavnik.ai.MarkKind.ERROR -> Brand.Error
         app.nastavnik.ai.MarkKind.OK -> Brand.Ok
@@ -2477,28 +2474,6 @@ private fun CalmNoteCard(
                         modifier = Modifier.clickable(enabled = !notHereReported) {
                             notHereReported = true
                             onNotHere()
-                        }.padding(vertical = 2.dp),
-                    )
-                }
-                if (!BuildConfig.MASS) when {
-                    carding -> Text("…", style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft, maxLines = 1, softWrap = false)
-                    carded != null -> Text(carded!!, style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft, maxLines = 1, softWrap = false)
-                    else -> Text(
-                        "В карточки +",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Brand.InkSoft,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.clickable {
-                            carding = true
-                            scope.launch {
-                                val hint = if (m.detail != null) "${m.text}\n\n${m.detail}" else m.text
-                                carded = when (val r = context.app.trainer.cardFromHint(hint, topic)) {
-                                    is TrainResult.Ok -> "✓ Карточка"
-                                    is TrainResult.Failed -> r.message
-                                }
-                                carding = false
-                            }
                         }.padding(vertical = 2.dp),
                     )
                 }

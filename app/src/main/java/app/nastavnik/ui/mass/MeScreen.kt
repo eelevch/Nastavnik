@@ -84,7 +84,6 @@ fun MeScreen(
     val grade = Prompts.effectiveMassGrade(settings.learnerGrade)
     val currentMascotColor = MascotColor.fromId(settings.mascotColor)
 
-    var dueCards by remember { mutableIntStateOf(0) }
     var coachCount by remember { mutableIntStateOf(0) }
     var showGradeSheet by remember { mutableStateOf(false) }
     var showSpriteDialog by remember { mutableStateOf(false) }
@@ -94,14 +93,11 @@ fun MeScreen(
     val spriteCount = remember(spriteVersion) { CustomMascotSprites.configuredCount(context) }
 
     LaunchedEffect(resumeTick) {
-        val (due, count) = withContext(Dispatchers.IO) {
-            val d = runCatching { host.db.cards().dueCount(System.currentTimeMillis()) }.getOrDefault(0)
-            val c = runCatching {
+        val count = withContext(Dispatchers.IO) {
+            runCatching {
                 host.db.conversations().all().count { it.subject.startsWith("coach:") }
             }.getOrDefault(0)
-            d to c
         }
-        dueCards = due
         coachCount = count
     }
 
@@ -231,14 +227,6 @@ fun MeScreen(
                     badgeText = ProgramRepo.gradeFullLabel(grade),
                     showDivider = true,
                     onClick = { showGradeSheet = true },
-                )
-                MassGroupRow(
-                    title = "Повторение карточек",
-                    subtitle = if (dueCards > 0) "К повторению сегодня: $dueCards" else "Интервальные карточки по конспектам",
-                    icon = R.drawable.ic_cards,
-                    badgeText = if (dueCards > 0) dueCards.toString() else null,
-                    showDivider = true,
-                    onClick = onOpenReview,
                 )
                 MassGroupRow(
                     title = "Карта знаний",

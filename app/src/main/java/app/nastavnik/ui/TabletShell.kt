@@ -110,7 +110,6 @@ enum class TabletTab(val title: String, val icon: Int) {
     HOME("Главная", R.drawable.ic_home),
     SCHEDULE("Расписание", R.drawable.ic_calendar),
     GRADES("Оценки", R.drawable.ic_chart),
-    STUDY("Учёба", R.drawable.ic_cards),
 }
 
 data class CapsuleTabItem(
@@ -172,7 +171,6 @@ fun TabletShell(
                             onSettings = { go(MainActivity.SCREEN_SETTINGS) },
                             onLks = { go(MainActivity.SCREEN_LKS) },
                         )
-                        TabletTab.STUDY -> TabletStudyTab(resumeTick, go)
                     }
                 }
             }
@@ -1078,34 +1076,5 @@ fun PhoneBottomCapsule(
                 }
             }
         }
-    }
-}
-
-/** Вкладка «Учёба» на планшете: карточки, прогресс, экзамены, чистовики и конспекты. */
-@Composable
-private fun TabletStudyTab(resumeTick: Int, go: (String) -> Unit) {
-    val context = LocalContext.current
-    val nowMs = remember(resumeTick) { System.currentTimeMillis() }
-    val due by remember(nowMs) { context.app.db.cards().observeDueCount(nowMs) }.collectAsStateWithLifecycle(initialValue = 0)
-    val total by remember { context.app.db.cards().observeCount() }.collectAsStateWithLifecycle(initialValue = 0)
-
-    ScreenScaffold(title = "Учёба", onBack = null) {
-        SectionCard("Карточки для повторения") {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    AnimatedCount(due)
-                    Text("на сегодня из $total", style = MaterialTheme.typography.bodyMedium, color = Brand.InkSoft)
-                }
-                InkButton(if (due > 0) "Повторить" else "Открыть", icon = R.drawable.ic_cards) {
-                    go(MainActivity.SCREEN_REVIEW)
-                }
-            }
-        }
-        SectionLabel("Разделы")
-        SectionsGrid(go = go, columns = 2, items = TABLET_STUDY_SECTIONS)
     }
 }

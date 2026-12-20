@@ -158,7 +158,7 @@ fun BackupSection() {
             onDismissRequest = { confirmUri = null },
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Восстановить из копии?") },
-            text = { Text("Тетради, карточки, прогресс и настройки заменятся тем, что в копии. Потом приложение перезапустится. API-ключ останется прежним.") },
+            text = { Text("Тетради, прогресс и настройки заменятся тем, что в копии. Потом приложение перезапустится. API-ключ останется прежним.") },
             confirmButton = {
                 InkButton("Восстановить", danger = true) {
                     confirmUri = null
@@ -175,7 +175,7 @@ fun BackupSection() {
     SectionCard("Резервная копия") {
         FieldLabel(
             "Все записи в одном файле",
-            "Тетради, карточки, прогресс и настройки. Сохрани на Диск — и на новом устройстве всё вернётся.",
+            "Тетради, прогресс и настройки. Сохрани на Диск — и на новом устройстве всё вернётся.",
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             InkButton("Сохранить копию", icon = R.drawable.ic_share) {

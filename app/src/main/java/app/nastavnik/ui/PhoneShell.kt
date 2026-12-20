@@ -1,6 +1,17 @@
 package app.nastavnik.ui
 
+import android.graphics.BitmapFactory
 import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import app.nastavnik.ink.NotebookMeta
+import app.nastavnik.ink.PageDrawer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -95,12 +106,11 @@ enum class PhoneTab(val title: String, val icon: Int) {
     TODAY("Сегодня", R.drawable.ic_home),
     SCHEDULE("Расписание", R.drawable.ic_calendar),
     GRADES("Оценки", R.drawable.ic_chart),
-    STUDY("Учёба", R.drawable.ic_cards),
+    SETTINGS("Настройки", R.drawable.ic_tune),
 }
 
 /**
- * Телефон: только то, что нужно в дороге и между парами — сегодня, расписание, карта кампуса и повторение.
- * Тетради для стилуса, наставник поверх записей и чистовики — на планшете.
+ * Телефон: только то, что нужно в дороге и между парами — сегодня (с конспектами), расписание, оценки и настройки.
  */
 @Composable
 fun PhoneShell(
@@ -111,6 +121,8 @@ fun PhoneShell(
     showSideCapsuleLabels: Boolean = true,
     resumeTick: Int,
     go: (String) -> Unit,
+    openNotebook: (Long) -> Unit = {},
+    onRunDiagnostic: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isWeak = remember(context) { app.nastavnik.data.DeviceProfile.isWeakDevice(context) }
@@ -163,10 +175,17 @@ fun PhoneShell(
                     modifier = Modifier.fillMaxSize(),
                 ) { t ->
                     when (t) {
-                        PhoneTab.TODAY -> TodayTab(resumeTick, go, onTab = onTab)
+                        PhoneTab.TODAY -> TodayTab(resumeTick, go, onTab = onTab, openNotebook = openNotebook)
                         PhoneTab.SCHEDULE -> ScheduleScreen(onBack = null)
-                        PhoneTab.GRADES -> GradesScreen(onBack = null, onSettings = { go(MainActivity.SCREEN_SETTINGS) }, onLks = { go(MainActivity.SCREEN_LKS) })
-                        PhoneTab.STUDY -> StudyTab(resumeTick, go)
+                        PhoneTab.GRADES -> GradesScreen(onBack = null, onSettings = { onTab(PhoneTab.SETTINGS) }, onLks = { go(MainActivity.SCREEN_LKS) })
+                        PhoneTab.SETTINGS -> SettingsScreen(
+                            onBack = null,
+                            onAppearance = { go(MainActivity.SCREEN_APPEARANCE) },
+                            onOnboarding = { go(MainActivity.SCREEN_ONBOARDING) },
+                            onLks = { go(MainActivity.SCREEN_LKS) },
+                            go = go,
+                            onRunDiagnostic = onRunDiagnostic,
+                        )
                     }
                 }
             }
@@ -319,7 +338,12 @@ fun TabRowBar(
 
 /** «Сегодня»: шапка с тем, что сейчас, и блоки из конструктора (кнопка «Изменить главную»). */
 @Composable
-private fun TodayTab(resumeTick: Int, go: (String) -> Unit, onTab: (PhoneTab) -> Unit) {
+private fun TodayTab(
+    resumeTick: Int,
+    go: (String) -> Unit,
+    onTab: (PhoneTab) -> Unit,
+    openNotebook: (Long) -> Unit,
+) {
     val context = LocalContext.current
     val app = context.app
     val version by app.schedule.version.collectAsStateWithLifecycle()
@@ -327,8 +351,6 @@ private fun TodayTab(resumeTick: Int, go: (String) -> Unit, onTab: (PhoneTab) ->
     val lessons by produceState<List<Lesson>?>(null, version, resumeTick, now.toLocalDate()) { value = app.schedule.day(LocalDate.now()) }
     val sync by app.sync.status.collectAsStateWithLifecycle()
     val hasGroup = app.settings.scheduleGroup().isNotBlank()
-    val nowMs = remember(resumeTick) { System.currentTimeMillis() }
-    val dueCards by remember(nowMs) { app.db.cards().observeDueCount(nowMs) }.collectAsStateWithLifecycle(initialValue = 0)
     val journal by app.grades.journal.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { app.grades.refreshLks() }
     val avgGrade = journal?.averageMark
@@ -338,15 +360,13 @@ private fun TodayTab(resumeTick: Int, go: (String) -> Unit, onTab: (PhoneTab) ->
         HomeHeader(now, dayStatus(lessons, now, hasGroup)) {
             RoundIconButton(R.drawable.ic_pen, "Изменить главную") { editing = !editing }
             if (app.sync.configured) SyncDot(sync.running, sync.ok) { app.sync.soon(0) }
-            RoundIconButton(R.drawable.ic_tune, "Настройки") { go(MainActivity.SCREEN_SETTINGS) }
+            RoundIconButton(R.drawable.ic_search, "Поиск") { go(MainActivity.SCREEN_SEARCH) }
         }
         InAppUpdateBanner()
         QuickActionsStrip(
             onSchedule = { onTab(PhoneTab.SCHEDULE) },
             onGrades = { onTab(PhoneTab.GRADES) },
-            onReview = { go(MainActivity.SCREEN_REVIEW) },
             onNotebooks = { go(MainActivity.SCREEN_NOTEBOOKS) },
-            dueCards = dueCards,
             avgGrade = avgGrade,
         )
         HomeBoard(
@@ -356,18 +376,19 @@ private fun TodayTab(resumeTick: Int, go: (String) -> Unit, onTab: (PhoneTab) ->
             resumeTick = resumeTick,
             go = go,
             onSchedule = { onTab(PhoneTab.SCHEDULE) },
+            extra = mapOf(
+                "notebooks" to { PhoneNotebooksCard(resumeTick, go, openNotebook) },
+            ),
         )
     }
 }
 
-/** Быстрые действия на телефоне: расписание, средний балл, карточки и конспекты. */
+/** Быстрые действия на телефоне: расписание, средний балл и конспекты. */
 @Composable
 private fun QuickActionsStrip(
     onSchedule: () -> Unit,
     onGrades: () -> Unit,
-    onReview: () -> Unit,
     onNotebooks: () -> Unit,
-    dueCards: Int,
     avgGrade: Double?,
 ) {
     Row(
@@ -381,12 +402,6 @@ private fun QuickActionsStrip(
             title = if (avgGrade != null) "Балл %.2f".format(Locale.forLanguageTag("ru"), avgGrade) else "Оценки",
             badgeColor = avgGrade?.let { markColor("%.1f".format(Locale.US, it)) },
             onClick = onGrades,
-        )
-        QuickChip(
-            icon = R.drawable.ic_cards,
-            title = if (dueCards > 0) "Карточки ($dueCards)" else "Карточки",
-            accent = dueCards > 0,
-            onClick = onReview,
         )
         QuickChip(icon = R.drawable.ic_notebook, title = "Конспекты", onClick = onNotebooks)
     }
@@ -446,50 +461,123 @@ private fun SyncDot(running: Boolean, ok: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** «Учёба»: повторение, прогресс, напоминания и конспекты с планшета. */
+/** Конспекты прямо на главном экране телефона в том же стеклянном стиле, что и «Расписание». */
 @Composable
-private fun StudyTab(resumeTick: Int, go: (String) -> Unit) {
+private fun PhoneNotebooksCard(
+    resumeTick: Int,
+    go: (String) -> Unit,
+    openNotebook: (Long) -> Unit,
+) {
     val context = LocalContext.current
-    val nowMs = remember(resumeTick) { System.currentTimeMillis() }
-    val due by remember(nowMs) { context.app.db.cards().observeDueCount(nowMs) }.collectAsStateWithLifecycle(initialValue = 0)
-    val total by remember { context.app.db.cards().observeCount() }.collectAsStateWithLifecycle(initialValue = 0)
-    ScreenScaffold(title = "Учёба", onBack = null) {
-        Column(
-            Modifier.fillMaxWidth().enter().glass(RoundedCornerShape(26.dp), 12.dp).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("Карточки", style = MaterialTheme.typography.titleMedium)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    AnimatedCount(due)
-                    Text("на сегодня из $total", style = MaterialTheme.typography.bodyMedium, color = Brand.InkSoft)
+    val nbs = context.app.notebooks
+    val recent by produceState(emptyList<NotebookMeta>(), resumeTick) {
+        value = withContext(Dispatchers.IO) { runCatching { nbs.store.list().take(6) }.getOrDefault(emptyList()) }
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .enter()
+            .glass(RoundedCornerShape(28.dp), 12.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Конспекты", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            LinkText(if (recent.isNotEmpty()) "Все" else "Открыть") { go(MainActivity.SCREEN_NOTEBOOKS) }
+        }
+        if (recent.isEmpty()) {
+            Text(
+                "Тетради с планшета и PDF-конспекты появятся здесь.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Brand.InkSoft,
+            )
+            InkButton("Открыть конспекты", icon = R.drawable.ic_notebook) {
+                go(MainActivity.SCREEN_NOTEBOOKS)
+            }
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                recent.forEach { m ->
+                    PhoneNotebookMiniCard(m) { openNotebook(m.id) }
                 }
-                InkButton(if (due > 0) "Повторить" else "Открыть", icon = R.drawable.ic_cards) { go(MainActivity.SCREEN_REVIEW) }
             }
         }
-        // Сгруппированный список, как в настройках Android 16–17.
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val rows = listOf(
-                Triple(R.drawable.ic_chart, "Прогресс", "Активность и темы с ошибками") to MainActivity.SCREEN_PROGRESS,
-                Triple(R.drawable.ic_notebook, "Конспекты", "Тетради с планшета — посмотреть") to MainActivity.SCREEN_NOTEBOOKS,
-            )
-            rows.forEachIndexed { i, (spec, screen) ->
-                // Плашка «проседает» под пальцем с пружинкой.
-                val src = remember(screen) { MutableInteractionSource() }
-                Row(
-                    Modifier.fillMaxWidth().enter().pressable(src).glass(groupShape(i, rows.size), 8.dp)
-                        .clickable(src, indication = null) { go(screen) }.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    IconBadge(spec.first, 40)
-                    Column(Modifier.weight(1f)) {
-                        Text(spec.second, style = MaterialTheme.typography.titleSmall)
-                        Text(spec.third, style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = Brand.InkSoft, modifier = Modifier.size(18.dp))
-                }
+    }
+}
+
+@Composable
+private fun PhoneNotebookMiniCard(m: NotebookMeta, onOpen: () -> Unit) {
+    val context = LocalContext.current
+    val nbs = context.app.notebooks
+    val thumb by produceState<ImageBitmap?>(null, m.id, m.updatedAt) {
+        value = withContext(Dispatchers.IO) {
+            val file = nbs.store.thumb(m.id)
+            if (!file.exists()) runCatching { nbs.store.loadPages(m).firstOrNull()?.let { nbs.saveThumb(m, it) } }
+            file.takeIf { it.exists() }?.let { runCatching { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }.getOrNull() }
+        }
+    }
+    Column(
+        Modifier
+            .width(132.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onOpen),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f / 1.25f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(PageDrawer.PAPER))
+                .border(0.7.dp, Color(0x1A16161A), RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            val t = thumb
+            if (t != null) {
+                Image(
+                    t,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    painterResource(R.drawable.ic_notebook),
+                    contentDescription = null,
+                    tint = Color(0x4D16161A),
+                    modifier = Modifier.size(26.dp),
+                )
             }
+            val subj = m.subject.trim()
+            if (subj.isNotEmpty()) {
+                Text(
+                    subj,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                        .clip(CircleShape)
+                        .background(Brand.Accent.copy(alpha = 0.92f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Column(Modifier.padding(horizontal = 2.dp)) {
+            Text(m.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${m.pages.size} стр.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Brand.InkSoft,
+                maxLines = 1,
+            )
         }
     }
 }

@@ -33,7 +33,6 @@ import app.nastavnik.ui.HistoryScreen
 import app.nastavnik.ui.MainActivity
 import app.nastavnik.ui.Motion
 import app.nastavnik.ui.NotebookScreen
-import app.nastavnik.ui.ReviewScreen
 import app.nastavnik.ui.learn.GuidedCoachScreen
 import app.nastavnik.ui.learn.KnowledgeMapScreen
 import app.nastavnik.ui.learn.MassSettingsScreen
@@ -154,7 +153,7 @@ fun MassRoot(
                         openPractice = { push(MassRoute.Practice()) },
                         openPracticeCode = { code -> push(MassRoute.Practice(MassRoute.Practice.code(code))) },
                         openLab = { push(MassRoute.Lab()) },
-                        openReview = { push(MassRoute.Review) },
+                        openReview = { goHome(MassTab.STUDY) },
                         openMap = { push(MassRoute.Map) },
                         openCoachHistory = { push(MassRoute.CoachHistory) },
                         openCleanHistory = { push(MassRoute.CleanHistory) },
@@ -295,10 +294,9 @@ fun MassRoot(
                         )
                     }
 
-                    MassRoute.Review -> MassReviewScreen(
-                        onBack = pop,
-                        onOpenNotebooks = { goHome(MassTab.NOTEBOOKS) },
-                    )
+                    MassRoute.Review -> {
+                        LaunchedEffect(Unit) { goHome(MassTab.STUDY) }
+                    }
 
                     MassRoute.CleanHistory -> MassCleanHistoryScreen(
                         onBack = pop,

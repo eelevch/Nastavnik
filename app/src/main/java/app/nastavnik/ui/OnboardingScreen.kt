@@ -69,7 +69,7 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
         ),
         Step(
             "Уведомления",
-            "Чтобы вовремя напоминать о парах и карточках для повторения.",
+            "Чтобы вовремя напоминать о парах и расписании.",
             done = notif, actionLabel = "Разрешить",
             action = { if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
         ),

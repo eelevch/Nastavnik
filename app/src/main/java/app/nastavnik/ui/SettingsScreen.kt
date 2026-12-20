@@ -84,7 +84,7 @@ private enum class SettingsSubPage(val title: String) {
 @Suppress("UNUSED_PARAMETER")
 @Composable
 fun SettingsScreen(
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
     openAiPage: Boolean = false,
     onAppearance: () -> Unit = {},
     onOnboarding: () -> Unit = {},
@@ -104,9 +104,7 @@ fun SettingsScreen(
 
     ScreenScaffold(
         title = subPage.title,
-        onBack = {
-            if (subPage == SettingsSubPage.ROOT) onBack() else subPage = SettingsSubPage.ROOT
-        },
+        onBack = if (subPage == SettingsSubPage.ROOT) onBack else ({ subPage = SettingsSubPage.ROOT }),
     ) {
         AnimatedContent(
             targetState = subPage,
@@ -207,13 +205,12 @@ private fun SettingsRootHub(
     }
 
     if (!BuildConfig.MASS) SectionCard("Учёба") {
-        val alertText = if (s.reminderHour >= 0) " · карточки в ${s.reminderHour}:00" else ""
         val lessonMin = repo.lessonAlertMin()
         val lessonText = if (lessonMin > 0) "Напоминания за $lessonMin мин" else "Без напоминаний о парах"
         SettingsHubRow(
             icon = R.drawable.ic_calendar,
             title = "Пары, расписание и тишина",
-            subtitle = lessonText + (if (repo.quietLessons()) " · Тихо на парах" else "") + alertText,
+            subtitle = lessonText + (if (repo.quietLessons()) " · Тихо на парах" else ""),
             onClick = { onNavigate(SettingsSubPage.STUDY) },
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -681,7 +678,7 @@ private fun DeviceRoleSection(tablet: Boolean) {
     SectionCard("Режим устройства") {
         FieldLabel(
             "Вид приложения",
-            if (tablet) "Планшет: тетради со стилусом и наставник." else "Телефон: расписание, оценки и карточки.",
+            if (tablet) "Планшет: тетради со стилусом и наставник." else "Телефон: расписание, оценки и конспекты.",
         )
         Segmented(listOf("auto" to "Авто", "phone" to "Телефон", "tablet" to "Планшет"), role) {
             role = it
