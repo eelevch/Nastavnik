@@ -102,6 +102,7 @@ class CleanSession(private val app: NastavnikApp, private val scope: CoroutineSc
             }
             _state.value = when (r) {
                 is ShotResult.Ok -> CleanState.Collecting(shots + r.jpeg)
+                is ShotResult.TextOnly -> if (shots.isEmpty()) CleanState.Idle else CleanState.Collecting(shots)
                 is ShotResult.Cancelled -> if (shots.isEmpty()) CleanState.Idle else CleanState.Collecting(shots)
                 is ShotResult.Failed -> if (shots.isEmpty()) CleanState.Failed(emptyList(), r.message) else CleanState.Collecting(shots, message = r.message)
             }
@@ -225,7 +226,7 @@ class CleanSession(private val app: NastavnikApp, private val scope: CoroutineSc
                 _state.value = CleanState.Failed(s.shots, "Чистовик слишком долго рисуется. Попробуй ещё раз.", s.note, s.json)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 _state.value = CleanState.Failed(s.shots, "Не удалось сохранить PDF: ${e.message ?: e.javaClass.simpleName}", s.note, s.json)
             }
         }

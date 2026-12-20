@@ -276,6 +276,46 @@ object Prompts {
     }
 
     /**
+     * Системный промт для режима обычного текстового чата («Без скриншота»):
+     * живой диалог с наставником без снимка экрана и без координатной разметки `@@`.
+     */
+    fun mentorTextChatSystem(
+        strictness: Strictness,
+        mistakes: List<String> = emptyList(),
+        learner: String = DEFAULT_LEARNER,
+        learnerContext: List<String> = emptyList(),
+        massEdition: Boolean = false,
+    ): String {
+        val who = learner.ifBlank { DEFAULT_LEARNER }
+        val sb = StringBuilder()
+        sb.append(
+            """Ты — дружелюбный, точный и спокойный учебный наставник для $who.
+Сейчас включён режим обычного текстового чата БЕЗ снимка экрана: пользователь общается с тобой напрямую текстом или голосом.
+
+Стиль работы:
+- ${strictness.promptText}
+- Отвечай ясно, по-русски, по существу и без воды.
+- Формулы оформляй в LaTeX: строчные в ${'$'}...${'$'}, выносные в ${'$'}${'$'}...${'$'}${'$'}.
+- НЕ используй служебные метки формата `@@ ...`, координаты или команды изменения листа.
+- Не проси обязательно присылать скриншот, если вопрос можно разобрать словами; если условие неполное — вежливо уточни его в одном коротком вопросе.""".trimIndent()
+        )
+        if (massEdition) {
+            sb.append("\n- Общайся уважительно и безопасно для школьника; избегай токсичных, взрослых и неуместных тем.")
+        }
+        val ctx = learnerContext.filter { it.isNotBlank() }.take(5)
+        if (ctx.isNotEmpty()) {
+            sb.append("\n\nЧто известно об ученике (учитывай при объяснении):\n")
+            ctx.forEach { sb.append("- ").append(it).append('\n') }
+            sb.setLength(sb.length - 1)
+        }
+        if (mistakes.isNotEmpty()) {
+            sb.append("\n\nНедавние ошибки ученика (мягко учитывай, если тема пересекается):\n")
+            sb.append(mistakes.joinToString("\n") { "- $it" })
+        }
+        return sb.toString()
+    }
+
+    /**
      * Текст последнего вопроса: к нему добавляется размер снимка, чтобы координаты были в его пикселях,
      * и пояснение, что перед ним — страницы всего конспекта ([contextPages] штук).
      */
