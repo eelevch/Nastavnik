@@ -1749,7 +1749,7 @@ class InkView(context: Context) : View(context) {
                 else -> Mode.LASSO
             }
             EditTool.SHAPE -> Mode.SHAPE
-            EditTool.TEXT -> Mode.TEXT
+            EditTool.TEXT -> Mode.DRAW
         }
     }
 
@@ -2133,10 +2133,6 @@ class InkView(context: Context) : View(context) {
         val now = SystemClock.uptimeMillis()
         if (now - downAt > TAP_MS) return
         val q = toPage(e.x, e.y)
-        if (editTool == EditTool.TEXT) {
-            listener?.onTextRequest(q[0], q[1], textAt(q[0], q[1]))
-            return
-        }
         if (hasSelection && !insideSelection(q[0], q[1])) {
             clearSelection()
             return

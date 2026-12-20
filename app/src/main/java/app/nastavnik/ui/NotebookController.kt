@@ -578,15 +578,16 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     // ---------------- инструменты ----------------
 
     fun pickTool(t: EditTool) {
-        if (editTool == t) return
-        editTool = t
+        val safe = if (t == EditTool.TEXT) EditTool.PEN else t
+        if (editTool == safe) return
+        editTool = safe
         applyTool()
     }
 
     fun pickPen(color: Int) {
         penColor = color
         app.settings.setPenColor(color)
-        if (editTool != EditTool.SHAPE && editTool != EditTool.TEXT) editTool = EditTool.PEN
+        if (editTool != EditTool.SHAPE) editTool = EditTool.PEN
         applyTool()
     }
 

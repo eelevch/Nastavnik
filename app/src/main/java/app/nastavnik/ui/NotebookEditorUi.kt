@@ -106,7 +106,6 @@ private val TOOLS = listOf(
     ToolSpec(EditTool.ERASER, R.drawable.ic_eraser, "Ластик"),
     ToolSpec(EditTool.LASSO, R.drawable.ic_lasso, "Лассо"),
     ToolSpec(EditTool.SHAPE, R.drawable.ic_shapes, "Фигуры"),
-    ToolSpec(EditTool.TEXT, R.drawable.ic_text, "Текст"),
 )
 
 private val TOOL_SIZE = 44.dp
