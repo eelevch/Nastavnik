@@ -175,6 +175,8 @@ data class Appearance(
     val textScale: Float = 1f,
     val mascotColor: MascotColor = MascotColor.SUNSET,
     val visionStyle: MentorVisionStyle = MentorVisionStyle.AURORA_SCAN,
+    val customMascotEnabled: Boolean = false,
+    val customMascotCircle: Boolean = false,
 ) {
     fun resolve(systemDark: Boolean): Palette {
         val useDark = when (mode) {
@@ -200,6 +202,8 @@ object Brand {
     var backdrop by mutableStateOf(Backdrop.PLAIN)
     var mascotColor by mutableStateOf(MascotColor.SUNSET)
     var visionStyle by mutableStateOf(MentorVisionStyle.AURORA_SCAN)
+    var customMascotEnabled by mutableStateOf(false)
+    var customMascotCircle by mutableStateOf(false)
 
     /** Своя картинка фона (для [Backdrop.IMAGE]). */
     var backdropImage by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
@@ -326,6 +330,8 @@ fun NastavnikTheme(appearance: Appearance = Appearance(), content: @Composable (
     Brand.backdrop = appearance.backdrop
     Brand.mascotColor = appearance.mascotColor
     Brand.visionStyle = appearance.visionStyle
+    Brand.customMascotEnabled = appearance.customMascotEnabled
+    Brand.customMascotCircle = appearance.customMascotCircle
     // Своя картинка фона — загружаем, когда выбрана (и заново, если её сменили).
     val context = androidx.compose.ui.platform.LocalContext.current
     val image by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, appearance.backdrop, CustomImages.version) {

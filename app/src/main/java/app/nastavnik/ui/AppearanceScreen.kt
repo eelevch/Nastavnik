@@ -450,6 +450,8 @@ private enum class MascotDemoMode(val label: String) {
     WRITING("Пишет"),
     LISTENING("Слушает"),
     SPEAKING("Говорит"),
+    SUCCESS("Успех"),
+    ALERT("Ошибка"),
 }
 
 /** Интерактивная витрина живой сферы наставника, её цвета и стиля зрения на странице. */
@@ -548,6 +550,8 @@ fun MascotStyleCard(
                         thinking = demoMode == MascotDemoMode.THINKING || demoMode == MascotDemoMode.READING,
                         speaking = demoMode == MascotDemoMode.SPEAKING,
                         listening = demoMode == MascotDemoMode.LISTENING,
+                        happy = demoMode == MascotDemoMode.SUCCESS,
+                        alert = demoMode == MascotDemoMode.ALERT,
                         voiceLevel = simulatedVoice,
                         sizeDp = if (isSpatialDemo) 82.dp else 92.dp,
                         colorOverride = current,
@@ -677,27 +681,39 @@ fun MascotStyleCard(
         }
 
         FieldLabel(
-            "Цвет сферы наставника",
-            "Применяется в тетради, на главном экране и на плавающей кнопке.",
+            "Свой спрайт и эмоции наставника",
+            "Можно оставить 3D-сферу или загрузить свои картинки для каждой эмоции (поддерживаются PNG с прозрачностью).",
+        )
+        CustomMascotEditorContent(
+            repo = repo,
+            onChanged = onChanged,
+            showPreviewStage = false,
         )
 
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            MascotColor.entries.forEach { preset ->
-                MascotColorSwatch(
-                    preset = preset,
-                    selected = preset == current,
-                    themeAccentArgb = Brand.Accent.toArgb(),
-                    onClick = {
-                        repo.setMascotColor(preset)
-                        onChanged()
-                    },
-                )
+        if (!s.customMascotEnabled) {
+            FieldLabel(
+                "Цвет сферы наставника",
+                "Применяется в тетради и на главном экране.",
+            )
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MascotColor.entries.forEach { preset ->
+                    MascotColorSwatch(
+                        preset = preset,
+                        selected = preset == current,
+                        themeAccentArgb = Brand.Accent.toArgb(),
+                        onClick = {
+                            repo.setMascotColor(preset)
+                            onChanged()
+                        },
+                    )
+                }
             }
         }
 

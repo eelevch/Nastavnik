@@ -113,6 +113,19 @@ data class AppSettings(
     val profileDone: Boolean = false,
     /** Пользовательский адрес шлюза `:gateway` (перекрывает вшитый `BuildConfig.GATEWAY_URL`). */
     val customGatewayUrl: String = "",
+    /** Настраиваемый порядок элементов верхней панели тетради (CSV из NotebookBarItem.id). */
+    val notebookTopBarItems: String = "",
+    /** Развёрнута ли полная строка кистей и инструментов под верхней панелью. */
+    val toolBarExpanded: Boolean = true,
+    /** Режим «без скриншота» в чате тетради (обычная текстовая переписка). */
+    val notebookTextOnlyChat: Boolean = false,
+    /** Свободная позиция кнопки наставника на листе тетради (нормированные 0..1). */
+    val mentorDockX: Float = 0.94f,
+    val mentorDockY: Float = 0.92f,
+    /** Использовать пользовательский спрайт маскота с эмоциями вместо 3D-сферы. */
+    val customMascotEnabled: Boolean = false,
+    /** Обрезать пользовательский спрайт в круг (false — сохранять прозрачность PNG). */
+    val customMascotCircle: Boolean = false,
 )
 
 /**
@@ -200,6 +213,13 @@ class SettingsRepo(private val context: Context) {
         learnerGoal = learnerGoal(),
         profileDone = profileDone(),
         customGatewayUrl = customGatewayUrl(),
+        notebookTopBarItems = notebookTopBarItems(),
+        toolBarExpanded = toolBarExpanded(),
+        notebookTextOnlyChat = notebookTextOnlyChat(),
+        mentorDockX = mentorDockX(),
+        mentorDockY = mentorDockY(),
+        customMascotEnabled = customMascotEnabled(),
+        customMascotCircle = customMascotCircle(),
     )
 
     /**
@@ -226,6 +246,23 @@ class SettingsRepo(private val context: Context) {
     fun setRail(right: Boolean, y: Float) = prefs.edit { putBoolean(K_RAIL_RIGHT, right); putFloat(K_RAIL_Y, y.coerceIn(0f, 1f)) }
     fun toolBarTop(): Boolean = prefs.getBoolean(K_TOOLBAR_TOP, true)
     fun setToolBarTop(top: Boolean) = prefs.edit { putBoolean(K_TOOLBAR_TOP, top) }
+    fun toolBarExpanded(): Boolean = prefs.getBoolean(K_TOOLBAR_EXPANDED, true)
+    fun setToolBarExpanded(expanded: Boolean) = prefs.edit { putBoolean(K_TOOLBAR_EXPANDED, expanded) }
+    fun notebookTopBarItems(): String = prefs.getString(K_NOTEBOOK_TOP_BAR, "").orEmpty()
+    fun setNotebookTopBarItems(encoded: String) = prefs.edit { putString(K_NOTEBOOK_TOP_BAR, encoded) }
+    fun resetNotebookTopBarItems() = prefs.edit { remove(K_NOTEBOOK_TOP_BAR) }
+    fun notebookTextOnlyChat(): Boolean = prefs.getBoolean(K_NOTEBOOK_TEXT_ONLY, false)
+    fun setNotebookTextOnlyChat(on: Boolean) = prefs.edit { putBoolean(K_NOTEBOOK_TEXT_ONLY, on) }
+    fun mentorDockX(): Float = prefs.getFloat(K_MENTOR_DOCK_X, 0.94f).coerceIn(0f, 1f)
+    fun mentorDockY(): Float = prefs.getFloat(K_MENTOR_DOCK_Y, 0.92f).coerceIn(0f, 1f)
+    fun setMentorDockPosition(x: Float, y: Float) = prefs.edit {
+        putFloat(K_MENTOR_DOCK_X, x.coerceIn(0f, 1f))
+        putFloat(K_MENTOR_DOCK_Y, y.coerceIn(0f, 1f))
+    }
+    fun customMascotEnabled(): Boolean = prefs.getBoolean(K_CUSTOM_MASCOT_ENABLED, false)
+    fun setCustomMascotEnabled(on: Boolean) = prefs.edit { putBoolean(K_CUSTOM_MASCOT_ENABLED, on) }
+    fun customMascotCircle(): Boolean = prefs.getBoolean(K_CUSTOM_MASCOT_CIRCLE, false)
+    fun setCustomMascotCircle(on: Boolean) = prefs.edit { putBoolean(K_CUSTOM_MASCOT_CIRCLE, on) }
 
     /** Подсказки по жестам листа показаны (один раз). */
     fun editorTipsShown(): Boolean = prefs.getBoolean(K_TIPS, false)
@@ -766,5 +803,12 @@ class SettingsRepo(private val context: Context) {
         private const val K_PROFILE_DONE = "profile_done"
         private const val K_GATEWAY_TOKEN = "gateway_device_token"
         private const val K_CUSTOM_GATEWAY_URL = "custom_gateway_url"
+        private const val K_NOTEBOOK_TOP_BAR = "notebook_top_bar_items"
+        private const val K_TOOLBAR_EXPANDED = "toolbar_expanded"
+        private const val K_NOTEBOOK_TEXT_ONLY = "notebook_text_only_chat"
+        private const val K_MENTOR_DOCK_X = "mentor_dock_x"
+        private const val K_MENTOR_DOCK_Y = "mentor_dock_y"
+        private const val K_CUSTOM_MASCOT_ENABLED = "custom_mascot_enabled"
+        private const val K_CUSTOM_MASCOT_CIRCLE = "custom_mascot_circle"
     }
 }

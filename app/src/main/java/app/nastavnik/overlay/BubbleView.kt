@@ -3,10 +3,12 @@ package app.nastavnik.overlay
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -18,6 +20,8 @@ import android.view.animation.LinearInterpolator
 import app.nastavnik.data.DeviceProfile
 import app.nastavnik.theme.MascotColor
 import app.nastavnik.theme.MentorVisionStyle
+import app.nastavnik.ui.CustomMascotSprites
+import app.nastavnik.ui.MascotEmotion
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -44,6 +48,24 @@ class BubbleView(context: Context, private val listener: Listener) : View(contex
     private val isWeakDevice = DeviceProfile.isWeakDevice(context)
 
     private var stops = MascotColor.SUNSET.resolveStops(0xFF2563EB.toInt())
+
+    var customMascotEnabled: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    var customMascotCircle: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    private val spritePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val spriteDst = RectF()
+    private val spriteClipPath = Path()
 
     var mascotColor: MascotColor = MascotColor.SUNSET
         set(value) {
@@ -237,6 +259,59 @@ class BubbleView(context: Context, private val listener: Listener) : View(contex
         val cy = height / 2f
         val t = animTimeSec
 
+        // Если выбран пользовательский спрайт наставника — рисуем его с сохранением индикаторов состояний.
+        val customBmp: Bitmap? = if (customMascotEnabled) {
+            CustomMascotSprites.loadBitmapSync(context, if (busy) MascotEmotion.THINKING else MascotEmotion.IDLE)
+        } else null
+        if (customBmp != null && !customBmp.isRecycled) {
+            val bobY = sin(t * 2.4f) * r * 0.05f
+            val left = cx - r
+            val top = cy - r + bobY
+            spriteDst.set(left, top, cx + r, cy + r + bobY)
+            canvas.save()
+            if (customMascotCircle) {
+                spriteClipPath.reset()
+                spriteClipPath.addCircle(cx, cy + bobY, r, Path.Direction.CW)
+                canvas.clipPath(spriteClipPath)
+                val bw = customBmp.width.toFloat().coerceAtLeast(1f)
+                val bh = customBmp.height.toFloat().coerceAtLeast(1f)
+                val sc = maxOf((r * 2f) / bw, (r * 2f) / bh)
+                val dw = bw * sc
+                val dh = bh * sc
+                spriteDst.set(cx - dw / 2f, cy + bobY - dh / 2f, cx + dw / 2f, cy + bobY + dh / 2f)
+            } else {
+                val bw = customBmp.width.toFloat().coerceAtLeast(1f)
+                val bh = customBmp.height.toFloat().coerceAtLeast(1f)
+                val sc = minOf((r * 2f) / bw, (r * 2f) / bh)
+                val dw = bw * sc
+                val dh = bh * sc
+                spriteDst.set(cx - dw / 2f, cy + bobY - dh / 2f, cx + dw / 2f, cy + bobY + dh / 2f)
+            }
+            canvas.drawBitmap(customBmp, null, spriteDst, spritePaint)
+            canvas.restore()
+
+            if (System.currentTimeMillis() < flashUntil) {
+                canvas.drawCircle(cx, cy, r - flashRing.strokeWidth / 2f, flashRing)
+            } else if (busy) {
+                val ar = r - thinkArcPaint.strokeWidth / 2f
+                arcRect.set(cx - ar, cy - ar, cx + ar, cy + ar)
+                val spin = (t * 235f) % 360f
+                canvas.drawArc(arcRect, spin - 90f, 78f, false, thinkArcPaint)
+            } else if (watchProgress > 0.02f && visionStyle != MentorVisionStyle.OFF) {
+                val ar = r - watchArcPaint.strokeWidth / 2f
+                arcRect.set(cx - ar, cy - ar, cx + ar, cy + ar)
+                canvas.drawArc(arcRect, -90f, watchProgress * 360f, false, watchArcPaint)
+            }
+            if (watching) {
+                val dr = 4.5f * density
+                val dx = cx + r * 0.68f
+                val dy = cy - r * 0.68f
+                canvas.drawCircle(dx, dy, dr + 1.5f * density, dotBorder)
+                canvas.drawCircle(dx, dy, dr, dot)
+            }
+            return
+        }
+
         // 1. Вектор взгляда: саккады в покое, орбитальное слежение в размышлении.
         val saccadeX = bubbleSaccadeX(t) * r * 0.11f
         val saccadeY = bubbleSaccadeY(t) * r * 0.045f
@@ -307,7 +382,9 @@ class BubbleView(context: Context, private val listener: Listener) : View(contex
     }
 
     private fun isPen(event: MotionEvent): Boolean {
-        val tool = event.getToolType(event.actionIndex.coerceAtLeast(0))
+        if (event.pointerCount <= 0) return false
+        val idx = event.actionIndex.coerceIn(0, event.pointerCount - 1)
+        val tool = event.getToolType(idx)
         return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
     }
 

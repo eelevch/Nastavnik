@@ -391,6 +391,8 @@ fun MassMascot(
     thinking: Boolean = false,
     speaking: Boolean = false,
     listening: Boolean = false,
+    happy: Boolean = false,
+    alert: Boolean = false,
     voiceLevel: Float = 0f,
     gazeTarget: Offset? = null,
 ) {
@@ -401,6 +403,8 @@ fun MassMascot(
         thinking = thinking,
         speaking = speaking,
         listening = listening,
+        happy = happy,
+        alert = alert,
         voiceLevel = voiceLevel,
         sizeDp = sizeDp,
         colorOverride = resolved,
