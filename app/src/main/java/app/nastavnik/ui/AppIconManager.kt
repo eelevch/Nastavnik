@@ -120,7 +120,7 @@ enum class AppIconChoice(
     val fullTitle: String get() = "$styleTitle · $colorTitle"
 
     companion object {
-        val DEFAULT: AppIconChoice = PEN_BOOK_BLUE
+        val DEFAULT: AppIconChoice = PEN_WHITE
 
         val BLUE_ROW: List<AppIconChoice> = listOf(PEN_BLUE, PEN_BOOK_BLUE, ACCENT_BLUE)
         val WHITE_ROW: List<AppIconChoice> = listOf(PEN_WHITE, PEN_BOOK_WHITE, ACCENT_WHITE)
@@ -137,6 +137,17 @@ enum class AppIconChoice(
 object AppIconManager {
     private const val PREF_FILE = "app_icon_prefs"
     private const val KEY_CHOICE = "selected_icon"
+    private const val KEY_MIGRATED_PEN_WHITE = "migrated_pen_white_2026_12"
+
+    /** Один раз переводит существующие установки на новый фирменный логотип (белый фон + синее перо). */
+    fun migrateToNewDefaultLogoOnce(context: Context) {
+        val prefs = runCatching { context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE) }.getOrNull() ?: return
+        if (prefs.getBoolean(KEY_MIGRATED_PEN_WHITE, false)) return
+        prefs.edit().putBoolean(KEY_MIGRATED_PEN_WHITE, true).apply()
+        if (current(context) != AppIconChoice.DEFAULT) {
+            apply(context, AppIconChoice.DEFAULT)
+        }
+    }
 
     fun current(context: Context): AppIconChoice {
         val pm = context.packageManager
@@ -264,7 +275,7 @@ private fun AppIconTile(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(20.dp)
-    val accentBlue = Color(0xFF0F64EB)
+    val accentBlue = Color(0xFF0027D7)
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -389,7 +400,7 @@ fun AppIconPickerDialog(
                     Text(
                         text = msg,
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFF0F64EB),
+                        color = Color(0xFF0027D7),
                     )
                 }
             }

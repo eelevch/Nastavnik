@@ -234,64 +234,34 @@ fun TabBarSettingsCard(
     repo: SettingsRepo,
     onChanged: () -> Unit = {},
 ) {
-    SectionCard("Панель вкладок (вылазка с края)") {
+    SectionCard("Панель вкладок") {
         val current = if (tablet) TabBarPosition.forTablet(s.tabletTabBar) else TabBarPosition.forPhone(s.phoneTabBar)
-        if (tablet) {
-            FieldLabel(
-                "Стиль и сторона на планшете",
-                "Капсула снизу или вылазка по краям на любой высоте: зажми и проведи или дважды нажми на край (убирается так же двумя нажатиями).",
+        val applyPosition: (TabBarPosition) -> Unit = { pos ->
+            if (tablet) repo.setTabletTabBar(pos) else repo.setPhoneTabBar(pos)
+            onChanged()
+        }
+        FieldLabel(
+            if (tablet) "Стиль и расположение на планшете" else "Стиль и расположение на телефоне",
+            "Обычная панель снизу, плавающая капсула или боковая вылазка с края экрана (зажми край или нажми дважды).",
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Segmented(
+                listOf(
+                    TabBarPosition.BOTTOM to "Обычная снизу",
+                    TabBarPosition.BOTTOM_CAPSULE to "Капсула снизу",
+                ),
+                current,
+                onSelect = applyPosition,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Segmented(
-                    listOf(
-                        TabBarPosition.BOTTOM_CAPSULE to "Капсула снизу",
-                        TabBarPosition.BOTTOM to "Обычная",
-                    ),
-                    current,
-                ) {
-                    repo.setTabletTabBar(it)
-                    onChanged()
-                }
-                Segmented(
-                    listOf(
-                        TabBarPosition.LEFT to "Слева",
-                        TabBarPosition.RIGHT to "Справа",
-                        TabBarPosition.BOTH to "С двух сторон",
-                    ),
-                    current,
-                ) {
-                    repo.setTabletTabBar(it)
-                    onChanged()
-                }
-            }
-        } else {
-            FieldLabel(
-                "Стиль и сторона на телефоне",
-                "Зажми край на любой высоте (отпускание скроет) или дважды нажми на край, чтобы закрепить вылазку (убирается тоже двумя нажатиями).",
+            Segmented(
+                listOf(
+                    TabBarPosition.LEFT to "Слева",
+                    TabBarPosition.RIGHT to "Справа",
+                    TabBarPosition.BOTH to "С двух сторон",
+                ),
+                current,
+                onSelect = applyPosition,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Segmented(
-                    listOf(
-                        TabBarPosition.BOTTOM to "Обычная",
-                        TabBarPosition.BOTTOM_CAPSULE to "Капсула снизу",
-                    ),
-                    current,
-                ) {
-                    repo.setPhoneTabBar(it)
-                    onChanged()
-                }
-                Segmented(
-                    listOf(
-                        TabBarPosition.LEFT to "Слева",
-                        TabBarPosition.RIGHT to "Справа",
-                        TabBarPosition.BOTH to "С двух сторон",
-                    ),
-                    current,
-                ) {
-                    repo.setPhoneTabBar(it)
-                    onChanged()
-                }
-            }
         }
         if (current.isSide()) {
             FieldLabel(
@@ -306,6 +276,21 @@ fun TabBarSettingsCard(
                 s.sideCapsuleShowLabels,
             ) {
                 repo.setSideCapsuleShowLabels(it)
+                onChanged()
+            }
+        } else {
+            FieldLabel(
+                "Вид нижней панели",
+                "В режиме «Без подписей» названия вкладок скрываются, а значки становятся крупнее и располагаются ниже.",
+            )
+            Segmented(
+                listOf(
+                    true to "С подписями",
+                    false to "Без подписей",
+                ),
+                s.bottomTabShowLabels,
+            ) {
+                repo.setBottomTabShowLabels(it)
                 onChanged()
             }
         }

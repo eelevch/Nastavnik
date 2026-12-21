@@ -104,7 +104,7 @@
         <!-- 6 выбираемых иконок приложения (Синий/Белый × Перо / Перо и книга / Акцент) -->
         <activity-alias
             android:name=".LauncherPenBookBlue"
-            android:enabled="true"
+            android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_pen_book_blue"
             android:roundIcon="@mipmap/ic_launcher_pen_book_blue"
@@ -155,7 +155,7 @@
 
         <activity-alias
             android:name=".LauncherPenWhite"
-            android:enabled="false"
+            android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_pen_white"
             android:roundIcon="@mipmap/ic_launcher_pen_white"

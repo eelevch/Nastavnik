@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -89,7 +89,7 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
         Modifier
             .fillMaxSize()
             .paperBackdrop()
-            .systemBarsPadding(),
+            .statusBarsPadding(),
     ) {
         BoxWithConstraints(
             Modifier
@@ -102,7 +102,12 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
                 Modifier
                     .widthIn(max = 1120.dp)
                     .fillMaxWidth()
-                    .padding(horizontal = if (wide) 32.dp else 18.dp, vertical = 18.dp),
+                    .padding(
+                        start = if (wide) 32.dp else 18.dp,
+                        end = if (wide) 32.dp else 18.dp,
+                        top = 18.dp,
+                        bottom = 28.dp + LocalBottomBarInset.current,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 val app = context.app
@@ -114,7 +119,6 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
                 HomeHeader(clock, dayStatus(lessons, clock, hasGroup)) {
                     RoundIconButton(R.drawable.ic_pen, "Изменить главную") { editing = !editing }
                     RoundIconButton(R.drawable.ic_search, "Поиск") { go(MainActivity.SCREEN_SEARCH) }
-                    RoundIconButton(R.drawable.ic_tune, "Настройки") { go(MainActivity.SCREEN_SETTINGS) }
                 }
                 InAppUpdateBanner()
 

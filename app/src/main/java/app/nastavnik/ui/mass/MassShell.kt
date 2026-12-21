@@ -22,8 +22,13 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.app
 import app.nastavnik.program.SchoolSubject
+import app.nastavnik.theme.TabBarPosition
+import app.nastavnik.ui.CapsuleTabItem
+import app.nastavnik.ui.EdgeBezelCapsule
+import app.nastavnik.ui.PhoneBottomCapsule
 import app.nastavnik.ui.learn.SberStudioConnectDialog
 import app.nastavnik.ui.learn.connectAndVerifyGigaChatKey
 import kotlinx.coroutines.launch
@@ -55,10 +60,14 @@ fun MassShell(
     val scope = rememberCoroutineScope()
     val mc = MassColors.current
 
+    val settings by remember { host.settings.flow() }.collectAsStateWithLifecycle(initialValue = host.settings.load())
+    val tablet = remember(settings.deviceRole) { host.isTablet() }
+    val tabPos = if (tablet) TabBarPosition.forTablet(settings.tabletTabBar) else TabBarPosition.forPhone(settings.phoneTabBar)
+
     val isLowRam = remember(context) {
         (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
     }
-    val useRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isLowRam
+    val useRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isLowRam && tabPos == TabBarPosition.BOTTOM
     val contentLayer = rememberGraphicsLayer()
     var rootHeightPx by remember { mutableIntStateOf(0) }
 
@@ -156,12 +165,36 @@ fun MassShell(
                 )
             }
         }
-        MassBottomBar(
-            current = tab,
-            onSelect = onTab,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            contentLayer = if (useRealBlur) contentLayer else null,
-            rootHeightPx = rootHeightPx,
-        )
+        val capsuleItems = MassTab.entries.map { entry ->
+            CapsuleTabItem(
+                title = entry.label,
+                icon = entry.icon,
+                isSelected = entry == tab,
+                onClick = { onTab(entry) },
+            )
+        }
+        when (tabPos) {
+            TabBarPosition.BOTTOM -> MassBottomBar(
+                current = tab,
+                onSelect = onTab,
+                showLabels = settings.bottomTabShowLabels,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                contentLayer = if (useRealBlur) contentLayer else null,
+                rootHeightPx = rootHeightPx,
+            )
+            TabBarPosition.BOTTOM_CAPSULE -> PhoneBottomCapsule(
+                items = capsuleItems,
+                showLabels = settings.bottomTabShowLabels,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+            TabBarPosition.LEFT, TabBarPosition.RIGHT, TabBarPosition.BOTH -> EdgeBezelCapsule(
+                items = capsuleItems,
+                enableLeft = tabPos.hasLeftEdge(),
+                enableRight = tabPos.hasRightEdge(),
+                showLabels = settings.sideCapsuleShowLabels,
+                verticalBias = settings.sideCapsuleBias,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }

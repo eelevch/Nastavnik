@@ -206,6 +206,7 @@ class MainActivity : ComponentActivity() {
                         !tablet && target == SCREEN_SETTINGS -> { phoneTab = PhoneTab.SETTINGS; screen = SCREEN_HOME }
                         tablet && target == SCREEN_SCHEDULE -> { tabletTab = TabletTab.SCHEDULE; screen = SCREEN_HOME }
                         tablet && target == SCREEN_GRADES -> { tabletTab = TabletTab.GRADES; screen = SCREEN_HOME }
+                        tablet && target == SCREEN_SETTINGS -> { tabletTab = TabletTab.SETTINGS; screen = SCREEN_HOME }
                         target == SCREEN_REVIEW -> { screen = SCREEN_HOME }
                         else -> screen = target
                     }
@@ -463,15 +464,18 @@ class MainActivity : ComponentActivity() {
                             tabBarPosition = TabBarPosition.forTablet(st.tabletTabBar),
                             sideCapsuleBias = st.sideCapsuleBias,
                             showSideCapsuleLabels = st.sideCapsuleShowLabels,
+                            showBottomTabLabels = st.bottomTabShowLabels,
                             resumeTick = resumeTick,
                             go = go,
                             openNotebook = openNotebook,
+                            onRunDiagnostic = startDiagnosticFromSettings,
                         ) else PhoneShell(
                             tab = phoneTab,
                             onTab = { phoneTab = it },
                             tabBarPosition = TabBarPosition.forPhone(st.phoneTabBar),
                             sideCapsuleBias = st.sideCapsuleBias,
                             showSideCapsuleLabels = st.sideCapsuleShowLabels,
+                            showBottomTabLabels = st.bottomTabShowLabels,
                             resumeTick = resumeTick,
                             go = go,
                             openNotebook = openNotebook,
@@ -636,6 +640,7 @@ class MainActivity : ComponentActivity() {
         } else when (s) {
             SCREEN_GRADES -> { tabletTab = TabletTab.GRADES; return SCREEN_HOME }
             SCREEN_SCHEDULE -> { tabletTab = TabletTab.SCHEDULE; return SCREEN_HOME }
+            SCREEN_SETTINGS -> { tabletTab = TabletTab.SETTINGS; return SCREEN_HOME }
         }
         intent.getLongExtra(EXTRA_NOTEBOOK, 0L).takeIf { it != 0L }?.let { notebookId = it }
         if (BuildConfig.MASS && !app.settings.profileDone() && (s == SCREEN_PRACTICE || s == SCREEN_MAP)) {
@@ -652,12 +657,15 @@ class MainActivity : ComponentActivity() {
         enableHighRefreshRate()
         resumeTick++
         if (!BuildConfig.MASS) app.sync.onForeground()
-        // Оценки, виджет и телеметрия — в фоне, чтобы первый кадр при возврате открывался плавно.
-        if (!BuildConfig.MASS) app.appScope.launch(Dispatchers.IO) {
-            runCatching { StudyWidget.refresh(this@MainActivity) }
-            runCatching { app.grades.refresh(); app.grades.refreshLks() }
-            runCatching { LessonQuiet.update(this@MainActivity) }
-            runCatching { TelegramMetrics.reportAppOpen(this@MainActivity) }
+        // Оценки, виджет, иконка и телеметрия — в фоне, чтобы первый кадр при возврате открывался плавно.
+        app.appScope.launch(Dispatchers.IO) {
+            runCatching { AppIconManager.migrateToNewDefaultLogoOnce(this@MainActivity) }
+            if (!BuildConfig.MASS) {
+                runCatching { StudyWidget.refresh(this@MainActivity) }
+                runCatching { app.grades.refresh(); app.grades.refreshLks() }
+                runCatching { LessonQuiet.update(this@MainActivity) }
+                runCatching { TelegramMetrics.reportAppOpen(this@MainActivity) }
+            }
         }
         app.checkUpdateInBackground()
     }

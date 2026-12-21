@@ -119,6 +119,7 @@ fun PhoneShell(
     tabBarPosition: TabBarPosition = TabBarPosition.BOTTOM,
     sideCapsuleBias: Float = 0.78f,
     showSideCapsuleLabels: Boolean = true,
+    showBottomTabLabels: Boolean = true,
     resumeTick: Int,
     go: (String) -> Unit,
     openNotebook: (Long) -> Unit = {},
@@ -131,8 +132,8 @@ fun PhoneShell(
     var rootHeightPx by remember { mutableIntStateOf(0) }
 
     val bottomInset = when (tabBarPosition) {
-        TabBarPosition.BOTTOM -> 84.dp
-        TabBarPosition.BOTTOM_CAPSULE -> 88.dp
+        TabBarPosition.BOTTOM -> if (showBottomTabLabels) 84.dp else 68.dp
+        TabBarPosition.BOTTOM_CAPSULE -> if (showBottomTabLabels) 88.dp else 76.dp
         TabBarPosition.LEFT, TabBarPosition.RIGHT, TabBarPosition.BOTH -> 24.dp
     }
     val capsuleItems = PhoneTab.entries.map { entry ->
@@ -194,12 +195,14 @@ fun PhoneShell(
             TabBarPosition.BOTTOM -> TabBar(
                 tab = tab,
                 onTab = onTab,
+                showLabels = showBottomTabLabels,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 contentLayer = if (useRealBlur) contentLayer else null,
                 rootHeightPx = rootHeightPx,
             )
             TabBarPosition.BOTTOM_CAPSULE -> PhoneBottomCapsule(
                 items = capsuleItems,
+                showLabels = showBottomTabLabels,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
             TabBarPosition.LEFT, TabBarPosition.RIGHT, TabBarPosition.BOTH -> EdgeBezelCapsule(
@@ -222,6 +225,7 @@ fun PhoneShell(
 private fun TabBar(
     tab: PhoneTab,
     onTab: (PhoneTab) -> Unit,
+    showLabels: Boolean = true,
     modifier: Modifier,
     contentLayer: GraphicsLayer? = null,
     rootHeightPx: Int = 0,
@@ -229,6 +233,7 @@ private fun TabBar(
     TabRowBar(
         items = PhoneTab.entries.map { Triple(it.title, it.icon, it == tab) },
         onClick = { onTab(PhoneTab.entries[it]) },
+        showLabels = showLabels,
         modifier = modifier,
         contentLayer = contentLayer,
         rootHeightPx = rootHeightPx,
@@ -241,6 +246,7 @@ fun TabRowBar(
     items: List<Triple<String, Int, Boolean>>,
     onClick: (Int) -> Unit,
     modifier: Modifier,
+    showLabels: Boolean = true,
     contentLayer: GraphicsLayer? = null,
     rootHeightPx: Int = 0,
 ) {
@@ -294,7 +300,13 @@ fun TabRowBar(
             }
         }
         Box(Modifier.matchParentSize().background(fade))
-        Row(Modifier.fillMaxWidth().padding(top = 34.dp).navigationBarsPadding().height(64.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = if (showLabels) 34.dp else 22.dp)
+                .navigationBarsPadding()
+                .height(if (showLabels) 64.dp else 50.dp),
+        ) {
             items.forEachIndexed { i, (title, icon, sel) ->
                 val fg by animateColorAsState(
                     if (sel) Brand.Accent else Brand.InkSoft.copy(alpha = 0.68f),
@@ -302,34 +314,41 @@ fun TabRowBar(
                     label = "tabColor",
                 )
                 val iconScale by animateFloatAsState(
-                    if (sel) 1.08f else 1f,
+                    if (sel) (if (showLabels) 1.08f else 1.10f) else 1f,
                     spring(dampingRatio = 0.88f, stiffness = 500f),
                     label = "tabIconScale",
                 )
                 val source = remember { MutableInteractionSource() }
                 Column(
-                    Modifier.weight(1f).fillMaxHeight()
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                         .pressable(source)
                         .clickable(source, indication = null) { onClick(i) }
+                        .then(if (showLabels) Modifier else Modifier.padding(bottom = 6.dp))
                         .semantics { contentDescription = title; selected = sel },
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                    verticalArrangement = if (showLabels) Arrangement.Center else Arrangement.Bottom,
                 ) {
                     Icon(
                         painterResource(icon),
                         contentDescription = null,
                         tint = fg,
-                        modifier = Modifier.size(24.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+                        modifier = Modifier
+                            .size(if (showLabels) 24.dp else 29.dp)
+                            .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
                     )
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = fg,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
+                    if (showLabels) {
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = fg,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
                 }
             }
         }

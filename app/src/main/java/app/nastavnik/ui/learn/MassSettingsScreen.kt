@@ -44,6 +44,7 @@ import app.nastavnik.data.TrustResult
 import app.nastavnik.data.UpdateInfo
 import app.nastavnik.data.Updater
 import app.nastavnik.study.ruPlural
+import app.nastavnik.theme.TabBarPosition
 import app.nastavnik.ui.AppIconManager
 import app.nastavnik.ui.AppIconPickerGrid
 import app.nastavnik.ui.CustomMascotDialog
@@ -394,6 +395,70 @@ fun MassSettingsScreen(
                         onClick = { repo.setTextScale(scale) },
                         modifier = Modifier.weight(1f),
                     )
+                }
+            }
+
+            val isTablet = remember(s.deviceRole) { host.isTablet() }
+            val currentTabPos = if (isTablet) TabBarPosition.forTablet(s.tabletTabBar) else TabBarPosition.forPhone(s.phoneTabBar)
+            val applyTabPos: (TabBarPosition) -> Unit = { pos ->
+                if (isTablet) repo.setTabletTabBar(pos) else repo.setPhoneTabBar(pos)
+            }
+            Text("Панель вкладок", style = MaterialTheme.typography.labelLarge, color = mc.inkSoft)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    TabBarPosition.BOTTOM to "Обычная снизу",
+                    TabBarPosition.BOTTOM_CAPSULE to "Капсула снизу",
+                ).forEach { (pos, label) ->
+                    MassChip(
+                        text = label,
+                        selected = currentTabPos == pos,
+                        onClick = { applyTabPos(pos) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    TabBarPosition.LEFT to "Слева",
+                    TabBarPosition.RIGHT to "Справа",
+                    TabBarPosition.BOTH to "С 2 сторон",
+                ).forEach { (pos, label) ->
+                    MassChip(
+                        text = label,
+                        selected = currentTabPos == pos,
+                        onClick = { applyTabPos(pos) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            if (currentTabPos.isSide()) {
+                Text("Подписи в боковой панели", style = MaterialTheme.typography.labelLarge, color = mc.inkSoft)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(true to "С текстом", false to "Только значки").forEach { (show, label) ->
+                        MassChip(
+                            text = label,
+                            selected = s.sideCapsuleShowLabels == show,
+                            onClick = { repo.setSideCapsuleShowLabels(show) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            } else {
+                Text("Вид нижней панели", style = MaterialTheme.typography.labelLarge, color = mc.inkSoft)
+                Text(
+                    text = "Без подписей значки становятся крупнее и располагаются ниже.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = mc.inkSoft,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(true to "С подписями", false to "Без подписей").forEach { (show, label) ->
+                        MassChip(
+                            text = label,
+                            selected = s.bottomTabShowLabels == show,
+                            onClick = { repo.setBottomTabShowLabels(show) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 

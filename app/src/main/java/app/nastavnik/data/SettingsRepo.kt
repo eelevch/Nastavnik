@@ -89,14 +89,16 @@ data class AppSettings(
     val customSystemPrompt: String = "",
     /** Выбор голоса озвучки подсказок ("female", "male", "system"). */
     val ttsVoice: String = "female",
-    /** Расположение капсульной панели вкладок на планшете ("LEFT" / "RIGHT"). */
-    val tabletTabBar: String = TabBarPosition.LEFT.id,
+    /** Расположение панели вкладок на планшете ("BOTTOM" / "BOTTOM_CAPSULE" / "LEFT" / "RIGHT" / "BOTH"). */
+    val tabletTabBar: String = TabBarPosition.BOTTOM.id,
     /** Расположение панели вкладок на телефоне ("BOTTOM" / "BOTTOM_CAPSULE" / "LEFT" / "RIGHT" / "BOTH"). */
     val phoneTabBar: String = TabBarPosition.BOTTOM.id,
     /** Вертикальная позиция боковой капсулы на телефоне (0.15..0.90). */
     val sideCapsuleBias: Float = 0.78f,
     /** Показывать текстовые подписи рядом со значками в боковой вылазке. */
     val sideCapsuleShowLabels: Boolean = true,
+    /** Показывать названия вкладок в нижней панели (false — только значки, крупнее и ниже). */
+    val bottomTabShowLabels: Boolean = true,
     /** Цвет сферы маскота-наставника. */
     val mascotColor: String = MascotColor.SUNSET.id,
     /** Стиль визуализации чтения, анализа и слежения за письмом на странице. */
@@ -205,6 +207,7 @@ class SettingsRepo(private val context: Context) {
         phoneTabBar = phoneTabBar(),
         sideCapsuleBias = sideCapsuleBias(),
         sideCapsuleShowLabels = sideCapsuleShowLabels(),
+        bottomTabShowLabels = bottomTabShowLabels(),
         mascotColor = mascotColor(),
         mentorVisionStyle = mentorVisionStyle(),
         mentorRequirePermission = mentorRequirePermission(),
@@ -285,8 +288,21 @@ class SettingsRepo(private val context: Context) {
     fun ttsVoice(): String = prefs.getString(K_TTS_VOICE, "female") ?: "female"
     fun setTtsVoice(voice: String) = prefs.edit { putString(K_TTS_VOICE, voice) }
 
-    fun tabletTabBar(): String = TabBarPosition.forTablet(prefs.getString(K_TABLET_TAB_BAR, TabBarPosition.LEFT.id)).id
-    fun setTabletTabBar(pos: TabBarPosition) = prefs.edit { putString(K_TABLET_TAB_BAR, TabBarPosition.forTablet(pos.id).id) }
+    fun tabletTabBar(): String {
+        if (!prefs.getBoolean(K_TABLET_BOTTOM_MIGRATED, false)) {
+            prefs.edit {
+                putBoolean(K_TABLET_BOTTOM_MIGRATED, true)
+                if (prefs.getString(K_TABLET_TAB_BAR, null) == TabBarPosition.LEFT.id) {
+                    remove(K_TABLET_TAB_BAR)
+                }
+            }
+        }
+        return TabBarPosition.forTablet(prefs.getString(K_TABLET_TAB_BAR, TabBarPosition.BOTTOM.id)).id
+    }
+    fun setTabletTabBar(pos: TabBarPosition) = prefs.edit {
+        putBoolean(K_TABLET_BOTTOM_MIGRATED, true)
+        putString(K_TABLET_TAB_BAR, TabBarPosition.forTablet(pos.id).id)
+    }
 
     fun phoneTabBar(): String = TabBarPosition.forPhone(prefs.getString(K_PHONE_TAB_BAR, TabBarPosition.BOTTOM.id)).id
     fun setPhoneTabBar(pos: TabBarPosition) = prefs.edit { putString(K_PHONE_TAB_BAR, TabBarPosition.forPhone(pos.id).id) }
@@ -296,6 +312,9 @@ class SettingsRepo(private val context: Context) {
 
     fun sideCapsuleShowLabels(): Boolean = prefs.getBoolean(K_SIDE_CAPSULE_LABELS, true)
     fun setSideCapsuleShowLabels(show: Boolean) = prefs.edit { putBoolean(K_SIDE_CAPSULE_LABELS, show) }
+
+    fun bottomTabShowLabels(): Boolean = prefs.getBoolean(K_BOTTOM_TAB_LABELS, true)
+    fun setBottomTabShowLabels(show: Boolean) = prefs.edit { putBoolean(K_BOTTOM_TAB_LABELS, show) }
 
     fun mascotColor(): String = MascotColor.fromId(prefs.getString(K_MASCOT_COLOR, MascotColor.SUNSET.id)).id
     fun setMascotColor(color: MascotColor) = prefs.edit { putString(K_MASCOT_COLOR, color.id) }
@@ -798,9 +817,11 @@ class SettingsRepo(private val context: Context) {
         private const val K_CLEAR_CHAT_ON_PROMPT = "clear_chat_on_prompt_change"
         private const val K_TTS_VOICE = "tts_voice"
         private const val K_TABLET_TAB_BAR = "tablet_tab_bar"
+        private const val K_TABLET_BOTTOM_MIGRATED = "tablet_tab_bottom_v1"
         private const val K_PHONE_TAB_BAR = "phone_tab_bar"
         private const val K_SIDE_CAPSULE_BIAS = "side_capsule_bias"
         private const val K_SIDE_CAPSULE_LABELS = "side_capsule_show_labels"
+        private const val K_BOTTOM_TAB_LABELS = "bottom_tab_show_labels"
         private const val K_MASCOT_COLOR = "mascot_color"
         private const val K_VISION_STYLE = "mentor_vision_style"
         private const val K_MENTOR_PERMISSION = "mentor_require_permission"

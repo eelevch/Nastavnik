@@ -86,6 +86,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -936,6 +937,7 @@ fun MassBottomBar(
     current: MassTab,
     onSelect: (MassTab) -> Unit,
     modifier: Modifier = Modifier,
+    showLabels: Boolean = true,
     contentLayer: GraphicsLayer? = null,
     rootHeightPx: Int = 0,
 ) {
@@ -995,9 +997,9 @@ fun MassBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 34.dp)
+                .padding(top = if (showLabels) 34.dp else 22.dp)
                 .navigationBarsPadding()
-                .height(64.dp),
+                .height(if (showLabels) 64.dp else 50.dp),
         ) {
             MassTab.entries.forEach { tab ->
                 val isSelected = tab == current
@@ -1007,7 +1009,7 @@ fun MassBottomBar(
                     label = "massTabColor",
                 )
                 val iconScale by animateFloatAsState(
-                    targetValue = if (isSelected) 1.08f else 1f,
+                    targetValue = if (isSelected) (if (showLabels) 1.08f else 1.10f) else 1f,
                     animationSpec = spring(dampingRatio = 0.88f, stiffness = 500f),
                     label = "massTabIconScale",
                 )
@@ -1023,30 +1025,34 @@ fun MassBottomBar(
                             indication = null,
                             role = Role.Tab,
                             onClick = { onSelect(tab) },
-                        ),
+                        )
+                        .then(if (showLabels) Modifier else Modifier.padding(bottom = 6.dp))
+                        .semantics { contentDescription = tab.label },
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                    verticalArrangement = if (showLabels) Arrangement.Center else Arrangement.Bottom,
                 ) {
                     Icon(
                         painter = painterResource(tab.icon),
                         contentDescription = null,
                         tint = fg,
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(if (showLabels) 24.dp else 29.dp)
                             .graphicsLayer {
                                 scaleX = iconScale
                                 scaleY = iconScale
                             },
                     )
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = fg,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
+                    if (showLabels) {
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = fg,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
                 }
             }
         }
