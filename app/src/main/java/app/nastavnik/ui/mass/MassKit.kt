@@ -947,9 +947,9 @@ fun MassBottomBar(
     val hasBlur = contentLayer != null && rootHeightPx > 0 && barHeightPx > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val fade = Brush.verticalGradient(
         0.00f to Color.Transparent,
-        0.22f to mc.bg.copy(alpha = if (hasBlur) 0.26f else 0.42f),
-        0.48f to mc.bg.copy(alpha = if (hasBlur) 0.64f else 0.80f),
-        0.76f to mc.bg.copy(alpha = if (hasBlur) 0.88f else 0.96f),
+        0.18f to mc.bg.copy(alpha = if (hasBlur) 0.18f else 0.30f),
+        0.42f to mc.bg.copy(alpha = if (hasBlur) 0.54f else 0.72f),
+        0.70f to mc.bg.copy(alpha = if (hasBlur) 0.84f else 0.94f),
         1.00f to mc.bg.copy(alpha = if (hasBlur) 0.97f else 1.00f),
     )
 
@@ -968,7 +968,7 @@ fun MassBottomBar(
                         drawRect(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
-                                0.34f to Color.Black,
+                                0.28f to Color.Black,
                                 1f to Color.Black,
                             ),
                             blendMode = BlendMode.DstIn,
@@ -997,9 +997,9 @@ fun MassBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = if (showLabels) 34.dp else 22.dp)
+                .padding(top = if (showLabels) 52.dp else 46.dp)
                 .navigationBarsPadding()
-                .height(if (showLabels) 64.dp else 50.dp),
+                .height(if (showLabels) 64.dp else 54.dp),
         ) {
             MassTab.entries.forEach { tab ->
                 val isSelected = tab == current
@@ -1026,7 +1026,7 @@ fun MassBottomBar(
                             role = Role.Tab,
                             onClick = { onSelect(tab) },
                         )
-                        .then(if (showLabels) Modifier else Modifier.padding(bottom = 6.dp))
+                        .then(if (showLabels) Modifier else Modifier.padding(bottom = 11.dp))
                         .semantics { contentDescription = tab.label },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = if (showLabels) Arrangement.Center else Arrangement.Bottom,

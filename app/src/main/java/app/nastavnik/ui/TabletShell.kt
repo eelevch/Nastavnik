@@ -1023,7 +1023,7 @@ fun PhoneBottomCapsule(
         modifier = modifier
             .navigationBarsPadding()
             .padding(horizontal = 20.dp)
-            .padding(top = if (showLabels) 10.dp else 4.dp, bottom = if (showLabels) 10.dp else 3.dp)
+            .padding(top = if (showLabels) 10.dp else 4.dp, bottom = if (showLabels) 10.dp else 6.dp)
             .height(IntrinsicSize.Min),
     ) {
         Box(

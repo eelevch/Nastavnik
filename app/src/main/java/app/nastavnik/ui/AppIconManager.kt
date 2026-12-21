@@ -275,7 +275,7 @@ private fun AppIconTile(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(20.dp)
-    val accentBlue = Color(0xFF0027D7)
+    val accentBlue = Color(0xFF2563EB)
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -400,7 +400,7 @@ fun AppIconPickerDialog(
                     Text(
                         text = msg,
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFF0027D7),
+                        color = Color(0xFF2563EB),
                     )
                 }
             }

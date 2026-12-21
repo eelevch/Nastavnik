@@ -16,6 +16,7 @@
 
     <application>
         <activity android:name="app.nastavnik.ui.ToggleActivity" tools:node="remove" />
+        <activity android:name="app.nastavnik.ui.NotAtLessonActivity" tools:node="remove" />
         <activity android:name="app.nastavnik.ui.ProjectionPermissionActivity" tools:node="remove" />
         <service android:name="app.nastavnik.grades.GradesJob" tools:node="remove" />
         <service android:name="app.nastavnik.overlay.MentorTileService" tools:node="remove" />

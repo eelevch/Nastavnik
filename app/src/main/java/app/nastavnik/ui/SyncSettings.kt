@@ -40,6 +40,7 @@ import app.nastavnik.study.LiveNotifications
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.nastavnik.sync.WebDavStore
 import app.nastavnik.sync.YandexDiskStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -208,8 +209,13 @@ fun DeviceSection(tablet: Boolean = false, showRole: Boolean = false) {
         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
         var quiet by remember { mutableStateOf(repo.quietLessons()) }
         var access by remember { mutableStateOf(LessonQuiet.hasAccess(context)) }
+        var skipActive by remember { mutableStateOf(repo.isQuietSkippedAt()) }
+        var skipAllToday by remember { mutableStateOf(repo.isQuietSkippedAllToday()) }
+        val quietScope = rememberCoroutineScope()
         LifecycleResumeEffect(Unit) {
             access = LessonQuiet.hasAccess(context)
+            skipActive = repo.isQuietSkippedAt()
+            skipAllToday = repo.isQuietSkippedAllToday()
             onPauseOrDispose { }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -219,8 +225,26 @@ fun DeviceSection(tablet: Boolean = false, showRole: Boolean = false) {
             AppSwitch(quiet) {
                 quiet = it
                 repo.setQuietLessons(it)
+                if (!it) {
+                    repo.clearQuietSkip()
+                    skipActive = false
+                    skipAllToday = false
+                }
                 if (it && !access) runCatching { context.startActivity(LessonQuiet.accessIntent()) }
                 Alarms.rescheduleAll(context)
+            }
+        }
+        AnimatedVisibility(quiet && skipActive, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (skipAllToday) "Сегодня тишина на паузе («не на паре»)." else "На этой паре тишина на паузе.",
+                    style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft, modifier = Modifier.weight(1f),
+                )
+                LinkText("Вернуть") {
+                    skipActive = false
+                    skipAllToday = false
+                    quietScope.launch(Dispatchers.IO) { LessonQuiet.restore(context.applicationContext) }
+                }
             }
         }
         AnimatedVisibility(quiet && !access, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {

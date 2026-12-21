@@ -213,6 +213,16 @@
             android:taskAffinity="app.nastavnik.toggle"
             android:theme="@style/Theme.Nastavnik.Invisible" />
 
+        <!-- Минималистичный выбор «Не на паре» из живого уведомления -->
+        <activity
+            android:name=".ui.NotAtLessonActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:noHistory="true"
+            android:taskAffinity="app.nastavnik.quietprompt"
+            android:theme="@style/Theme.Nastavnik.Translucent" />
+
         <!-- Раз в 3 часа: журнал ЛКС и синхронизация (оценки — на планшет и родителю). -->
         <service
             android:name=".grades.GradesJob"

@@ -596,6 +596,19 @@ class SettingsRepo(private val context: Context) {
     fun setQuietLessons(on: Boolean) = prefs.edit { putBoolean(K_QUIET, on) }
     fun quietRuleId(): String = prefs.getString(K_QUIET_RULE, "").orEmpty()
     fun setQuietRuleId(id: String) = prefs.edit { putString(K_QUIET_RULE, id) }
+    /** «Я не на паре»: до какого момента (мс) тишина поставлена на паузу. */
+    fun quietSkipUntilMs(): Long = prefs.getLong(K_QUIET_SKIP_UNTIL, 0L)
+    fun setQuietSkipUntilMs(untilMs: Long) = prefs.edit { putLong(K_QUIET_SKIP_UNTIL, untilMs) }
+    /** «Вообще сегодня нету»: ISO-дата дня, на который полностью отключены тишина и живое уведомление. */
+    fun quietSkipTodayDate(): String = prefs.getString(K_QUIET_SKIP_TODAY, "").orEmpty()
+    fun setQuietSkipTodayDate(dateIso: String) = prefs.edit { putString(K_QUIET_SKIP_TODAY, dateIso) }
+    fun clearQuietSkip() = prefs.edit { remove(K_QUIET_SKIP_UNTIL); remove(K_QUIET_SKIP_TODAY) }
+    fun isQuietSkippedAllToday(todayIso: String = java.time.LocalDate.now().toString()): Boolean =
+        quietSkipTodayDate() == todayIso
+    fun isQuietSkippedAt(
+        nowMs: Long = System.currentTimeMillis(),
+        todayIso: String = java.time.LocalDate.now().toString(),
+    ): Boolean = isQuietSkippedAllToday(todayIso) || nowMs < quietSkipUntilMs()
 
     // ---------- успеваемость (ЛКС) ----------
     fun gradesUrl(): String = prefs.getString(K_GRADES_URL, "").orEmpty()
@@ -759,6 +772,8 @@ class SettingsRepo(private val context: Context) {
         private const val K_QUIET = "quiet_lessons"
         private const val K_TEACHER_PHOTOS = "teacher_photos"
         private const val K_QUIET_RULE = "quiet_rule_id"
+        private const val K_QUIET_SKIP_UNTIL = "quiet_skip_until_ms"
+        private const val K_QUIET_SKIP_TODAY = "quiet_skip_today_date"
         private const val K_ROLE = "device_role"
         private const val K_DEVICE_ID = "device_id"
         private const val K_SYNC_URL = "sync_url"
