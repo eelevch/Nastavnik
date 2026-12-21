@@ -37,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.nastavnik.app
-import app.nastavnik.overlay.BubbleService
 
 private data class Step(
     val title: String,
@@ -57,9 +56,7 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
     var permTick by remember { mutableIntStateOf(0) }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permTick++ }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permTick++ }
-    var captureUnderstood by rememberSaveable { mutableStateOf(false) }
 
-    val overlay = remember(resumeTick, permTick) { Permissions.overlay(context) }
     val notif = remember(resumeTick, permTick) { Permissions.notifications(context) }
     val mic = remember(resumeTick, permTick) { Permissions.mic(context) }
     val hasKey = remember(resumeTick, permTick) { settings.notReadyReason() == null }
@@ -72,15 +69,9 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
         ),
         Step(
             "Уведомления",
-            "Чтобы Android не выключал наставника в фоне (в шторке будет «Наставник рядом»).",
+            "Чтобы вовремя напоминать о парах и расписании.",
             done = notif, actionLabel = "Разрешить",
             action = { if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-        ),
-        Step(
-            "Снимок экрана",
-            "Чтобы наставник видел твои записи. Система спросит при запуске сессии; на Android 14+ — каждый раз заново, выбирай «Весь экран».",
-            done = captureUnderstood, actionLabel = "Понятно",
-            action = { captureUnderstood = true },
         ),
         Step(
             "Микрофон",
@@ -91,7 +82,7 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
         ),
         Step(
             "Нейросеть и API-ключ",
-            "Выбери, кто будет думать: Claude, Gemini или любой OpenAI-совместимый сервис. Ключ хранится только на планшете, в зашифрованном виде.",
+            "Выбери, кто будет думать: Claude, Gemini или любой OpenAI-совместимый сервис. Ключ хранится только на устройстве, в зашифрованном виде.",
             done = hasKey, actionLabel = null, action = null,
         ),
         Step(
@@ -101,7 +92,7 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
         ),
     )
     val step = steps[index.coerceIn(0, steps.lastIndex)]
-    val icons = listOf(R.drawable.ic_sparkle, R.drawable.ic_bell, R.drawable.ic_image, R.drawable.ic_mic, R.drawable.ic_tune, R.drawable.ic_power)
+    val icons = listOf(R.drawable.ic_sparkle, R.drawable.ic_bell, R.drawable.ic_mic, R.drawable.ic_tune, R.drawable.ic_power)
 
     // На планшете карточка — по центру экрана и не шире 620 dp.
     val topPad = (LocalConfiguration.current.screenHeightDp * 0.08f).dp

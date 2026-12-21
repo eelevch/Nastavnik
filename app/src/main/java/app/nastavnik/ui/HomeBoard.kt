@@ -43,7 +43,9 @@ import app.nastavnik.home.HomeLayout.Item
 import app.nastavnik.home.HomeLayout.Size
 import app.nastavnik.schedule.Lesson
 import app.nastavnik.schedule.ScheduleNow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -53,22 +55,21 @@ private data class Widget(val id: String, val title: String, val icon: Int, val 
 private val WIDGETS = listOf(
     Widget("day", "Пары", R.drawable.ic_calendar, listOf(Size.S, Size.M, Size.L)),
     Widget("plan", "План на день", R.drawable.ic_sparkle, listOf(Size.M, Size.L)),
-    Widget("cards", "Карточки", R.drawable.ic_cards, listOf(Size.S, Size.M, Size.L)),
+    Widget("notebooks", "Конспекты", R.drawable.ic_notebook, listOf(Size.S, Size.M, Size.L)),
     Widget("exam", "Экзамен", R.drawable.ic_target, listOf(Size.S, Size.M, Size.L)),
+    Widget("progress", "Прогресс", R.drawable.ic_chart, listOf(Size.S, Size.M)),
     Widget("grades", "Успеваемость", R.drawable.ic_chart, listOf(Size.S, Size.M, Size.L)),
-    Widget("notebooks", "Тетради", R.drawable.ic_notebook, listOf(Size.M, Size.L), tabletOnly = true),
-    Widget("mentor", "Наставник", R.drawable.ic_sparkle, listOf(Size.M, Size.L), tabletOnly = true),
     Widget("sections", "Разделы", R.drawable.ic_chart, listOf(Size.M, Size.L), tabletOnly = true),
 )
 
 private fun defaults(tablet: Boolean) = if (tablet) listOf(
     Item("notebooks", Size.L),
     Item("day", Size.M), Item("grades", Size.M),
-    Item("mentor", Size.L),
     Item("sections", Size.L),
 ) else listOf(
     Item("day", Size.L),
-    Item("cards", Size.S), Item("exam", Size.S),
+    Item("notebooks", Size.L),
+    Item("exam", Size.M), Item("progress", Size.M),
     Item("grades", Size.L),
 )
 
@@ -93,7 +94,7 @@ fun HomeBoard(
     val rawLayout = app.settings.homeLayout(tablet).let {
         when {
             it.isNullOrBlank() -> null
-            !tablet && it == "cards:S,exam:S,grades:L" -> null
+            !tablet && (it == "cards:S,exam:S,grades:L" || it == "day:L,cards:S,exam:S,grades:L") -> null
             tablet && (it == "cards:S,exam:S,notebooks:L,mentor:M,sections:M" ||
                 it == "notebooks:L,day:S,cards:S,exam:S,grades:S,mentor:L,sections:L") -> null
             else -> it
@@ -110,8 +111,9 @@ fun HomeBoard(
     val now by produceState(LocalDateTime.now(), resumeTick) { while (true) { value = LocalDateTime.now(); delay(30_000) } }
     val lessons by produceState<List<Lesson>?>(null, version, resumeTick, now.toLocalDate()) { value = app.schedule.day(LocalDate.now()) }
     val tomorrow by produceState<List<Lesson>>(emptyList(), version, resumeTick) { value = app.schedule.day(LocalDate.now().plusDays(1)) }
-    val nowMs = remember(resumeTick) { System.currentTimeMillis() }
-    val due by remember(nowMs) { app.db.cards().observeDueCount(nowMs) }.collectAsStateWithLifecycle(initialValue = 0)
+    val notebookCount by produceState(0, resumeTick) {
+        value = withContext(Dispatchers.IO) { runCatching { app.notebooks.store.list().size }.getOrDefault(0) }
+    }
     val hasGroup = app.settings.scheduleGroup().isNotBlank()
     val exam = remember(resumeTick) { app.study.nextExam() }
     val journal by app.grades.journal.collectAsStateWithLifecycle()
@@ -127,8 +129,13 @@ fun HomeBoard(
                 HomeTile(m, R.drawable.ic_calendar, l?.start ?: "—", l?.let { listOfNotNull(it.discipline, it.classroom).joinToString(" · ") } ?: "пар больше нет", st.current != null, onSchedule)
             } else Box(m) { DayCard(lessons, tomorrow, now, hasGroup, onSchedule = onSchedule) }
             "plan" -> Box(m) { PlanCard(resumeTick) }
-            "cards" -> CardsTile(m, due, go)
+            "notebooks" -> if (small && !tablet) {
+                NotebooksTile(m, notebookCount, go)
+            } else {
+                Box(m) { extra["notebooks"]?.invoke() }
+            }
             "exam" -> ExamTile(m, exam, go)
+            "progress" -> ProgressTile(m, go)
             "grades" -> if (small) {
                 val avg = journal?.averageMark
                 HomeTile(

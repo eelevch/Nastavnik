@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Виджет «Наставник»: карточки на сегодня, серия, ближайший экзамен и быстрые действия. -->
+<!-- Виджет «Наставник»: ближайший экзамен, расписание и быстрый переход к конспектам. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
@@ -70,7 +70,7 @@
             android:layout_weight="1"
             android:background="@drawable/widget_btn_primary"
             android:gravity="center"
-            android:text="Повторить"
+            android:text="Расписание"
             android:textColor="#FFFFFFFF"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -83,20 +83,7 @@
             android:layout_weight="1"
             android:background="@drawable/widget_btn"
             android:gravity="center"
-            android:text="Тетрадь"
-            android:textColor="#FF16161A"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/widget_mentor"
-            android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_btn"
-            android:gravity="center"
-            android:text="Наставник"
+            android:text="Конспекты"
             android:textColor="#FF16161A"
             android:textSize="13sp"
             android:textStyle="bold" />

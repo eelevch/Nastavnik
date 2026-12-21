@@ -40,7 +40,6 @@ import app.nastavnik.R
 import app.nastavnik.app
 import app.nastavnik.study.Event
 import app.nastavnik.study.Learning
-import app.nastavnik.study.Leitner
 import app.nastavnik.study.Progress
 import app.nastavnik.study.ProgressSummary
 import app.nastavnik.study.ruPlural
@@ -50,12 +49,10 @@ import java.util.Locale
 
 /** Учебный прогресс: серия дней подряд, активность за две недели, итоги и темы с ошибками. */
 @Composable
-fun ProgressScreen(onBack: () -> Unit, onReview: () -> Unit) {
+fun ProgressScreen(onBack: () -> Unit, onReview: () -> Unit = {}) {
     val context = LocalContext.current
     val db = context.app.db
     val rows by remember { db.activity().observeAll() }.collectAsStateWithLifecycle(initialValue = null)
-    val learned by remember { db.cards().observeLearned(Leitner.LEARNED_BOX) }.collectAsStateWithLifecycle(initialValue = 0)
-    val allCards by remember { db.cards().observeCount() }.collectAsStateWithLifecycle(initialValue = 0)
 
     ScreenScaffold(title = "Прогресс", onBack = onBack) {
         val list = rows ?: return@ScreenScaffold
@@ -72,7 +69,7 @@ fun ProgressScreen(onBack: () -> Unit, onReview: () -> Unit) {
                 IconBadge(R.drawable.ic_chart, 52)
                 Text("Здесь появится твой прогресс", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Каждый вопрос наставнику, найденная ошибка, чистовик и повторённая карточка считаются. " +
+                    "Каждый вопрос наставнику и найденная ошибка считаются. " +
                         "Здесь можно посмотреть активность и темы с ошибками.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -84,8 +81,6 @@ fun ProgressScreen(onBack: () -> Unit, onReview: () -> Unit) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Stat(s.questions.toString(), ruPlural(s.questions, "вопрос наставнику", "вопроса наставнику", "вопросов наставнику"), R.drawable.ic_bulb, Modifier.weight(1f))
             Stat(s.errorsFound.toString(), ruPlural(s.errorsFound, "ошибка найдена", "ошибки найдены", "ошибок найдено"), R.drawable.ic_search, Modifier.weight(1f))
-            Stat(s.cleanNotes.toString(), ruPlural(s.cleanNotes, "чистовик", "чистовика", "чистовиков"), R.drawable.ic_note, Modifier.weight(1f))
-            Stat("$learned/$allCards", "карточек выучено", R.drawable.ic_cards, Modifier.weight(1f), onClick = onReview)
         }
         if (s.weakTopics.isNotEmpty()) WeakTopics(s.weakTopics)
         val events = remember(list) { list.map { Event(it.kind, it.topic, it.errors, it.at) } }

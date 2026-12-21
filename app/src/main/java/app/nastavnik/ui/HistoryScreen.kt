@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.compose.foundation.clickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.nastavnik.BuildConfig
 import app.nastavnik.R
 import app.nastavnik.app
 import app.nastavnik.data.CleanNoteEntity
@@ -109,9 +111,15 @@ private fun ConversationList(onOpen: (Long) -> Unit) {
     val context = LocalContext.current
     val items by remember { context.app.db.conversations().observeSummaries() }.collectAsStateWithLifecycle(initialValue = null)
     val active = remember { context.app.settings.load().activeConversationId }
-    val list = items ?: return
+    val rawList = items ?: return
+    val list = if (BuildConfig.MASS) rawList.filterNot { it.subject.startsWith("coach:") } else rawList
     if (list.isEmpty()) {
-        Empty(R.drawable.ic_bulb, "Здесь будут твои задачи", "Попроси подсказку — кнопкой поверх приложения для записей или в тетради — задача появится в истории, и к ней можно будет вернуться.")
+        val emptyBody = if (BuildConfig.MASS) {
+            "Попроси подсказку в тетради — задача появится в истории, и к ней можно будет вернуться."
+        } else {
+            "Попроси подсказку — кнопкой поверх приложения для записей или в тетради — задача появится в истории, и к ней можно будет вернуться."
+        }
+        Empty(R.drawable.ic_bulb, "Здесь будут твои задачи", emptyBody)
         return
     }
     list.groupBy { dayLabel(it.updatedAt) }.forEach { (day, group) ->
@@ -247,17 +255,30 @@ private fun ConversationDetail(id: Long, onBack: () -> Unit) {
                     .weight(1f)
                     .enter().glass(),
                 factory = { ctx ->
-                    WebView(ctx).apply {
-                        WebViews.setupLocal(this)
-                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        addJavascriptInterface(object {
-                            @JavascriptInterface
-                            fun onReady() {
-                                post { evaluateJavascript("Chat.setMessages($json)", null) }
+                    FrameLayout(ctx).also { frame ->
+                        runCatching {
+                            val web = WebView(ctx).apply {
+                                WebViews.setupLocal(this)
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                addJavascriptInterface(object {
+                                    @JavascriptInterface
+                                    fun onReady() {
+                                        post { runCatching { evaluateJavascript("Chat.setMessages($json)", null) } }
+                                    }
+                                }, "NativeChat")
+                                loadUrl("file:///android_asset/chat.html")
                             }
-                        }, "NativeChat")
-                        loadUrl("file:///android_asset/chat.html")
+                            frame.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                            frame.tag = web
+                        }
                     }
+                },
+                onRelease = { frame ->
+                    (frame.tag as? WebView)?.let { w ->
+                        runCatching { w.removeJavascriptInterface("NativeChat") }
+                        runCatching { w.destroy() }
+                    }
+                    frame.tag = null
                 },
             )
         }
@@ -278,7 +299,7 @@ private fun CleanNoteList(onCleanReady: () -> Unit) {
     toDelete?.let { n ->
         ConfirmDelete(
             "Удалить чистовик?",
-            "«${n.title}» пропадёт из истории приложения. Его карточки уйдут из повторения. Копия в «Документы/Конспекты» и в приложении для записей останется.",
+            if (app.nastavnik.BuildConfig.MASS) "«${n.title}» пропадёт из истории приложения. Копия в «Документы/Конспекты» и в приложении для записей останется." else "«${n.title}» пропадёт из истории приложения. Его карточки уйдут из повторения. Копия в «Документы/Конспекты» и в приложении для записей останется.",
             onConfirm = {
                 toDelete = null
                 scope.launch {

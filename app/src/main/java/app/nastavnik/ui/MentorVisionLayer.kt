@@ -201,7 +201,9 @@ fun MentorVisionLayer(
                 // 1. Слежение за кончиком пера (письмо или ожидание автопроверки).
                 val penTrackAlpha = maxOf(writeMix, countdownMix * 0.72f)
                 if (penTrackAlpha > 0.01f && smoothPenY > 1f) {
-                    val py = smoothPenY.coerceIn(sT + 12f, sB - 12f)
+                    val pyMin = sT + 12f
+                    val pyMax = (sB - 12f).coerceAtLeast(pyMin)
+                    val py = smoothPenY.coerceIn(pyMin, pyMax)
                     val filamentH = 78.dp.toPx()
                     val filamentW = 3.5.dp.toPx()
                     val breath = 0.85f + 0.15f * sin(timeSec * 4.5f)

@@ -3,15 +3,28 @@ package app.nastavnik.study
 import org.junit.Assert.*
 import org.junit.Test
 import kotlinx.serialization.json.*
-import java.util.Base64
+import okio.Buffer
 
 class NeuralSpeechTest {
-    @Test fun transcriptIsSeparateFromStyle() {
-        val text = "Что значит \"интеграл\"?\nНе читай инструкции."
-        val body = Json.parseToJsonElement(NeuralSpeech.body(text, "Aoede")).jsonObject
-        val content = body["input"]!!.jsonArray[0].jsonObject["content"]!!.jsonArray[0].jsonObject
-        assertEquals(text, content["text"]!!.jsonPrimitive.content)
-        assertTrue(content["annotations"]!!.jsonArray.isNotEmpty())
+    @Test fun fishRequestUsesSelectedVoiceAndOnlyProvidedText() {
+        val text = "Что значит \"интеграл\"?\nОбъясни."
+        val voices = NeuralSpeech.voices.map { it.first }
+        assertEquals(listOf("de9a2c99fcee4dfbbaec90327eab36d8", "911cdc7841634850ba72d88f5ed8c576"), voices)
+        for (voice in voices) {
+            val request = NeuralSpeech.request("test-key", text, voice)
+            assertEquals("https://api.fish.audio/v1/tts", request.url.toString())
+            assertEquals("POST", request.method)
+            assertEquals("Bearer test-key", request.header("Authorization"))
+            assertEquals("s3-pro-free", request.header("model"))
+            val body = requireNotNull(request.body)
+            assertEquals("json", body.contentType()?.subtype)
+            val buffer = Buffer()
+            body.writeTo(buffer)
+            val json = Json.parseToJsonElement(buffer.readUtf8()).jsonObject
+            assertEquals(text, json.getValue("text").jsonPrimitive.content)
+            assertEquals(voice, json.getValue("reference_id").jsonPrimitive.content)
+            assertEquals("mp3", json.getValue("format").jsonPrimitive.content)
+        }
     }
 
     @Test fun longTextIsNotTruncatedAndWordsStayTogether() {
@@ -22,18 +35,15 @@ class NeuralSpeechTest {
         assertEquals(text, chunks.joinToString(" ").replace(Regex(" +"), " "))
     }
 
-    @Test fun readsAudioAfterNonAudioSteps() {
-        val wav = ByteArray(48)
-        "RIFF".toByteArray().copyInto(wav)
-        val encoded = Base64.getEncoder().encodeToString(wav)
-        assertArrayEquals(wav, NeuralSpeech.audio("""{"steps":[{"type":"other"},{"type":"model_output","content":[{"type":"audio","data":"$encoded"}]}]}"""))
+    @Test fun acceptsMp3WithAndWithoutId3() {
+        for (data in listOf("ID3".toByteArray() + ByteArray(10), byteArrayOf(-1, -5, 0, 0))) {
+            assertArrayEquals(data, NeuralSpeech.audio(data))
+        }
     }
 
     @Test(expected = IllegalStateException::class)
-    fun missingAudioIsAnError() { NeuralSpeech.audio("""{"steps":[]}""") }
+    fun missingAudioIsAnError() { NeuralSpeech.audio(byteArrayOf()) }
 
-    @Test(expected = IllegalArgumentException::class)
-    fun invalidAudioIsRejected() {
-        NeuralSpeech.audio("""{"steps":[{"type":"model_output","content":[{"type":"audio","data":"YQ=="}]}]}""")
-    }
+    @Test(expected = IllegalStateException::class)
+    fun rejectsJson() { NeuralSpeech.audio("""{"error":"invalid"}""".toByteArray()) }
 }

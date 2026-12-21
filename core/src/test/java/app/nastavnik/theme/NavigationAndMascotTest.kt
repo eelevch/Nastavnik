@@ -8,9 +8,9 @@ import org.junit.Test
 class NavigationAndMascotTest {
 
     @Test
-    fun `tablet tab bar defaults to LEFT and supports side and bottom positions`() {
-        assertEquals(TabBarPosition.LEFT, TabBarPosition.forTablet(null))
-        assertEquals(TabBarPosition.LEFT, TabBarPosition.forTablet("unknown"))
+    fun `tablet tab bar defaults to BOTTOM and supports side and bottom positions`() {
+        assertEquals(TabBarPosition.BOTTOM, TabBarPosition.forTablet(null))
+        assertEquals(TabBarPosition.BOTTOM, TabBarPosition.forTablet("unknown"))
         assertEquals(TabBarPosition.BOTTOM, TabBarPosition.forTablet("BOTTOM"))
         assertEquals(TabBarPosition.BOTTOM_CAPSULE, TabBarPosition.forTablet("BOTTOM_CAPSULE"))
         assertEquals(TabBarPosition.LEFT, TabBarPosition.forTablet("LEFT"))
@@ -19,7 +19,7 @@ class NavigationAndMascotTest {
         assertEquals(TabBarPosition.BOTH, TabBarPosition.forTablet("BOTH"))
         assertEquals(TabBarPosition.BOTH, TabBarPosition.forTablet("both"))
         assertEquals(
-            listOf(TabBarPosition.BOTTOM_CAPSULE, TabBarPosition.LEFT, TabBarPosition.RIGHT, TabBarPosition.BOTH),
+            listOf(TabBarPosition.BOTTOM, TabBarPosition.BOTTOM_CAPSULE, TabBarPosition.LEFT, TabBarPosition.RIGHT, TabBarPosition.BOTH),
             TabBarPosition.TABLET_OPTIONS,
         )
         assertTrue(TabBarPosition.LEFT.isSide())

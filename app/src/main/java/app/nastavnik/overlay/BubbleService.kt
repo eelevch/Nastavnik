@@ -305,15 +305,20 @@ class BubbleService : LifecycleService(), BubbleView.Listener, SpeechInput.Callb
 
     private fun hasMic() = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    private fun startForegroundCompat() {
+    private fun startForegroundCompat(): Boolean {
         val n = buildNotification()
         val types = fgsTypes()
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, n, types)
+            return true
         } catch (_: Exception) {
             // Например, микрофон нельзя заявить из фона — пробуем без него.
             val noMic = if (Build.VERSION.SDK_INT >= 30) types and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE.inv() else types
-            runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, n, noMic) }
+            val ok = runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, n, noMic) }.isSuccess
+            if (!ok) {
+                stopSelf()
+            }
+            return ok
         }
     }
 
@@ -364,6 +369,9 @@ class BubbleService : LifecycleService(), BubbleView.Listener, SpeechInput.Callb
         bubbleParams.alpha = s.bubbleAlpha.coerceAtMost(OverlayWindows.MAX_PASS_THROUGH_ALPHA)
         bubble.mascotColor = MascotColor.fromId(s.mascotColor)
         bubble.themeAccentArgb = if (s.accent != 0) s.accent else 0xFF2563EB.toInt()
+        bubble.customMascotEnabled = s.customMascotEnabled
+        bubble.customMascotCircle = s.customMascotCircle
+        bubble.invalidate()
         if (bubbleAdded) placeBubble(s.bubbleSide, s.bubbleYFraction)
     }
 
@@ -493,7 +501,7 @@ class BubbleService : LifecycleService(), BubbleView.Listener, SpeechInput.Callb
         val watching = s.watchPauseSec > 0
         menu.show(
             bubbleParams.x, bubbleParams.y, bubbleParams.width, anchor().onLeft,
-            listOf(
+            listOfNotNull(
                 MenuEntry(if (watching) "Не следить за решением" else "Следить за решением", R.drawable.ic_eye) {
                     napp.settings.setWatchPauseSec(if (watching) 0 else DEFAULT_WATCH_PAUSE_SEC)
                     notice(
@@ -515,7 +523,7 @@ class BubbleService : LifecycleService(), BubbleView.Listener, SpeechInput.Callb
                 MenuEntry("Страницы конспекта", R.drawable.ic_book) { chooseContextPages() },
                 MenuEntry("Забыть конспект", R.drawable.ic_trash) { forgetNotebook() },
                 MenuEntry("История", R.drawable.ic_history) { openScreen(MainActivity.SCREEN_HISTORY) },
-                MenuEntry("Повторить карточки", R.drawable.ic_cards) { openScreen(MainActivity.SCREEN_REVIEW) },
+                if (!BuildConfig.MASS) MenuEntry("Повторить карточки", R.drawable.ic_cards) { openScreen(MainActivity.SCREEN_REVIEW) } else null,
                 MenuEntry("Настройки", R.drawable.ic_tune) { openSettings() },
                 MenuEntry("Спрятать на 10 минут", R.drawable.ic_eye_off) { hideFor(10 * 60 * 1000L) },
                 MenuEntry("Выключить", R.drawable.ic_power) { stopSelf() },
@@ -658,15 +666,19 @@ class BubbleService : LifecycleService(), BubbleView.Listener, SpeechInput.Callb
         return false
     }
 
-    private fun ask(text: String, kind: AskKind) {
+    private fun ask(text: String, kind: AskKind, noScreenshot: Boolean = false) {
         if (!requireKey()) return
         if (barOwner == BarOwner.ERROR || barOwner == BarOwner.NOTICE) bar.dismiss()
-        mentor.ask(text, kind) { takeShot() }
+        if (noScreenshot && kind == AskKind.USER) {
+            mentor.ask(text, kind) { ShotResult.TextOnly }
+        } else {
+            mentor.ask(text, kind) { takeShot() }
+        }
     }
 
     private fun quick(action: QuickAction) = ask(action.prompt, AskKind.QUICK)
 
-    override fun onSend(text: String) = ask(text, AskKind.USER)
+    override fun onSend(text: String, noScreenshot: Boolean) = ask(text, AskKind.USER, noScreenshot = noScreenshot)
 
     override fun onMic() = speech.toggle()
 
@@ -1351,7 +1363,9 @@ class BubbleService : LifecycleService(), BubbleView.Listener, SpeechInput.Callb
         }
 
         fun stop(context: Context) {
-            context.startService(Intent(context, BubbleService::class.java).setAction(ACTION_STOP))
+            runCatching {
+                context.stopService(Intent(context, BubbleService::class.java))
+            }
         }
     }
 }

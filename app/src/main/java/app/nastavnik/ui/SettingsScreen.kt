@@ -19,6 +19,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -61,13 +63,16 @@ import app.nastavnik.ai.Strictness
 import app.nastavnik.app
 import app.nastavnik.data.AppSettings
 import app.nastavnik.data.BubbleSide
+import app.nastavnik.data.LearnerGoal
 import app.nastavnik.data.SettingsRepo
 import app.nastavnik.notes.NoteApps
+import app.nastavnik.ui.learn.SelectChip
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private enum class SettingsSubPage(val title: String) {
     ROOT("Настройки"),
+    PROFILE("Профиль ученика"),
     MENTOR("Поведение наставника"),
     AI("Нейросеть и ключ"),
     STUDY("Учёба и расписание"),
@@ -79,17 +84,19 @@ private enum class SettingsSubPage(val title: String) {
 @Suppress("UNUSED_PARAMETER")
 @Composable
 fun SettingsScreen(
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    openAiPage: Boolean = false,
     onAppearance: () -> Unit = {},
     onOnboarding: () -> Unit = {},
     onLks: () -> Unit = {},
     go: (String) -> Unit = {},
+    onRunDiagnostic: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val repo = context.app.settings
     val s by remember { repo.flow() }.collectAsStateWithLifecycle(initialValue = repo.load())
     val tablet = remember(s.deviceRole) { context.app.isTablet() }
-    var subPage by rememberSaveable { mutableStateOf(SettingsSubPage.ROOT) }
+    var subPage by rememberSaveable(openAiPage) { mutableStateOf(if (openAiPage) SettingsSubPage.AI else SettingsSubPage.ROOT) }
 
     BackHandler(enabled = subPage != SettingsSubPage.ROOT) {
         subPage = SettingsSubPage.ROOT
@@ -97,9 +104,7 @@ fun SettingsScreen(
 
     ScreenScaffold(
         title = subPage.title,
-        onBack = {
-            if (subPage == SettingsSubPage.ROOT) onBack() else subPage = SettingsSubPage.ROOT
-        },
+        onBack = if (subPage == SettingsSubPage.ROOT) onBack else ({ subPage = SettingsSubPage.ROOT }),
     ) {
         AnimatedContent(
             targetState = subPage,
@@ -119,17 +124,18 @@ fun SettingsScreen(
                         onAppearance = onAppearance,
                         onNavigate = { subPage = it },
                     )
+                    SettingsSubPage.PROFILE -> ProfileSettingsPage(s, repo, onRunDiagnostic)
                     SettingsSubPage.MENTOR -> MentorSettingsPage(tablet, s, repo)
                     SettingsSubPage.AI -> AiSettingsPage(s, repo)
                     SettingsSubPage.STUDY -> StudySettingsPage(tablet, s, repo)
                     SettingsSubPage.GRADES -> GradesSettingsSection(onLks)
                     SettingsSubPage.DATA -> {
-                        SyncSection()
+                        if (!BuildConfig.MASS) SyncSection()
                         BackupSection()
                     }
                     SettingsSubPage.ABOUT -> {
                         UpdateSection()
-                        DeviceRoleSection(tablet)
+                        if (!BuildConfig.MASS) DeviceRoleSection(tablet)
                         AboutSection(tablet, onOnboarding)
                     }
                 }
@@ -153,6 +159,21 @@ private fun SettingsRootHub(
         Banner("$aiProblem — наставник ждёт подключения.", "Подключить") {
             onNavigate(SettingsSubPage.AI)
         }
+    }
+
+    if (BuildConfig.MASS) SectionCard("Учёба и профиль") {
+        val gradeText = when (s.learnerGrade) {
+            in 5..11 -> "${s.learnerGrade} класс"
+            12 -> "Студент вуза"
+            13 -> "Для себя"
+            else -> "Не указан"
+        }
+        SettingsHubRow(
+            icon = R.drawable.ic_target,
+            title = "Профиль ученика",
+            subtitle = "$gradeText · ${s.learnerGoal.label}",
+            onClick = { onNavigate(SettingsSubPage.PROFILE) },
+        )
     }
 
     SectionCard("Наставник и внешний вид") {
@@ -183,14 +204,13 @@ private fun SettingsRootHub(
         )
     }
 
-    SectionCard("Учёба") {
-        val alertText = if (s.reminderHour >= 0) " · карточки в ${s.reminderHour}:00" else ""
+    if (!BuildConfig.MASS) SectionCard("Учёба") {
         val lessonMin = repo.lessonAlertMin()
         val lessonText = if (lessonMin > 0) "Напоминания за $lessonMin мин" else "Без напоминаний о парах"
         SettingsHubRow(
             icon = R.drawable.ic_calendar,
             title = "Пары, расписание и тишина",
-            subtitle = lessonText + (if (repo.quietLessons()) " · Тихо на парах" else "") + alertText,
+            subtitle = lessonText + (if (repo.quietLessons()) " · Тихо на парах" else ""),
             onClick = { onNavigate(SettingsSubPage.STUDY) },
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -206,8 +226,8 @@ private fun SettingsRootHub(
     SectionCard("Данные и система") {
         SettingsHubRow(
             icon = R.drawable.ic_cloud,
-            title = "Синхронизация и резервная копия",
-            subtitle = if (repo.syncConfigured) "Облако подключено · ZIP-экспорт" else "Только на устройстве · ZIP-архив",
+            title = if (BuildConfig.MASS) "Резервная копия" else "Синхронизация и резервная копия",
+            subtitle = if (BuildConfig.MASS) "ZIP-архив записей и настроек" else if (repo.syncConfigured) "Облако подключено · ZIP-экспорт" else "Только на устройстве · ZIP-архив",
             statusOk = if (repo.syncConfigured) true else null,
             onClick = { onNavigate(SettingsSubPage.DATA) },
         )
@@ -277,6 +297,47 @@ private fun SettingsHubRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProfileSettingsPage(s: AppSettings, repo: SettingsRepo, onRunDiagnostic: () -> Unit) {
+    val gradeChoices = listOf(
+        5 to "5 кл", 6 to "6 кл", 7 to "7 кл", 8 to "8 кл",
+        9 to "9 кл", 10 to "10 кл", 11 to "11 кл", 12 to "Студент", 13 to "Для себя",
+    )
+    SectionCard("Класс или уровень") {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            gradeChoices.forEach { (g, label) ->
+                SelectChip(label, selected = s.learnerGrade == g) {
+                    repo.setLearnerGrade(g)
+                }
+            }
+        }
+    }
+    SectionCard("Цель занятий") {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LearnerGoal.entries.forEach { goal ->
+                SelectChip(goal.label, selected = s.learnerGoal == goal) {
+                    repo.setLearnerGoal(goal)
+                }
+            }
+        }
+    }
+    SectionCard("Мини-проверка знаний") {
+        Text(
+            "Обновит карту знаний за 3 минуты на основе твоих текущих ответов.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SoftButton("Пройти мини-проверку заново", Modifier.fillMaxWidth(), icon = R.drawable.ic_refresh, onClick = onRunDiagnostic)
+    }
+}
+
 @Composable
 private fun MentorSettingsPage(tablet: Boolean, s: AppSettings, repo: SettingsRepo) {
     val context = LocalContext.current
@@ -334,7 +395,7 @@ private fun MentorSettingsPage(tablet: Boolean, s: AppSettings, repo: SettingsRe
             AppSwitch(speak) { speak = it; repo.setSpeakHints(it) }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        FieldLabel("Тембр голоса")
+        FieldLabel("Тембр системного голоса")
         Segmented(
             listOf("female" to "Женский", "male" to "Мужской", "system" to "Авто"),
             s.ttsVoice,
@@ -350,22 +411,41 @@ private fun MentorSettingsPage(tablet: Boolean, s: AppSettings, repo: SettingsRe
             var neural by remember { mutableStateOf(speaker.neuralEnabled()) }
             var neuralVoice by remember { mutableStateOf(speaker.neuralVoice()) }
             val speechProblem by speaker.problem.collectAsStateWithLifecycle()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    FieldLabel("Нейронный голос Gemini", "Живая интонация; нужен ключ Gemini и интернет.")
+            if (!BuildConfig.MASS) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        FieldLabel("Fish Audio · s3-pro-free", "Текст для озвучки отправляется в Fish Audio. Без ключа используется системный голос.")
+                    }
+                    AppSwitch(neural) { neural = it; speaker.setNeural(it) }
                 }
-                AppSwitch(neural) { neural = it; speaker.setNeural(it) }
             }
-            if (neural) {
-                ApiKeyEditor(app.nastavnik.ai.AiProvider.GEMINI, onSaved = {})
+            if (!BuildConfig.MASS && neural) {
+                var key by remember { mutableStateOf(repo.fishKey()) }
+                AppTextField(
+                    value = key,
+                    onValueChange = {
+                        speaker.stop()
+                        key = it.trim()
+                        repo.setFishKey(key)
+                    },
+                    label = "Ваш API-ключ с сайта Fish Audio",
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                    ),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                )
                 speaker.neuralVoices.forEach { (id, label) ->
                     RadioRow(neuralVoice == id, label) {
                         neuralVoice = id
                         speaker.setNeuralVoice(id)
-                        speaker.speak("Привет! Я помогу разобраться с задачей.")
                     }
                 }
-                SoftButton("Остановить") { speaker.stop() }
+                if (key.isNotBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SoftButton("Послушать") { speaker.speak("Привет! Я помогу разобраться с задачей.") }
+                        SoftButton("Остановить") { speaker.stop() }
+                    }
+                }
                 speechProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             } else {
                 RadioRow(selectedVoice.isEmpty(), "Системный автоматически") {
@@ -379,40 +459,6 @@ private fun MentorSettingsPage(tablet: Boolean, s: AppSettings, repo: SettingsRe
                         speaker.speak("Привет! Давай разберёмся вместе.")
                     }
                 }
-            }
-        }
-    }
-
-    if (tablet) {
-        CollapsibleBlock("Плавающая кнопка поверх других приложений") {
-            SectionCard(null) {
-                var alpha by remember(s.bubbleAlpha) { mutableFloatStateOf(s.bubbleAlpha) }
-                FieldLabel("Непрозрачность кнопки: ${(alpha * 100).roundToInt()}%")
-                AppSlider(
-                    value = alpha,
-                    onValueChange = { alpha = it },
-                    onValueChangeFinished = { repo.setBubbleAlpha(alpha) },
-                    valueRange = SettingsRepo.MIN_ALPHA..SettingsRepo.MAX_ALPHA,
-                )
-                var size by remember(s.bubbleSizeDp) { mutableFloatStateOf(s.bubbleSizeDp.toFloat()) }
-                FieldLabel("Размер кнопки: ${size.roundToInt()} dp")
-                AppSlider(
-                    value = size,
-                    onValueChange = { size = it },
-                    onValueChangeFinished = { repo.setBubbleSize(size.roundToInt()) },
-                    valueRange = 40f..72f,
-                    steps = 7,
-                )
-                FieldLabel("Сторона экрана")
-                Segmented(listOf(BubbleSide.LEFT to "Слева", BubbleSide.RIGHT to "Справа"), s.bubbleSide) { repo.setBubbleSide(it) }
-                var fa by remember(s.noteFadeAlpha) { mutableFloatStateOf(s.noteFadeAlpha) }
-                FieldLabel("Прозрачность заметки у стилуса: ${(fa * 100).roundToInt()}%")
-                AppSlider(
-                    value = fa,
-                    onValueChange = { fa = it },
-                    onValueChangeFinished = { repo.setNoteFadeAlpha(fa) },
-                    valueRange = 0.15f..0.8f,
-                )
             }
         }
     }
@@ -437,16 +483,11 @@ private fun AiSettingsPage(s: AppSettings, repo: SettingsRepo) {
         }
     }
 
-    SectionCard("Модели") {
+    SectionCard("Модель") {
         FieldLabel("Модель наставника")
         ModelPicker(s.provider, ModelPresets.mentor(s.provider), s.model) {
             repo.setModel(it, s.provider)
             if (s.cleanModel == s.model) repo.setCleanModel(it, s.provider)
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        FieldLabel("Модель для чистовика")
-        ModelPicker(s.provider, ModelPresets.mentor(s.provider), s.cleanModel) {
-            repo.setCleanModel(it, s.provider)
         }
     }
 
@@ -460,22 +501,9 @@ private fun AiSettingsPage(s: AppSettings, repo: SettingsRepo) {
 
 @Composable
 private fun StudySettingsPage(tablet: Boolean, s: AppSettings, repo: SettingsRepo) {
-    val context = LocalContext.current
     DeviceSection(tablet, showRole = false)
     LanguageSection()
     TeacherPhotosSection()
-    if (tablet) {
-        SectionCard("Экспорт чистовика (PDF)") {
-            FieldLabel("Куда отправлять PDF")
-            val targets = remember { NoteApps.pdfTargets(context) }
-            RadioRow(s.sendTarget == SettingsRepo.TARGET_CHOOSER, "Каждый раз спрашивать") {
-                repo.setSendTarget(SettingsRepo.TARGET_CHOOSER)
-            }
-            targets.forEach { t ->
-                RadioRow(s.sendTarget == t.encode(), t.label) { repo.setSendTarget(t.encode()) }
-            }
-        }
-    }
 }
 
 @Composable
@@ -650,7 +678,7 @@ private fun DeviceRoleSection(tablet: Boolean) {
     SectionCard("Режим устройства") {
         FieldLabel(
             "Вид приложения",
-            if (tablet) "Планшет: тетради со стилусом, наставник и чистовики." else "Телефон: расписание, оценки и карточки.",
+            if (tablet) "Планшет: тетради со стилусом и наставник." else "Телефон: расписание, оценки и конспекты.",
         )
         Segmented(listOf("auto" to "Авто", "phone" to "Телефон", "tablet" to "Планшет"), role) {
             role = it
@@ -662,8 +690,8 @@ private fun DeviceRoleSection(tablet: Boolean) {
 @Composable
 private fun AboutSection(tablet: Boolean, onOnboarding: () -> Unit) {
     SectionCard("О приложении") {
-        if (tablet) LinkText("Пройти первую настройку заново", onClick = onOnboarding)
-        Text(
+        if (tablet || BuildConfig.MASS) LinkText("Пройти первую настройку заново", onClick = onOnboarding)
+        if (!BuildConfig.MASS) Text(
             "Приложение неофициальное и не связано с Университетом «Сириус».",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

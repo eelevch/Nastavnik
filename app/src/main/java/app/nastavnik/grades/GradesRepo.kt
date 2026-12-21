@@ -92,7 +92,9 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
         jar.saveFromResponse(url, cookieHeader.split(';').mapNotNull { part ->
             val kv = part.trim().split('=', limit = 2)
             if (kv.size != 2 || kv[0].isBlank()) null
-            else okhttp3.Cookie.Builder().name(kv[0].trim()).value(kv[1].trim()).domain("lks.siriusuniversity.ru").path("/").secure().expiresAt(far).build()
+            else runCatching {
+                okhttp3.Cookie.Builder().name(kv[0].trim()).value(kv[1].trim()).domain("lks.siriusuniversity.ru").path("/").secure().expiresAt(far).build()
+            }.getOrNull()
         })
         settings.setLksCookies(jar.serialize())
         _needLogin.value = false

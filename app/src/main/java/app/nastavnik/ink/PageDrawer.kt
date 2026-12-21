@@ -122,7 +122,11 @@ class PageDrawer {
         c.drawRect(0f, 0f, PAGE_W, pageHeight, paperPaint)
         if (background != null && !background.isRecycled) {
             bgRect.set(0f, 0f, PAGE_W, pageHeight)
-            c.drawBitmap(background, null, bgRect, bitmapPaint)
+            try {
+                c.drawBitmap(background, null, bgRect, bitmapPaint)
+            } catch (_: Throwable) {
+                // Подложка могла освободиться при смене страницы или нехватке памяти.
+            }
         }
         drawPaper(c, paper, pageHeight, visible)
         val hasExclude = exclude.isNotEmpty()
@@ -137,8 +141,10 @@ class PageDrawer {
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
 
     private fun layoutOf(t: TextBox): StaticLayout = layouts.getOrPut(t) {
-        val p = TextPaint(textPaint).apply { textSize = t.size; color = t.color }
-        StaticLayout.Builder.obtain(t.text, 0, t.text.length, p, t.width.toInt().coerceAtLeast(20))
+        val safeSize = t.size.takeIf { it.isFinite() && it > 1f } ?: 22f
+        val safeWidth = t.width.takeIf { it.isFinite() }?.toInt()?.coerceIn(20, 4096) ?: 200
+        val p = TextPaint(textPaint).apply { textSize = safeSize; color = t.color }
+        StaticLayout.Builder.obtain(t.text, 0, t.text.length, p, safeWidth)
             .setLineSpacing(0f, 1.15f)
             .build()
     }
@@ -261,19 +267,20 @@ class PageDrawer {
     }
 
     private fun drawPaper(c: Canvas, paper: Paper, h: Float, visible: RectF?) {
+        val safeH = h.takeIf { it.isFinite() && it > 0f } ?: A4_H
         val top = (visible?.top ?: 0f).coerceAtLeast(0f)
-        val bottom = (visible?.bottom ?: h).coerceAtMost(h)
+        val bottom = (visible?.bottom ?: safeH).coerceAtMost(safeH)
         val left = (visible?.left ?: 0f).coerceAtLeast(0f)
         val right = (visible?.right ?: PAGE_W).coerceAtMost(PAGE_W)
         if (top > bottom || left > right) return
         when (paper) {
             Paper.GRID -> {
-                val hCount = (h / CELL).toInt() + 2
+                val hCount = (safeH / CELL).toInt().coerceAtLeast(0) + 2
                 val vCount = (PAGE_W / CELL).toInt() + 2
                 val buf = ensurePaperBuf((hCount + vCount) * 4)
                 var idx = 0
                 var y = CELL
-                while (y < h) {
+                while (y < safeH && idx + 4 <= buf.size) {
                     if (y in top..bottom) {
                         buf[idx++] = left
                         buf[idx++] = y
@@ -283,7 +290,7 @@ class PageDrawer {
                     y += CELL
                 }
                 var x = CELL
-                while (x < PAGE_W) {
+                while (x < PAGE_W && idx + 4 <= buf.size) {
                     if (x in left..right) {
                         buf[idx++] = x
                         buf[idx++] = top
@@ -297,11 +304,11 @@ class PageDrawer {
                 c.drawLine(PAGE_W - CELL * 2, top, PAGE_W - CELL * 2, bottom, marginPaint)
             }
             Paper.LINED -> {
-                val hCount = ((h - LINE_TOP) / LINE_STEP).toInt().coerceAtLeast(0) + 2
+                val hCount = ((safeH - LINE_TOP) / LINE_STEP).toInt().coerceAtLeast(0) + 2
                 val buf = ensurePaperBuf(hCount * 4)
                 var idx = 0
                 var y = LINE_TOP
-                while (y < h - CELL) {
+                while (y < safeH - CELL && idx + 4 <= buf.size) {
                     if (y in top..bottom) {
                         buf[idx++] = left
                         buf[idx++] = y
@@ -321,9 +328,9 @@ class PageDrawer {
                 val firstY = ((kotlin.math.ceil((top / CELL).toDouble()).toInt()).coerceAtLeast(1)) * CELL
                 val firstX = ((kotlin.math.ceil((left / CELL).toDouble()).toInt()).coerceAtLeast(1)) * CELL
                 var y = firstY
-                while (y < h && y <= bottom) {
+                while (y < safeH && y <= bottom) {
                     var x = firstX
-                    while (x < PAGE_W && x <= right) {
+                    while (x < PAGE_W && x <= right && idx + 2 <= buf.size) {
                         buf[idx++] = x
                         buf[idx++] = y
                         x += CELL
@@ -465,9 +472,11 @@ object PageRenderer {
         widthPx: Int,
         config: Bitmap.Config = Bitmap.Config.ARGB_8888,
     ): Bitmap {
-        val k = widthPx / PAGE_W
-        val h = (page.height * k).toInt().coerceAtLeast(1)
-        val bmp = Bitmap.createBitmap(widthPx, h, config)
+        val safeW = widthPx.coerceIn(1, 4096)
+        val safePageH = page.height.takeIf { it.isFinite() && it > 1f } ?: A4_H
+        val k = safeW / PAGE_W
+        val h = (safePageH * k).toInt().coerceIn(1, 6000)
+        val bmp = Bitmap.createBitmap(safeW, h, config)
         val c = Canvas(bmp)
         c.scale(k, k)
         drawer.drawPage(c, page, background)
@@ -475,6 +484,8 @@ object PageRenderer {
     }
 
     /** Ширина, при которой страница занимает не больше [maxPixels]. */
-    fun widthFor(page: InkPage, maxPixels: Int): Int =
-        kotlin.math.sqrt(maxPixels * PAGE_W / page.height).toInt().coerceIn(200, 2000)
+    fun widthFor(page: InkPage, maxPixels: Int): Int {
+        val safePageH = page.height.takeIf { it.isFinite() && it > 1f } ?: A4_H
+        return kotlin.math.sqrt(maxPixels * PAGE_W / safePageH).toInt().coerceIn(200, 2000)
+    }
 }

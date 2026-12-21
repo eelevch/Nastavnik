@@ -90,9 +90,12 @@ class OpenAiClient(
             val req = b.get().build()
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) throw HttpCalls.errorFromResponse(resp, provider)
-                val obj = HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val obj = runCatching { HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject }.getOrNull()
+                    ?: throw AiErrors.badResponse()
                 (obj["data"] as? JsonArray).orEmpty().mapNotNull { HttpCalls.str(it as? JsonObject, "id") }.sorted()
             }
+        } catch (e: AiException) {
+            throw e
         } catch (e: IOException) {
             throw AiErrors.fromIo(e)
         } catch (e: IllegalArgumentException) {
@@ -100,9 +103,9 @@ class OpenAiClient(
         }
     }
 
-    /** Официальным OpenAI и OpenRouter ключ нужен всегда; своему прокси — как настроен. */
+    /** Публичным облачным сервисам ключ нужен всегда; своему локальному прокси — как настроен. */
     private val keyRequired: Boolean
-        get() = "api.openai.com" in base || "openrouter.ai" in base
+        get() = requiresApiKey(base)
 
     private fun validate(apiKey: String, request: ChatRequest) {
         if (apiKey.isBlank() && keyRequired) throw AiErrors.noKey(provider)
@@ -112,11 +115,12 @@ class OpenAiClient(
     private fun post(apiKey: String, request: ChatRequest, stream: Boolean): Request {
         val url = "$base/chat/completions"
         val builder = try {
-            Request.Builder().url(url)
+            Request.Builder().url(url).apply {
+                if (apiKey.isNotBlank()) header("authorization", "Bearer $apiKey")
+            }
         } catch (e: IllegalArgumentException) {
-            throw AiErrors.badBaseUrl(base)
+            throw AiErrors.badRequest("Некорректный адрес сервиса или символы в ключе API.")
         }
-        if (apiKey.isNotBlank()) builder.header("authorization", "Bearer $apiKey")
         return builder
             .header("content-type", "application/json")
             // OpenRouter показывает эти заголовки в статистике; другим сервисам они не мешают.
@@ -126,6 +130,16 @@ class OpenAiClient(
     }
 
     companion object {
+        fun requiresApiKey(baseUrl: String): Boolean {
+            val b = baseUrl.lowercase()
+            return "api.openai.com" in b ||
+                "openrouter.ai" in b ||
+                "llm.api.cloud.yandex.net" in b ||
+                "proxyapi.ru" in b ||
+                "aitunnel.ru" in b ||
+                "vsegpt.ru" in b
+        }
+
         /** Убираем хвост «/chat/completions» и лишний «/», если адрес вставили целиком. */
         fun normalizeBaseUrl(url: String): String = url.trim()
             .removeSuffix("/")

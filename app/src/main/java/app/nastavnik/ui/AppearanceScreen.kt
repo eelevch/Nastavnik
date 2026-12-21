@@ -127,6 +127,30 @@ fun AppearanceScreen(onBack: () -> Unit, initialMascotDemoMode: String? = null) 
             initialDemoModeName = initialMascotDemoMode,
         )
 
+        SectionCard("Иконка приложения") {
+            var selectedIcon by remember { mutableStateOf(AppIconManager.current(context)) }
+            var iconNotice by remember { mutableStateOf<String?>(null) }
+            FieldLabel(
+                "Значок на рабочем столе",
+                "Выбери стиль логотипа (Перо, Перо и книга или Акцент) и цвет: фирменный синий или белый.",
+            )
+            AppIconPickerGrid(
+                selected = selectedIcon,
+                onSelect = { next ->
+                    selectedIcon = next
+                    val ok = AppIconManager.apply(context, next)
+                    iconNotice = if (ok) {
+                        "Установлена иконка «${next.fullTitle}». Лаунчер обновит её за пару секунд."
+                    } else {
+                        "Не удалось сменить иконку на этом устройстве."
+                    }
+                },
+            )
+            iconNotice?.let { msg ->
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = Brand.Accent)
+            }
+        }
+
         SectionCard("Режим") {
             Segmented(ThemeMode.entries.map { it to it.label }, mode) { repo.setThemeMode(it.name); refresh() }
             Text(
@@ -210,64 +234,34 @@ fun TabBarSettingsCard(
     repo: SettingsRepo,
     onChanged: () -> Unit = {},
 ) {
-    SectionCard("Панель вкладок (вылазка с края)") {
+    SectionCard("Панель вкладок") {
         val current = if (tablet) TabBarPosition.forTablet(s.tabletTabBar) else TabBarPosition.forPhone(s.phoneTabBar)
-        if (tablet) {
-            FieldLabel(
-                "Стиль и сторона на планшете",
-                "Капсула снизу или вылазка по краям на любой высоте: зажми и проведи или дважды нажми на край (убирается так же двумя нажатиями).",
+        val applyPosition: (TabBarPosition) -> Unit = { pos ->
+            if (tablet) repo.setTabletTabBar(pos) else repo.setPhoneTabBar(pos)
+            onChanged()
+        }
+        FieldLabel(
+            if (tablet) "Стиль и расположение на планшете" else "Стиль и расположение на телефоне",
+            "Обычная панель снизу, плавающая капсула или боковая вылазка с края экрана (зажми край или нажми дважды).",
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Segmented(
+                listOf(
+                    TabBarPosition.BOTTOM to "Обычная снизу",
+                    TabBarPosition.BOTTOM_CAPSULE to "Капсула снизу",
+                ),
+                current,
+                onSelect = applyPosition,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Segmented(
-                    listOf(
-                        TabBarPosition.BOTTOM_CAPSULE to "Капсула снизу",
-                        TabBarPosition.BOTTOM to "Обычная",
-                    ),
-                    current,
-                ) {
-                    repo.setTabletTabBar(it)
-                    onChanged()
-                }
-                Segmented(
-                    listOf(
-                        TabBarPosition.LEFT to "Слева",
-                        TabBarPosition.RIGHT to "Справа",
-                        TabBarPosition.BOTH to "С двух сторон",
-                    ),
-                    current,
-                ) {
-                    repo.setTabletTabBar(it)
-                    onChanged()
-                }
-            }
-        } else {
-            FieldLabel(
-                "Стиль и сторона на телефоне",
-                "Зажми край на любой высоте (отпускание скроет) или дважды нажми на край, чтобы закрепить вылазку (убирается тоже двумя нажатиями).",
+            Segmented(
+                listOf(
+                    TabBarPosition.LEFT to "Слева",
+                    TabBarPosition.RIGHT to "Справа",
+                    TabBarPosition.BOTH to "С двух сторон",
+                ),
+                current,
+                onSelect = applyPosition,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Segmented(
-                    listOf(
-                        TabBarPosition.BOTTOM to "Обычная",
-                        TabBarPosition.BOTTOM_CAPSULE to "Капсула снизу",
-                    ),
-                    current,
-                ) {
-                    repo.setPhoneTabBar(it)
-                    onChanged()
-                }
-                Segmented(
-                    listOf(
-                        TabBarPosition.LEFT to "Слева",
-                        TabBarPosition.RIGHT to "Справа",
-                        TabBarPosition.BOTH to "С двух сторон",
-                    ),
-                    current,
-                ) {
-                    repo.setPhoneTabBar(it)
-                    onChanged()
-                }
-            }
         }
         if (current.isSide()) {
             FieldLabel(
@@ -282,6 +276,21 @@ fun TabBarSettingsCard(
                 s.sideCapsuleShowLabels,
             ) {
                 repo.setSideCapsuleShowLabels(it)
+                onChanged()
+            }
+        } else {
+            FieldLabel(
+                "Вид нижней панели",
+                "В режиме «Без подписей» названия вкладок скрываются, а значки становятся крупнее и располагаются ниже.",
+            )
+            Segmented(
+                listOf(
+                    true to "С подписями",
+                    false to "Без подписей",
+                ),
+                s.bottomTabShowLabels,
+            ) {
+                repo.setBottomTabShowLabels(it)
                 onChanged()
             }
         }
@@ -450,6 +459,8 @@ private enum class MascotDemoMode(val label: String) {
     WRITING("Пишет"),
     LISTENING("Слушает"),
     SPEAKING("Говорит"),
+    SUCCESS("Успех"),
+    ALERT("Ошибка"),
 }
 
 /** Интерактивная витрина живой сферы наставника, её цвета и стиля зрения на странице. */
@@ -548,6 +559,8 @@ fun MascotStyleCard(
                         thinking = demoMode == MascotDemoMode.THINKING || demoMode == MascotDemoMode.READING,
                         speaking = demoMode == MascotDemoMode.SPEAKING,
                         listening = demoMode == MascotDemoMode.LISTENING,
+                        happy = demoMode == MascotDemoMode.SUCCESS,
+                        alert = demoMode == MascotDemoMode.ALERT,
                         voiceLevel = simulatedVoice,
                         sizeDp = if (isSpatialDemo) 82.dp else 92.dp,
                         colorOverride = current,
@@ -677,27 +690,39 @@ fun MascotStyleCard(
         }
 
         FieldLabel(
-            "Цвет сферы наставника",
-            "Применяется в тетради, на главном экране и на плавающей кнопке.",
+            "Свой спрайт и эмоции наставника",
+            "Можно оставить 3D-сферу или загрузить свои картинки для каждой эмоции (поддерживаются PNG с прозрачностью).",
+        )
+        CustomMascotEditorContent(
+            repo = repo,
+            onChanged = onChanged,
+            showPreviewStage = false,
         )
 
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            MascotColor.entries.forEach { preset ->
-                MascotColorSwatch(
-                    preset = preset,
-                    selected = preset == current,
-                    themeAccentArgb = Brand.Accent.toArgb(),
-                    onClick = {
-                        repo.setMascotColor(preset)
-                        onChanged()
-                    },
-                )
+        if (!s.customMascotEnabled) {
+            FieldLabel(
+                "Цвет сферы наставника",
+                "Применяется в тетради и на главном экране.",
+            )
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MascotColor.entries.forEach { preset ->
+                    MascotColorSwatch(
+                        preset = preset,
+                        selected = preset == current,
+                        themeAccentArgb = Brand.Accent.toArgb(),
+                        onClick = {
+                            repo.setMascotColor(preset)
+                            onChanged()
+                        },
+                    )
+                }
             }
         }
 

@@ -1,5 +1,7 @@
 package app.nastavnik.overlay
 
+import app.nastavnik.BuildConfig
+
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
@@ -450,7 +452,7 @@ class AnswerOverlay(baseContext: Context, private val wm: WindowManager, private
                     alpha = 0.35f
                 }
             }
-            header.addView(card, LinearLayout.LayoutParams(dp(32f), dp(32f)))
+            if (!BuildConfig.MASS) header.addView(card, LinearLayout.LayoutParams(dp(32f), dp(32f)))
             header.addView(speak, LinearLayout.LayoutParams(dp(32f), dp(32f)))
             notHere.apply {
                 text = "Не здесь"
@@ -527,6 +529,7 @@ class AnswerOverlay(baseContext: Context, private val wm: WindowManager, private
             @JavascriptInterface
             fun onReady() {
                 root.post {
+                    if (removed) return@post
                     ready = true
                     pendingText?.let { push(it, pendingStreaming) }
                 }
@@ -535,6 +538,7 @@ class AnswerOverlay(baseContext: Context, private val wm: WindowManager, private
             @JavascriptInterface
             fun onHeight(cssPx: Float) {
                 root.post {
+                    if (removed) return@post
                     webH = (cssPx * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(dp(20f))
                     relayout()
                 }
@@ -794,10 +798,15 @@ class AnswerOverlay(baseContext: Context, private val wm: WindowManager, private
             }
         }
 
+        private var removed = false
+
         fun remove() {
+            if (removed) return
+            removed = true
             main.removeCallbacks(unfade)
             if (root.isAttachedToWindow) runCatching { wm.removeView(root) }
-            web.destroy()
+            runCatching { web.removeJavascriptInterface("N") }
+            runCatching { web.destroy() }
         }
     }
 

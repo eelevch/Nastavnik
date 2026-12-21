@@ -75,6 +75,8 @@ class GeminiClient(
                     else -> KeyCheck.Failed(HttpCalls.errorFromResponse(resp, provider).userMessage)
                 }
             }
+        } catch (e: AiException) {
+            KeyCheck.Failed(e.userMessage)
         } catch (e: IOException) {
             KeyCheck.Failed(AiErrors.fromIo(e).userMessage)
         }
@@ -86,7 +88,8 @@ class GeminiClient(
         try {
             http.newCall(get(apiKey, "$baseUrl/models?pageSize=1000")).execute().use { resp ->
                 if (!resp.isSuccessful) throw HttpCalls.errorFromResponse(resp, provider)
-                val obj = HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val obj = runCatching { HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject }.getOrNull()
+                    ?: throw AiErrors.badResponse()
                 (obj["models"] as? JsonArray).orEmpty().mapNotNull { el ->
                     val m = el as? JsonObject ?: return@mapNotNull null
                     val methods = (m["supportedGenerationMethods"] as? JsonArray).orEmpty().map { (it as? JsonPrimitive)?.content }
@@ -94,6 +97,8 @@ class GeminiClient(
                     HttpCalls.str(m, "name")?.removePrefix("models/")
                 }.filter { "gemini" in it && "embedding" !in it && "tts" !in it && "image" !in it }
             }
+        } catch (e: AiException) {
+            throw e
         } catch (e: IOException) {
             throw AiErrors.fromIo(e)
         }
@@ -106,14 +111,22 @@ class GeminiClient(
 
     private fun model(id: String) = id.trim().removePrefix("models/")
 
-    private fun get(apiKey: String, url: String) = Request.Builder().url(url).header("x-goog-api-key", apiKey).get().build()
+    private fun get(apiKey: String, url: String): Request = try {
+        Request.Builder().url(url).header("x-goog-api-key", apiKey).get().build()
+    } catch (_: IllegalArgumentException) {
+        throw AiErrors.badRequest("Некорректное название модели или символы в ключе Gemini.")
+    }
 
-    private fun post(apiKey: String, url: String, request: ChatRequest) = Request.Builder()
-        .url(url)
-        .header("x-goog-api-key", apiKey)
-        .header("content-type", "application/json")
-        .post(buildBody(request).toString().toRequestBody(HttpCalls.JSON_MEDIA))
-        .build()
+    private fun post(apiKey: String, url: String, request: ChatRequest): Request = try {
+        Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", apiKey)
+            .header("content-type", "application/json")
+            .post(buildBody(request).toString().toRequestBody(HttpCalls.JSON_MEDIA))
+            .build()
+    } catch (_: IllegalArgumentException) {
+        throw AiErrors.badRequest("Некорректное название модели или символы в ключе Gemini.")
+    }
 
     internal data class Chunk(val text: String, val stop: String?, val thinking: Boolean)
 

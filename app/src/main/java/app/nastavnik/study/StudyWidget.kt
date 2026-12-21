@@ -13,19 +13,17 @@ import app.nastavnik.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Виджет на главном экране: сколько карточек ждёт, серия дней и ближайший экзамен;
- * кнопки «Повторить», «Тетрадь» и «Наставник». Обновляется раз в час и после каждого повторения.
+ * Виджет на главном экране: ближайший экзамен и быстрые переходы в «Расписание» и «Конспекты».
  */
 class StudyWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val pending = goAsync()
         scope.launch {
             try {
-                render(context, manager, ids)
+                runCatching { render(context.applicationContext, manager, ids) }
             } finally {
                 pending.finish()
             }
@@ -33,7 +31,9 @@ class StudyWidget : AppWidgetProvider() {
     }
 
     companion object {
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val scope = CoroutineScope(
+            SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> },
+        )
 
         /** Перерисовать все виджеты (после повторения, нового экзамена, запуска приложения). */
         fun refresh(context: Context) {
@@ -46,24 +46,22 @@ class StudyWidget : AppWidgetProvider() {
         private suspend fun render(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val app = context.app
             val now = System.currentTimeMillis()
-            val due = app.db.cards().observeDueCount(now).first()
             val exam = app.study.nextExam(now)
 
             val views = RemoteViews(context.packageName, R.layout.widget_study)
-            views.setTextViewText(
-                R.id.widget_due,
-                if (due > 0) "$due ${ruPlural(due, "карточка ждёт", "карточки ждут", "карточек ждут")}" else "На сегодня всё повторено",
-            )
-            views.setTextViewText(
-                R.id.widget_exam,
-                exam?.let {
-                    val left = ExamPlan.daysLeft(it.at, now)
-                    if (left == 0) "Сегодня экзамен: ${it.subject}" else "${it.subject}: экзамен через $left ${ruPlural(left, "день", "дня", "дней")}"
-                } ?: "Застрял — нажми «Наставник», подскажу прямо на записях.",
-            )
-            views.setOnClickPendingIntent(R.id.widget_review, open(context, MainActivity.SCREEN_REVIEW, 1))
+            val title = exam?.let {
+                val left = ExamPlan.daysLeft(it.at, now)
+                if (left == 0) "Сегодня: ${it.subject}" else "${it.subject} · через $left ${ruPlural(left, "день", "дня", "дней")}"
+            } ?: "Конспекты и расписание"
+            val subtitle = if (exam != null) {
+                "Открой конспекты или проверь расписание пар."
+            } else {
+                "Открой тетрадь — наставник поможет с решением."
+            }
+            views.setTextViewText(R.id.widget_due, title)
+            views.setTextViewText(R.id.widget_exam, subtitle)
+            views.setOnClickPendingIntent(R.id.widget_review, open(context, MainActivity.SCREEN_SCHEDULE, 1))
             views.setOnClickPendingIntent(R.id.widget_notebook, open(context, MainActivity.SCREEN_NOTEBOOKS, 2))
-            views.setOnClickPendingIntent(R.id.widget_mentor, open(context, MainActivity.ACTION_START_MENTOR, 3))
             views.setOnClickPendingIntent(R.id.widget_root, open(context, MainActivity.SCREEN_HOME, 4))
             manager.updateAppWidget(ids, views)
         }

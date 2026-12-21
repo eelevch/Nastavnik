@@ -133,6 +133,18 @@ class InkPage(
         strokes.clear(); strokes.addAll(newStrokes)
         texts.clear(); texts.addAll(newTexts)
     }
+
+    /** Потокобезопасная копия страницы (для сохранения на IO и фонового рендера без ConcurrentModificationException). */
+    fun snapshot(): InkPage = InkPage(
+        id = id,
+        paper = paper,
+        background = background,
+        height = height,
+        strokes = ArrayList(strokes),
+        texts = ArrayList(texts),
+    ).also { copy ->
+        copy.version = version
+    }
 }
 
 const val PAGE_W = 1000f
@@ -501,17 +513,21 @@ object InkFormat {
         val id = i.readLong()
         val paper = runCatching { Paper.valueOf(i.readUTF()) }.getOrDefault(Paper.GRID)
         val bg = i.readUTF().ifEmpty { null }
-        val height = i.readFloat()
+        val rawHeight = i.readFloat()
+        val height = if (rawHeight.isFinite() && rawHeight in 100f..100_000f) rawHeight else A4_H
         val count = i.readInt()
-        val strokes = ArrayList<Stroke>(count)
+        require(count in 0..50_000) { "некорректное число штрихов: $count" }
+        val strokes = ArrayList<Stroke>(count.coerceAtMost(4096))
         val byteBuf = ByteArray(8192)
         val floatBuf = java.nio.ByteBuffer.wrap(byteBuf).asFloatBuffer()
         val chunkFloats = byteBuf.size / 4
         repeat(count) {
             val tool = Tool.entries.getOrElse(i.readUnsignedByte()) { Tool.PEN }
             val color = i.readInt()
-            val width = i.readFloat()
+            val rawWidth = i.readFloat()
+            val width = if (rawWidth.isFinite() && rawWidth in 0.2f..200f) rawWidth else 3.2f
             val n = i.readInt()
+            require(n in 0..200_000) { "некорректное число точек: $n" }
             val totalFloats = n * 3
             val pts = FloatArray(totalFloats)
             var off = 0
@@ -526,8 +542,13 @@ object InkFormat {
         }
         val texts = ArrayList<TextBox>()
         if (magic == MAGIC2) {
-            repeat(i.readInt()) {
-                val x = i.readFloat(); val y = i.readFloat(); val w = i.readFloat(); val size = i.readFloat()
+            val tCount = i.readInt()
+            require(tCount in 0..5_000) { "некорректное число текстов: $tCount" }
+            repeat(tCount) {
+                val x = i.readFloat().let { if (it.isFinite()) it else 0f }
+                val y = i.readFloat().let { if (it.isFinite()) it else 0f }
+                val w = i.readFloat().let { if (it.isFinite() && it > 10f) it else 200f }
+                val size = i.readFloat().let { if (it.isFinite() && it > 2f) it else 22f }
                 val color = i.readInt()
                 texts += TextBox(x, y, w, i.readUTF(), size, color)
             }

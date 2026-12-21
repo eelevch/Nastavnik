@@ -1,5 +1,6 @@
 package app.nastavnik.ui
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -74,6 +75,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -110,7 +113,7 @@ enum class TabletTab(val title: String, val icon: Int) {
     HOME("Главная", R.drawable.ic_home),
     SCHEDULE("Расписание", R.drawable.ic_calendar),
     GRADES("Оценки", R.drawable.ic_chart),
-    STUDY("Учёба", R.drawable.ic_cards),
+    SETTINGS("Настройки", R.drawable.ic_tune),
 }
 
 data class CapsuleTabItem(
@@ -123,7 +126,7 @@ data class CapsuleTabItem(
 private val BezelObsidian = Color(0xFF0E1117)
 
 /**
- * Планшетная оболочка: полноширинный экран и вылазка вкладок с края при нажатии (слева или справа).
+ * Планшетная оболочка: нижняя панель вкладок (как на телефоне) с возможностью выбора капсулы снизу или боковой вылазки.
  */
 @Composable
 fun TabletShell(
@@ -132,11 +135,21 @@ fun TabletShell(
     tabBarPosition: TabBarPosition,
     sideCapsuleBias: Float = 0.55f,
     showSideCapsuleLabels: Boolean = true,
+    showBottomTabLabels: Boolean = true,
     resumeTick: Int,
     go: (String) -> Unit,
     openNotebook: (Long) -> Unit,
+    onRunDiagnostic: () -> Unit = {},
 ) {
-    val side = TabBarPosition.forTablet(tabBarPosition.id)
+    val context = LocalContext.current
+    val isLowRam = remember(context) {
+        (context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice == true
+    }
+    val pos = TabBarPosition.forTablet(tabBarPosition.id)
+    val useRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isLowRam && pos == TabBarPosition.BOTTOM
+    val contentLayer = rememberGraphicsLayer()
+    var rootHeightPx by remember { mutableIntStateOf(0) }
+
     val railItems = TabletTab.entries.map { entry ->
         CapsuleTabItem(
             title = entry.title,
@@ -145,11 +158,31 @@ fun TabletShell(
             onClick = { onTab(entry) },
         )
     }
-    val bottomInset = if (side.isSide()) 24.dp else 88.dp
+    val bottomInset = when (pos) {
+        TabBarPosition.BOTTOM -> if (showBottomTabLabels) 96.dp else 80.dp
+        TabBarPosition.BOTTOM_CAPSULE -> if (showBottomTabLabels) 88.dp else 76.dp
+        TabBarPosition.LEFT, TabBarPosition.RIGHT, TabBarPosition.BOTH -> 24.dp
+    }
 
     Box(Modifier.fillMaxSize().paperBackdrop()) {
         CompositionLocalProvider(LocalBottomBarInset provides bottomInset) {
-            Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { rootHeightPx = it.height }
+                    .then(
+                        if (useRealBlur) {
+                            Modifier.drawWithContent {
+                                contentLayer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(contentLayer)
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
                 AnimatedContent(
                     targetState = tab,
                     transitionSpec = {
@@ -169,28 +202,43 @@ fun TabletShell(
                         TabletTab.SCHEDULE -> ScheduleScreen(onBack = null)
                         TabletTab.GRADES -> GradesScreen(
                             onBack = null,
-                            onSettings = { go(MainActivity.SCREEN_SETTINGS) },
+                            onSettings = { onTab(TabletTab.SETTINGS) },
                             onLks = { go(MainActivity.SCREEN_LKS) },
                         )
-                        TabletTab.STUDY -> TabletStudyTab(resumeTick, go)
+                        TabletTab.SETTINGS -> SettingsScreen(
+                            onBack = null,
+                            onAppearance = { go(MainActivity.SCREEN_APPEARANCE) },
+                            onOnboarding = { go(MainActivity.SCREEN_ONBOARDING) },
+                            onLks = { go(MainActivity.SCREEN_LKS) },
+                            go = go,
+                            onRunDiagnostic = onRunDiagnostic,
+                        )
                     }
                 }
             }
         }
 
-        if (side.isSide()) {
-            EdgeBezelCapsule(
+        when (pos) {
+            TabBarPosition.BOTTOM -> TabRowBar(
+                items = TabletTab.entries.map { Triple(it.title, it.icon, it == tab) },
+                onClick = { onTab(TabletTab.entries[it]) },
+                showLabels = showBottomTabLabels,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                contentLayer = if (useRealBlur) contentLayer else null,
+                rootHeightPx = rootHeightPx,
+            )
+            TabBarPosition.BOTTOM_CAPSULE -> PhoneBottomCapsule(
                 items = railItems,
-                enableLeft = side.hasLeftEdge(),
-                enableRight = side.hasRightEdge(),
+                showLabels = showBottomTabLabels,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+            TabBarPosition.LEFT, TabBarPosition.RIGHT, TabBarPosition.BOTH -> EdgeBezelCapsule(
+                items = railItems,
+                enableLeft = pos.hasLeftEdge(),
+                enableRight = pos.hasRightEdge(),
                 showLabels = showSideCapsuleLabels,
                 verticalBias = sideCapsuleBias,
                 modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            PhoneBottomCapsule(
-                items = railItems,
-                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
     }
@@ -954,6 +1002,7 @@ private fun hitSlotIndex(pos: Float, slots: List<Pair<Float, Float>>): Int {
 @Composable
 fun PhoneBottomCapsule(
     items: List<CapsuleTabItem>,
+    showLabels: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -970,16 +1019,19 @@ fun PhoneBottomCapsule(
         }
     }
 
+    val innerHeight = if (showLabels) 40.dp else 44.dp
+
     CapsuleSurface(
         modifier = modifier
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .padding(horizontal = 20.dp)
+            .padding(top = if (showLabels) 10.dp else 4.dp, bottom = if (showLabels) 10.dp else 6.dp)
             .height(IntrinsicSize.Min),
     ) {
         Box(
             Modifier
                 .padding(6.dp)
-                .height(40.dp)
+                .height(innerHeight)
                 .pointerInput(items.size) {
                     val touchSlop = viewConfiguration.touchSlop
                     awaitEachGesture {
@@ -1024,15 +1076,17 @@ fun PhoneBottomCapsule(
                         label = "bottomCapsuleTint",
                     )
                     val iconScale by animateFloatAsState(
-                        targetValue = if (item.isSelected) 1.08f else 1f,
+                        targetValue = if (item.isSelected) (if (showLabels) 1.08f else 1.10f) else 1f,
                         animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
                         label = "bottomCapsuleIconScale",
                     )
 
-                    val sizeMod = if (item.isSelected) {
-                        Modifier.height(40.dp)
+                    val sizeMod = if (showLabels && item.isSelected) {
+                        Modifier.height(innerHeight)
+                    } else if (showLabels) {
+                        Modifier.size(width = 44.dp, height = innerHeight)
                     } else {
-                        Modifier.size(width = 44.dp, height = 40.dp)
+                        Modifier.size(width = 52.dp, height = innerHeight)
                     }
 
                     Row(
@@ -1048,7 +1102,7 @@ fun PhoneBottomCapsule(
                             .clickable(interactionSource = src, indication = ripple(bounded = true)) {
                                 selectIndex(idx)
                             }
-                            .then(if (item.isSelected) Modifier.padding(horizontal = 16.dp) else Modifier)
+                            .then(if (showLabels && item.isSelected) Modifier.padding(horizontal = 16.dp) else Modifier)
                             .semantics {
                                 contentDescription = item.title
                                 selected = item.isSelected
@@ -1061,10 +1115,10 @@ fun PhoneBottomCapsule(
                             contentDescription = null,
                             tint = tint,
                             modifier = Modifier
-                                .size(20.dp)
+                                .size(if (showLabels) 20.dp else 25.dp)
                                 .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
                         )
-                        if (item.isSelected) {
+                        if (showLabels && item.isSelected) {
                             Text(
                                 item.title,
                                 fontSize = 12.sp,
@@ -1078,34 +1132,5 @@ fun PhoneBottomCapsule(
                 }
             }
         }
-    }
-}
-
-/** Вкладка «Учёба» на планшете: карточки, прогресс, экзамены, чистовики и конспекты. */
-@Composable
-private fun TabletStudyTab(resumeTick: Int, go: (String) -> Unit) {
-    val context = LocalContext.current
-    val nowMs = remember(resumeTick) { System.currentTimeMillis() }
-    val due by remember(nowMs) { context.app.db.cards().observeDueCount(nowMs) }.collectAsStateWithLifecycle(initialValue = 0)
-    val total by remember { context.app.db.cards().observeCount() }.collectAsStateWithLifecycle(initialValue = 0)
-
-    ScreenScaffold(title = "Учёба", onBack = null) {
-        SectionCard("Карточки для повторения") {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    AnimatedCount(due)
-                    Text("на сегодня из $total", style = MaterialTheme.typography.bodyMedium, color = Brand.InkSoft)
-                }
-                InkButton(if (due > 0) "Повторить" else "Открыть", icon = R.drawable.ic_cards) {
-                    go(MainActivity.SCREEN_REVIEW)
-                }
-            }
-        }
-        SectionLabel("Разделы")
-        SectionsGrid(go = go, columns = 2, items = TABLET_SECTIONS)
     }
 }

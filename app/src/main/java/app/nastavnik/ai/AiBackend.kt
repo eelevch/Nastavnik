@@ -23,6 +23,13 @@ enum class AiProvider(
         "https://aistudio.google.com/apikey",
         "AIza…",
     ),
+    GIGACHAT(
+        "Сбер GigaChat (РФ без VPN, бесплатно по Сбер ID)",
+        "GigaChat",
+        "developers.sber.ru/studio",
+        "https://developers.sber.ru/studio/",
+        "Ключ авторизации (Base64)…",
+    ),
     OPENAI_COMPAT(
         "OpenAI-совместимый (OpenAI, OpenRouter, прокси вроде Claudex/CLIProxyAPI)",
         "OpenAI-совм.",
@@ -53,6 +60,7 @@ enum class AiProvider(
     fun coordMode(model: String): CoordMode = when (this) {
         ANTHROPIC -> CoordMode.PIXELS_XY
         GEMINI -> CoordMode.NORM_YX
+        GIGACHAT -> CoordMode.NORM_XY
         ANTHROPIC_COMPAT -> if (model.startsWith("claude")) CoordMode.PIXELS_XY else CoordMode.NORM_XY
         OPENAI_COMPAT -> if (model.startsWith("gemini")) CoordMode.NORM_YX else CoordMode.NORM_XY
     }
@@ -66,19 +74,30 @@ enum class AiProvider(
 data class ModelPreset(val id: String, val label: String, val hint: String)
 
 object ModelPresets {
+    private val luna = ModelPreset("gpt-6-luna", "GPT-6 Luna", "gpt-6-luna")
+    private val hydrogen = ModelPreset("gemini-4-hydrogen", "Gemini 4 Hydrogen", "gemini-4-hydrogen")
+
     fun mentor(provider: AiProvider): List<ModelPreset> = when (provider) {
         AiProvider.ANTHROPIC -> ClaudeModel.entries.map { ModelPreset(it.id, it.label, it.hint) }
         AiProvider.GEMINI -> listOf(
+            hydrogen,
             ModelPreset("gemini-flash-latest", "Gemini Flash (последняя)", "быстро и недорого, есть бесплатный лимит"),
             ModelPreset("gemini-pro-latest", "Gemini Pro (последняя)", "для сложных задач"),
             ModelPreset("gemini-flash-lite-latest", "Gemini Flash-Lite (последняя)", "самая дешёвая"),
         )
+        AiProvider.GIGACHAT -> listOf(
+            ModelPreset("GigaChat-2", "GigaChat 2 (базовая)", "Текст — экономно; фото автоматически уходят в GigaChat 2 Pro"),
+            ModelPreset("GigaChat-2-Pro", "GigaChat 2 Pro", "40 млн бесплатных токенов/год, понимает фото и формулы"),
+            ModelPreset("GigaChat-2-Max", "GigaChat 2 Max", "25 млн бесплатных токенов/год, для сложных задач"),
+        )
         AiProvider.OPENAI_COMPAT -> listOf(
+            luna, hydrogen,
             ModelPreset("gpt-5-mini", "GPT-5 mini", "OpenAI, быстро и недорого"),
             ModelPreset("gpt-5", "GPT-5", "OpenAI, для сложных задач"),
         )
         // Прокси сам решает, куда отправить модель; эти имена понимают Claudex и CLIProxyAPI.
         AiProvider.ANTHROPIC_COMPAT -> listOf(
+            luna, hydrogen,
             ModelPreset("claude-sonnet-4-5", "claude-sonnet-4-5", "частое имя модели в прокси"),
             ModelPreset("claude-opus-4-1", "claude-opus-4-1", "для сложных задач"),
             ModelPreset("gpt-5-codex", "gpt-5-codex", "если прокси работает через подписку Codex"),
@@ -87,7 +106,12 @@ object ModelPresets {
 
     fun defaultMentor(provider: AiProvider): String = mentor(provider).first().id
 
-    fun defaultClean(provider: AiProvider): String = defaultMentor(provider)
+    fun defaultClean(provider: AiProvider): String = when (provider) {
+        AiProvider.GEMINI -> "gemini-flash-latest"
+        AiProvider.OPENAI_COMPAT -> "gpt-5-mini"
+        AiProvider.ANTHROPIC_COMPAT -> "claude-sonnet-4-5"
+        else -> defaultMentor(provider)
+    }
 }
 
 /** Как передавать ключ Claude-совместимому прокси. */
@@ -102,11 +126,22 @@ enum class AuthMode(val label: String) {
     }
 }
 
-/** Готовые адреса OpenAI-совместимых сервисов. */
+/** Готовые адреса OpenAI-совместимых сервисов (включая работающие в РФ без VPN). */
 object OpenAiCompatPresets {
+    const val YANDEX = "https://llm.api.cloud.yandex.net/v1"
+    const val PROXYAPI = "https://api.proxyapi.ru/openai/v1"
+    const val AITUNNEL = "https://api.aitunnel.ru/v1"
+    const val VSEGPT = "https://api.vsegpt.ru/v1"
     const val OPENAI = "https://api.openai.com/v1"
     const val OPENROUTER = "https://openrouter.ai/api/v1"
-    val all = listOf("OpenAI" to OPENAI, "OpenRouter" to OPENROUTER)
+    val all = listOf(
+        "Yandex AI Studio (РФ)" to YANDEX,
+        "ProxyAPI (РФ без VPN)" to PROXYAPI,
+        "AITUNNEL (РФ без VPN)" to AITUNNEL,
+        "VseGPT (РФ без VPN)" to VSEGPT,
+        "OpenAI" to OPENAI,
+        "OpenRouter" to OPENROUTER,
+    )
 }
 
 /** Запрос, не зависящий от провайдера. */
@@ -142,7 +177,12 @@ interface AiBackend {
 }
 
 /** Итог обычного (не потокового) запроса. */
-data class Completion(val text: String, val stopReason: String?, val usage: Usage? = null)
+data class Completion(
+    val text: String,
+    val stopReason: String?,
+    val usage: Usage? = null,
+    val model: String? = null,
+)
 
 /** Результат проверки ключа в настройках. */
 sealed interface KeyCheck {

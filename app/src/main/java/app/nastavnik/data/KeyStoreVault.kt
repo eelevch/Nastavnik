@@ -6,6 +6,7 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import app.nastavnik.BuildConfig
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -17,11 +18,16 @@ import javax.crypto.spec.GCMParameterSpec
  * Заменяет устаревший EncryptedSharedPreferences: ключи защищены StrongBox (при наличии)
  * или TEE аппаратным модулем безопасности.
  */
-class KeyStoreVault(private val context: Context) {
+class KeyStoreVault(
+    private val context: Context,
+    private val allowPlaintextFallback: Boolean = !BuildConfig.MASS,
+) {
     private val prefs: SharedPreferences = context.getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE)
     private val fallbackPrefs: SharedPreferences = context.getSharedPreferences(FALLBACK_PREFS, Context.MODE_PRIVATE)
     private val memoryFallback = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { runCatching { load(null) } }
+    @Volatile var secureStorageOk: Boolean = true
+        private set
 
     @Synchronized
     private fun getOrCreateKey(): SecretKey? {
@@ -108,8 +114,10 @@ class KeyStoreVault(private val context: Context) {
             val dec = decrypt(encrypted)
             if (dec != null) return dec
         }
-        val fallback = fallbackPrefs.getString(key, null)
-        if (fallback != null) return fallback
+        if (allowPlaintextFallback) {
+            val fallback = fallbackPrefs.getString(key, null)
+            if (fallback != null) return fallback
+        }
         return memoryFallback[key] ?: defaultValue
     }
 
@@ -123,15 +131,21 @@ class KeyStoreVault(private val context: Context) {
             if (encrypted != null) {
                 prefs.edit().putString(key, encrypted).apply()
                 fallbackPrefs.edit().remove(key).apply()
-            } else {
+                secureStorageOk = true
+            } else if (allowPlaintextFallback) {
                 fallbackPrefs.edit().putString(key, value).apply()
+            } else {
+                // В массовой редакции ключи никогда не пишутся в открытый SharedPreferences:
+                // держим только в памяти до перезапуска и показываем предупреждение в настройках.
+                fallbackPrefs.edit().remove(key).apply()
+                secureStorageOk = false
             }
             memoryFallback[key] = value
         }
     }
 
     fun contains(key: String): Boolean =
-        prefs.contains(key) || fallbackPrefs.contains(key) || memoryFallback.containsKey(key)
+        prefs.contains(key) || (allowPlaintextFallback && fallbackPrefs.contains(key)) || memoryFallback.containsKey(key)
 
     fun remove(key: String) {
         prefs.edit().remove(key).apply()

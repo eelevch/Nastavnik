@@ -261,7 +261,7 @@ class BubbleBar(baseContext: Context, private val wm: WindowManager) {
 @SuppressLint("ClickableViewAccessibility")
 class AskBar(baseContext: Context, private val wm: WindowManager, private val callbacks: Callbacks) {
     interface Callbacks {
-        fun onSend(text: String)
+        fun onSend(text: String, noScreenshot: Boolean = false)
         fun onMic()
     }
 
@@ -271,7 +271,10 @@ class AskBar(baseContext: Context, private val wm: WindowManager, private val ca
     private var params: WindowManager.LayoutParams? = null
     private var input: EditText? = null
     private var mic: ImageView? = null
+    private var shotBtn: ImageView? = null
     private var draft = ""
+    var noScreenshot: Boolean = false
+        private set
 
     val isShowing: Boolean get() = root != null
 
@@ -292,7 +295,7 @@ class AskBar(baseContext: Context, private val wm: WindowManager, private val ca
             elevation = dp(10f).toFloat()
         }
         val et = EditText(ctx).apply {
-            hint = "Спроси наставника…"
+            hint = if (noScreenshot) "Обычный чат (без скриншота)…" else "Спроси наставника…"
             setText(draft)
             setSelection(draft.length)
             background = null
@@ -315,6 +318,27 @@ class AskBar(baseContext: Context, private val wm: WindowManager, private val ca
             }
         }
         row.addView(et, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        fun styleShotButton(btn: ImageView) {
+            btn.setImageResource(if (noScreenshot) R.drawable.ic_image_off else R.drawable.ic_image)
+            btn.imageTintList = ColorStateList.valueOf(if (noScreenshot) 0xFF2563EB.toInt() else 0xFF5E5D66.toInt())
+            btn.background = if (noScreenshot) {
+                GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0x1F2563EB)
+                }
+            } else null
+            btn.contentDescription = if (noScreenshot) "Режим без скриншота включён" else "Отключить скриншот (обычный чат)"
+        }
+        val shotToggle = ImageView(ctx).apply {
+            setPadding(dp(9f), dp(9f), dp(9f), dp(9f))
+            styleShotButton(this)
+            setOnClickListener {
+                noScreenshot = !noScreenshot
+                styleShotButton(this)
+                et.hint = if (noScreenshot) "Обычный чат (без скриншота)…" else "Спроси наставника…"
+            }
+        }
+        row.addView(shotToggle, LinearLayout.LayoutParams(dp(40f), dp(40f)))
         val micView = ImageView(ctx).apply {
             setImageResource(R.drawable.ic_mic)
             imageTintList = ColorStateList.valueOf(0xFF5E5D66.toInt())
@@ -354,6 +378,7 @@ class AskBar(baseContext: Context, private val wm: WindowManager, private val ca
             params = p
             input = et
             mic = micView
+            shotBtn = shotToggle
             et.post {
                 et.requestFocus()
                 imm.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT)
@@ -368,7 +393,7 @@ class AskBar(baseContext: Context, private val wm: WindowManager, private val ca
         draft = ""
         input?.setText("")
         dismiss()
-        callbacks.onSend(text)
+        callbacks.onSend(text, noScreenshot)
     }
 
     fun setText(text: String) {
@@ -401,5 +426,6 @@ class AskBar(baseContext: Context, private val wm: WindowManager, private val ca
         params = null
         input = null
         mic = null
+        shotBtn = null
     }
 }

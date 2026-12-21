@@ -18,12 +18,8 @@ class ToggleActivity : ComponentActivity() {
         super.onResume()
         if (done) return
         done = true
-        when {
-            // Без разрешения «поверх окон» кнопку не показать — открываем приложение, там объяснят.
-            !Permissions.overlay(this) -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            BubbleService.running -> BubbleService.stop(this)
-            else -> BubbleService.start(this)
-        }
+        if (BubbleService.running) BubbleService.stop(this)
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)

@@ -82,6 +82,14 @@ import java.util.TimeZone
 
 enum class TrainTab { VARIANT, QUIZ, EXAMS }
 
+/** Самостоятельный экран «Экзамены» без раздела «Тренировка». */
+@Composable
+fun ExamsScreen(onBack: () -> Unit) {
+    ScreenScaffold(title = "Экзамены", onBack = onBack) {
+        ExamsTab(onPrepare = null)
+    }
+}
+
 /**
  * Тренировка: вариант контрольной (решать в тетради — наставник знает ответы), мини-тест
  * с разбором и экзамены, к которым подстраивается повторение карточек.
@@ -543,7 +551,7 @@ private fun QuizOption(text: String, i: Int, picked: Int?, correct: Int, onClick
 /** Экзамены: ближайшие сверху, сколько дней осталось, «Готовиться» — вариант по предмету. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExamsTab(onPrepare: (String) -> Unit) {
+private fun ExamsTab(onPrepare: ((String) -> Unit)?) {
     val context = LocalContext.current
     val study = context.app.study
     var exams by remember { mutableStateOf(study.exams()) }
@@ -621,7 +629,9 @@ private fun ExamsTab(onPrepare: (String) -> Unit) {
                 Text(e.subject, style = MaterialTheme.typography.titleMedium, maxLines = 2)
                 Text(if (days == 0) "Сегодня. Удачи!" else fmt.format(Date(e.at)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            ChipButton("Готовиться") { onPrepare(e.subject) }
+            if (onPrepare != null) {
+                ChipButton("Готовиться") { onPrepare(e.subject) }
+            }
             Box(
                 Modifier
                     .size(36.dp)

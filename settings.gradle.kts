@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 rootProject.name = "Nastavnik"
 include(":app")
 include(":core")
+include(":gateway")

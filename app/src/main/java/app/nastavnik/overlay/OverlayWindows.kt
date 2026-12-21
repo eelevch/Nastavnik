@@ -66,8 +66,16 @@ object OverlayWindows {
     @Suppress("DEPRECATION")
     fun screenSize(context: Context): Point {
         val m = DisplayMetrics()
-        context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(m)
-        return Point(m.widthPixels, m.heightPixels)
+        val dm = context.getSystemService(DisplayManager::class.java)
+        val display = dm?.getDisplay(Display.DEFAULT_DISPLAY) ?: dm?.displays?.firstOrNull()
+        if (display != null) {
+            display.getRealMetrics(m)
+            if (m.widthPixels > 0 && m.heightPixels > 0) {
+                return Point(m.widthPixels, m.heightPixels)
+            }
+        }
+        val fallback = context.resources.displayMetrics
+        return Point(fallback.widthPixels.coerceAtLeast(1), fallback.heightPixels.coerceAtLeast(1))
     }
 
     /**

@@ -66,7 +66,7 @@ class MeteredBackend(private val inner: AiBackend, private val meter: UsageMeter
         } else {
             inner.complete(apiKey, request)
         }
-        meter.record(request.modelId, c.usage ?: Usage(TokenEstimate.request(request), TokenEstimate.text(c.text)))
+        meter.record(c.model ?: request.modelId, c.usage ?: Usage(TokenEstimate.request(request), TokenEstimate.text(c.text)))
         return c
     }
 

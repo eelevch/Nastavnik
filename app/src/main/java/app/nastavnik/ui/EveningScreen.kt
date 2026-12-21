@@ -96,25 +96,17 @@ fun EveningScreen(resumeTick: Int, onBack: () -> Unit, go: (String) -> Unit) {
                 },
                 style = MaterialTheme.typography.titleLarge,
             )
-            val p by animateFloatAsState(s.steps / 4f, label = "steps")
+            val doneSteps = listOf(s.summariesDone, s.prepDone, s.homeworkDone).count { it }
+            val p by animateFloatAsState(doneSteps / 3f, label = "steps")
             Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Brand.Line)) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(p).clip(RoundedCornerShape(4.dp)).background(if (s.allDone) Brand.Ok else Brand.Accent))
             }
-            Text("${s.steps} из 4", style = MaterialTheme.typography.labelMedium, color = Brand.InkSoft)
+            Text("$doneSteps из 3", style = MaterialTheme.typography.labelMedium, color = Brand.InkSoft)
             if (s.locked) EmergencyLink { version++ }
         }
 
-        // 1. Карточки.
-        Step(1, "Карточки на сегодня", s.cardsDone) {
-            if (s.cardsDone) Text("Все повторены", style = MaterialTheme.typography.bodyMedium, color = Brand.InkSoft)
-            else Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${s.due} ${ruPlural(s.due, "карточка ждёт", "карточки ждут", "карточек ждут")}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                InkButton("Повторить", icon = R.drawable.ic_cards) { go(MainActivity.SCREEN_REVIEW) }
-            }
-        }
-
-        // 2. Что было сегодня.
-        Step(2, "Что было ${if (s.date == LocalDate.now()) "сегодня" else dayName(s.date)}", s.summariesDone) {
+        // 1. Что было сегодня.
+        Step(1, "Что было ${if (s.date == LocalDate.now()) "сегодня" else dayName(s.date)}", s.summariesDone) {
             if (s.summaries.isEmpty()) Text("Пар не было — этот шаг пропускаем", style = MaterialTheme.typography.bodyMedium, color = Brand.InkSoft)
             s.summaries.forEach { (subject, done) ->
                 SummaryRow(s.date, subject, done) {
@@ -123,16 +115,16 @@ fun EveningScreen(resumeTick: Int, onBack: () -> Unit, go: (String) -> Unit) {
             }
         }
 
-        // 3. Что будет завтра.
-        Step(3, "Готовлюсь к ${if (s.nextDate == s.date.plusDays(1)) "завтра" else dayName(s.nextDate)}", s.prepDone) {
+        // 2. Что будет завтра.
+        Step(2, "Готовлюсь к ${if (s.nextDate == s.date.plusDays(1)) "завтра" else dayName(s.nextDate)}", s.prepDone) {
             if (s.prep.isEmpty()) Text("Пар нет — этот шаг пропускаем", style = MaterialTheme.typography.bodyMedium, color = Brand.InkSoft)
             s.prep.forEach { (subject, done) ->
                 PrepRow(s.date, subject, done) { scope.launch { StudyLock.markPrepared(context, s.date, subject); version++ } }
             }
         }
 
-        // 4. ДЗ к завтра — на 100%: каждая задача проверена.
-        Step(4, "ДЗ к ${if (s.nextDate == s.date.plusDays(1)) "завтра" else dayName(s.nextDate)}", s.homeworkDone) {
+        // 3. ДЗ к завтра — на 100%: каждая задача проверена.
+        Step(3, "ДЗ к ${if (s.nextDate == s.date.plusDays(1)) "завтра" else dayName(s.nextDate)}", s.homeworkDone) {
             if (s.homework.isEmpty()) Text("Домашки к этому дню нет", style = MaterialTheme.typography.bodyMedium, color = Brand.InkSoft)
             s.homework.forEach { (label, done) ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

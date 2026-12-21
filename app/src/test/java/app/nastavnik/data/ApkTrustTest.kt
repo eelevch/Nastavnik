@@ -98,4 +98,46 @@ class ApkTrustTest {
         assertTrue(rejected.isSignatureMismatch)
         assertTrue(rejected.reason.contains("Ключ подписи"))
     }
+
+    @Test
+    fun verifyMetadataFailsClosedOnEmptyCertsAndEqualVersionInStrictMode() {
+        val emptyApkCerts = ApkTrust.verifyMetadata(
+            apkPackage = "app.nastavnik.mass",
+            expectedPackage = "app.nastavnik.mass",
+            apkVersionCode = 10900,
+            currentVersionCode = 10800,
+            apkCertFingerprints = emptyList(),
+            currentCertFingerprints = listOf("AA:BB"),
+            fileDigestSha256 = "112233",
+            failClosedOnEmptyCerts = true,
+            requireStrictlyGreaterVersion = true,
+        )
+        assertTrue("Empty APK certs must fail closed in mass", emptyApkCerts is TrustResult.Rejected)
+
+        val emptyCurCerts = ApkTrust.verifyMetadata(
+            apkPackage = "app.nastavnik.mass",
+            expectedPackage = "app.nastavnik.mass",
+            apkVersionCode = 10900,
+            currentVersionCode = 10800,
+            apkCertFingerprints = listOf("AA:BB"),
+            currentCertFingerprints = emptyList(),
+            fileDigestSha256 = "112233",
+            failClosedOnEmptyCerts = true,
+            requireStrictlyGreaterVersion = true,
+        )
+        assertTrue("Empty installed certs must fail closed in mass", emptyCurCerts is TrustResult.Rejected)
+
+        val sameVersion = ApkTrust.verifyMetadata(
+            apkPackage = "app.nastavnik.mass",
+            expectedPackage = "app.nastavnik.mass",
+            apkVersionCode = 10800,
+            currentVersionCode = 10800,
+            apkCertFingerprints = listOf("AA:BB"),
+            currentCertFingerprints = listOf("AA:BB"),
+            fileDigestSha256 = "112233",
+            failClosedOnEmptyCerts = true,
+            requireStrictlyGreaterVersion = true,
+        )
+        assertTrue("Equal versionCode must be rejected in strict mode", sameVersion is TrustResult.Rejected)
+    }
 }

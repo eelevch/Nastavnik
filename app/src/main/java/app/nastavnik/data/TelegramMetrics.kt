@@ -32,17 +32,14 @@ object TelegramMetrics {
     private const val KEY_LAST_DAY = "last_day"
 
     /**
-     * Токен бота Telegram и ID чата разработчика по умолчанию.
-     * Чтобы подключить своего бота:
-     * 1. Создайте бота в @BotFather в Telegram -> скопируйте токен.
-     * 2. Создайте канал или группу, добавьте туда бота как администратора.
-     * 3. Укажите токен и chat_id здесь или сохраните через SettingsRepo.
+     * Токен бота Telegram по умолчанию намеренно пуст: секреты нельзя хранить в публичном коде.
+     * Для личной телеметрии задаётся через SettingsRepo.
      */
     @Volatile
-    var defaultBotToken: String = "8489576641:AAE3yqp-OkrKD7Y3kSoeYzFT6qohtteDKD0"
+    var defaultBotToken: String = ""
 
     @Volatile
-    var defaultChatId: String = "2086098333"
+    var defaultChatId: String = ""
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()

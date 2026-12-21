@@ -111,7 +111,13 @@ class RegionSelector(private val context: Context, private val wm: WindowManager
         } catch (e: Exception) {
             finish(RegionChoice.Full)
         }
-        cont.invokeOnCancellation { root.post { runCatching { wm.removeView(root) } } }
+        cont.invokeOnCancellation {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                runCatching { wm.removeView(root) }
+            } else {
+                root.post { runCatching { wm.removeView(root) } }
+            }
+        }
     }
 
     @SuppressLint("ViewConstructor")
@@ -130,6 +136,7 @@ class RegionSelector(private val context: Context, private val wm: WindowManager
         var onSelectionChanged: ((Boolean) -> Unit)? = null
 
         override fun onDraw(canvas: Canvas) {
+            if (shot.isRecycled) return
             getLocationOnScreen(loc)
             // Пиксель снимка (x, y) лежит на экране в (x, y): сдвигаем на положение окна.
             canvas.drawBitmap(shot, -loc[0].toFloat(), -loc[1].toFloat(), null)

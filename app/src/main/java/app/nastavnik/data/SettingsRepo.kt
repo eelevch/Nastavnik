@@ -5,10 +5,13 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import app.nastavnik.BuildConfig
 import app.nastavnik.ai.AiProvider
 import app.nastavnik.ai.AuthMode
+import app.nastavnik.ai.CloudAccess
 import app.nastavnik.ai.ProxyConfig
 import app.nastavnik.ai.ModelPresets
+import app.nastavnik.ai.OpenAiClient
 import app.nastavnik.ai.OpenAiCompatPresets
 import app.nastavnik.ai.Strictness
 import app.nastavnik.theme.MascotColor
@@ -16,10 +19,28 @@ import app.nastavnik.theme.MentorVisionStyle
 import app.nastavnik.theme.TabBarPosition
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import java.io.File
+import java.net.URI
 
 enum class BubbleSide { LEFT, RIGHT }
+
+/** Учебная цель ученика для персонализации плана и промта наставника. */
+enum class LearnerGoal(val id: String, val label: String) {
+    NONE("none", "Для школы и понимания"),
+    OGE("oge", "Подготовка к ОГЭ"),
+    EGE("ege", "Подготовка к ЕГЭ"),
+    UNI("uni", "Учёба в вузе"),
+    ;
+
+    companion object {
+        fun byId(id: String?): LearnerGoal = entries.firstOrNull { it.id == id } ?: NONE
+    }
+}
 
 data class AppSettings(
     /** Какая нейросеть отвечает. */
@@ -68,14 +89,16 @@ data class AppSettings(
     val customSystemPrompt: String = "",
     /** Выбор голоса озвучки подсказок ("female", "male", "system"). */
     val ttsVoice: String = "female",
-    /** Расположение капсульной панели вкладок на планшете ("LEFT" / "RIGHT"). */
-    val tabletTabBar: String = TabBarPosition.LEFT.id,
+    /** Расположение панели вкладок на планшете ("BOTTOM" / "BOTTOM_CAPSULE" / "LEFT" / "RIGHT" / "BOTH"). */
+    val tabletTabBar: String = TabBarPosition.BOTTOM.id,
     /** Расположение панели вкладок на телефоне ("BOTTOM" / "BOTTOM_CAPSULE" / "LEFT" / "RIGHT" / "BOTH"). */
     val phoneTabBar: String = TabBarPosition.BOTTOM.id,
     /** Вертикальная позиция боковой капсулы на телефоне (0.15..0.90). */
     val sideCapsuleBias: Float = 0.78f,
     /** Показывать текстовые подписи рядом со значками в боковой вылазке. */
     val sideCapsuleShowLabels: Boolean = true,
+    /** Показывать названия вкладок в нижней панели (false — только значки, крупнее и ниже). */
+    val bottomTabShowLabels: Boolean = true,
     /** Цвет сферы маскота-наставника. */
     val mascotColor: String = MascotColor.SUNSET.id,
     /** Стиль визуализации чтения, анализа и слежения за письмом на странице. */
@@ -84,6 +107,27 @@ data class AppSettings(
     val mentorRequirePermission: Boolean = true,
     /** Показывать живого наставника-компаньона прямо на листе тетради. */
     val showAmbientMentor: Boolean = true,
+    /** Класс/уровень ученика: 0 не задан, 5..11 школа, 12 студент, 13 для себя. */
+    val learnerGrade: Int = 0,
+    /** Цель обучения: NONE / OGE / EGE / UNI. */
+    val learnerGoal: LearnerGoal = LearnerGoal.NONE,
+    /** Завершена ли стартовая настройка профиля ученика (для массовой редакции). */
+    val profileDone: Boolean = false,
+    /** Пользовательский адрес шлюза `:gateway` (перекрывает вшитый `BuildConfig.GATEWAY_URL`). */
+    val customGatewayUrl: String = "",
+    /** Настраиваемый порядок элементов верхней панели тетради (CSV из NotebookBarItem.id). */
+    val notebookTopBarItems: String = "",
+    /** Развёрнута ли полная строка кистей и инструментов под верхней панелью. */
+    val toolBarExpanded: Boolean = true,
+    /** Режим «без скриншота» в чате тетради (обычная текстовая переписка). */
+    val notebookTextOnlyChat: Boolean = false,
+    /** Свободная позиция кнопки наставника на листе тетради (нормированные 0..1). */
+    val mentorDockX: Float = 0.94f,
+    val mentorDockY: Float = 0.92f,
+    /** Использовать пользовательский спрайт маскота с эмоциями вместо 3D-сферы. */
+    val customMascotEnabled: Boolean = false,
+    /** Обрезать пользовательский спрайт в круг (false — сохранять прозрачность PNG). */
+    val customMascotCircle: Boolean = false,
 )
 
 /**
@@ -93,6 +137,27 @@ data class AppSettings(
 class SettingsRepo(private val context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val vault: KeyStoreVault by lazy { KeyStoreVault(context).also { migrateToVault(it) } }
+    private val _aiReady = MutableStateFlow(false)
+    /** Реактивный статус готовности ИИ (обновляется без синхронного IPC в Keystore на каждом кадре UI). */
+    val aiReady: StateFlow<Boolean> = _aiReady.asStateFlow()
+
+    /** Фоновый прогрев хранилища ключей на IO-потоке при старте приложения. */
+    fun warmUpVault() {
+        runCatching {
+            val s = load()
+            if (BuildConfig.MASS) {
+                apiKey(s.provider)
+                if (effectiveGatewayUrl(s).isNotBlank()) {
+                    gatewayToken(effectiveGatewayUrl(s))
+                }
+            }
+            refreshAiReady(s)
+        }
+    }
+
+    private fun refreshAiReady(s: AppSettings = load()) {
+        _aiReady.value = notReadyReason(s) == null
+    }
 
     fun provider(): AiProvider = AiProvider.byName(prefs.getString(K_PROVIDER, null))
 
@@ -142,10 +207,22 @@ class SettingsRepo(private val context: Context) {
         phoneTabBar = phoneTabBar(),
         sideCapsuleBias = sideCapsuleBias(),
         sideCapsuleShowLabels = sideCapsuleShowLabels(),
+        bottomTabShowLabels = bottomTabShowLabels(),
         mascotColor = mascotColor(),
         mentorVisionStyle = mentorVisionStyle(),
         mentorRequirePermission = mentorRequirePermission(),
         showAmbientMentor = showAmbientMentor(),
+        learnerGrade = learnerGrade(),
+        learnerGoal = learnerGoal(),
+        profileDone = profileDone(),
+        customGatewayUrl = customGatewayUrl(),
+        notebookTopBarItems = notebookTopBarItems(),
+        toolBarExpanded = toolBarExpanded(),
+        notebookTextOnlyChat = notebookTextOnlyChat(),
+        mentorDockX = mentorDockX(),
+        mentorDockY = mentorDockY(),
+        customMascotEnabled = customMascotEnabled(),
+        customMascotCircle = customMascotCircle(),
     )
 
     /**
@@ -170,8 +247,28 @@ class SettingsRepo(private val context: Context) {
     fun railRight(): Boolean = prefs.getBoolean(K_RAIL_RIGHT, false)
     fun railY(): Float = prefs.getFloat(K_RAIL_Y, 0.15f)
     fun setRail(right: Boolean, y: Float) = prefs.edit { putBoolean(K_RAIL_RIGHT, right); putFloat(K_RAIL_Y, y.coerceIn(0f, 1f)) }
-    fun toolBarTop(): Boolean = prefs.getBoolean(K_TOOLBAR_TOP, true)
-    fun setToolBarTop(top: Boolean) = prefs.edit { putBoolean(K_TOOLBAR_TOP, top) }
+    fun toolBarTop(): Boolean = true
+    fun setToolBarTop(top: Boolean) = prefs.edit { putBoolean(K_TOOLBAR_TOP, true) }
+    fun toolBarExpanded(): Boolean = prefs.getBoolean(K_TOOLBAR_EXPANDED, true)
+    fun setToolBarExpanded(expanded: Boolean) = prefs.edit { putBoolean(K_TOOLBAR_EXPANDED, expanded) }
+    fun notebookTopBarItems(): String = prefs.getString(K_NOTEBOOK_TOP_BAR, "").orEmpty()
+    fun setNotebookTopBarItems(encoded: String) = prefs.edit { putString(K_NOTEBOOK_TOP_BAR, encoded) }
+    fun resetNotebookTopBarItems() = prefs.edit { remove(K_NOTEBOOK_TOP_BAR) }
+    fun notebookTextOnlyChat(): Boolean = prefs.getBoolean(K_NOTEBOOK_TEXT_ONLY, false)
+    fun setNotebookTextOnlyChat(on: Boolean) = prefs.edit { putBoolean(K_NOTEBOOK_TEXT_ONLY, on) }
+    fun mentorDockScale(): Int = prefs.getInt("mentor_dock_scale", 100).coerceIn(100, 200)
+    fun setMentorDockScale(percent: Int) = prefs.edit { putInt("mentor_dock_scale", percent.coerceIn(100, 200)) }
+
+    fun mentorDockX(): Float = prefs.getFloat(K_MENTOR_DOCK_X, 0.94f).coerceIn(0f, 1f)
+    fun mentorDockY(): Float = prefs.getFloat(K_MENTOR_DOCK_Y, 0.92f).coerceIn(0f, 1f)
+    fun setMentorDockPosition(x: Float, y: Float) = prefs.edit {
+        putFloat(K_MENTOR_DOCK_X, x.coerceIn(0f, 1f))
+        putFloat(K_MENTOR_DOCK_Y, y.coerceIn(0f, 1f))
+    }
+    fun customMascotEnabled(): Boolean = prefs.getBoolean(K_CUSTOM_MASCOT_ENABLED, false)
+    fun setCustomMascotEnabled(on: Boolean) = prefs.edit { putBoolean(K_CUSTOM_MASCOT_ENABLED, on) }
+    fun customMascotCircle(): Boolean = prefs.getBoolean(K_CUSTOM_MASCOT_CIRCLE, false)
+    fun setCustomMascotCircle(on: Boolean) = prefs.edit { putBoolean(K_CUSTOM_MASCOT_CIRCLE, on) }
 
     /** Подсказки по жестам листа показаны (один раз). */
     fun editorTipsShown(): Boolean = prefs.getBoolean(K_TIPS, false)
@@ -191,8 +288,21 @@ class SettingsRepo(private val context: Context) {
     fun ttsVoice(): String = prefs.getString(K_TTS_VOICE, "female") ?: "female"
     fun setTtsVoice(voice: String) = prefs.edit { putString(K_TTS_VOICE, voice) }
 
-    fun tabletTabBar(): String = TabBarPosition.forTablet(prefs.getString(K_TABLET_TAB_BAR, TabBarPosition.LEFT.id)).id
-    fun setTabletTabBar(pos: TabBarPosition) = prefs.edit { putString(K_TABLET_TAB_BAR, TabBarPosition.forTablet(pos.id).id) }
+    fun tabletTabBar(): String {
+        if (!prefs.getBoolean(K_TABLET_BOTTOM_MIGRATED, false)) {
+            prefs.edit {
+                putBoolean(K_TABLET_BOTTOM_MIGRATED, true)
+                if (prefs.getString(K_TABLET_TAB_BAR, null) == TabBarPosition.LEFT.id) {
+                    remove(K_TABLET_TAB_BAR)
+                }
+            }
+        }
+        return TabBarPosition.forTablet(prefs.getString(K_TABLET_TAB_BAR, TabBarPosition.BOTTOM.id)).id
+    }
+    fun setTabletTabBar(pos: TabBarPosition) = prefs.edit {
+        putBoolean(K_TABLET_BOTTOM_MIGRATED, true)
+        putString(K_TABLET_TAB_BAR, TabBarPosition.forTablet(pos.id).id)
+    }
 
     fun phoneTabBar(): String = TabBarPosition.forPhone(prefs.getString(K_PHONE_TAB_BAR, TabBarPosition.BOTTOM.id)).id
     fun setPhoneTabBar(pos: TabBarPosition) = prefs.edit { putString(K_PHONE_TAB_BAR, TabBarPosition.forPhone(pos.id).id) }
@@ -202,6 +312,9 @@ class SettingsRepo(private val context: Context) {
 
     fun sideCapsuleShowLabels(): Boolean = prefs.getBoolean(K_SIDE_CAPSULE_LABELS, true)
     fun setSideCapsuleShowLabels(show: Boolean) = prefs.edit { putBoolean(K_SIDE_CAPSULE_LABELS, show) }
+
+    fun bottomTabShowLabels(): Boolean = prefs.getBoolean(K_BOTTOM_TAB_LABELS, true)
+    fun setBottomTabShowLabels(show: Boolean) = prefs.edit { putBoolean(K_BOTTOM_TAB_LABELS, show) }
 
     fun mascotColor(): String = MascotColor.fromId(prefs.getString(K_MASCOT_COLOR, MascotColor.SUNSET.id)).id
     fun setMascotColor(color: MascotColor) = prefs.edit { putString(K_MASCOT_COLOR, color.id) }
@@ -215,6 +328,15 @@ class SettingsRepo(private val context: Context) {
     fun showAmbientMentor(): Boolean = prefs.getBoolean(K_AMBIENT_MENTOR, true)
     fun setShowAmbientMentor(on: Boolean) = prefs.edit { putBoolean(K_AMBIENT_MENTOR, on) }
 
+    fun learnerGrade(): Int = prefs.getInt(K_LEARNER_GRADE, 0)
+    fun setLearnerGrade(grade: Int) = prefs.edit { putInt(K_LEARNER_GRADE, grade.coerceIn(0, 13)) }
+
+    fun learnerGoal(): LearnerGoal = LearnerGoal.byId(prefs.getString(K_LEARNER_GOAL, null))
+    fun setLearnerGoal(goal: LearnerGoal) = prefs.edit { putString(K_LEARNER_GOAL, goal.id) }
+
+    fun profileDone(): Boolean = prefs.getBoolean(K_PROFILE_DONE, false)
+    fun setProfileDone(done: Boolean) = prefs.edit { putBoolean(K_PROFILE_DONE, done) }
+
     /** Поток настроек: выдаёт текущее значение и каждое изменение. */
     fun flow(): Flow<AppSettings> = callbackFlow {
         trySend(load())
@@ -223,11 +345,20 @@ class SettingsRepo(private val context: Context) {
         awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }.conflate()
 
-    fun setProvider(p: AiProvider) = prefs.edit { putString(K_PROVIDER, p.name) }
+    fun setProvider(p: AiProvider) {
+        prefs.edit { putString(K_PROVIDER, p.name) }
+        refreshAiReady()
+    }
     fun setModel(id: String, p: AiProvider = provider()) = prefs.edit { putString("${K_MODEL}_${p.name}", id.trim()) }
     fun setCleanModel(id: String, p: AiProvider = provider()) = prefs.edit { putString("${K_CLEAN_MODEL}_${p.name}", id.trim()) }
-    fun setOpenAiBaseUrl(url: String) = prefs.edit { putString(K_OPENAI_BASE, url.trim()) }
-    fun setAnthropicCompatBaseUrl(url: String) = prefs.edit { putString(K_ANTHROPIC_COMPAT_BASE, url.trim()) }
+    fun setOpenAiBaseUrl(url: String) {
+        prefs.edit { putString(K_OPENAI_BASE, url.trim()) }
+        refreshAiReady()
+    }
+    fun setAnthropicCompatBaseUrl(url: String) {
+        prefs.edit { putString(K_ANTHROPIC_COMPAT_BASE, url.trim()) }
+        refreshAiReady()
+    }
     fun setAuthMode(m: AuthMode) = prefs.edit { putString(K_AUTH_MODE, m.name) }
     fun setWatchPauseSec(sec: Int) = prefs.edit { putInt(K_WATCH_PAUSE, sec.coerceAtLeast(0)) }
     fun setNoteFadeAlpha(a: Float) = prefs.edit { putFloat(K_NOTE_FADE, a.coerceIn(0.15f, 0.8f)) }
@@ -249,10 +380,10 @@ class SettingsRepo(private val context: Context) {
     // Тетради: последний цвет ручки, письмо пальцем, автопроверка.
     fun penColor(): Int = prefs.getInt(K_PEN_COLOR, 0xFF1F4FD1.toInt())
     fun setPenColor(c: Int) = prefs.edit { putInt(K_PEN_COLOR, c) }
-    fun fingerDraws(): Boolean = prefs.getBoolean(K_FINGER, false)
+    fun fingerDraws(): Boolean = prefs.getBoolean(K_FINGER, BuildConfig.MASS)
     fun setFingerDraws(on: Boolean) = prefs.edit { putBoolean(K_FINGER, on) }
     /** Тема: SYSTEM / LIGHT / DARK. */
-    fun themeMode(): String = prefs.getString(K_THEME, "LIGHT").orEmpty()
+    fun themeMode(): String = prefs.getString(K_THEME, if (BuildConfig.MASS) "SYSTEM" else "LIGHT").orEmpty()
     fun setThemeMode(v: String) = prefs.edit { putString(K_THEME, v) }
 
     /** Журнал расходов по дням (JSON) и дневной лимит в долларах (0 — без лимита). */
@@ -289,21 +420,42 @@ class SettingsRepo(private val context: Context) {
         }
     }
 
+    fun customGatewayUrl(): String = prefs.getString(K_CUSTOM_GATEWAY_URL, "").orEmpty().trim()
+    fun setCustomGatewayUrl(url: String) {
+        prefs.edit { putString(K_CUSTOM_GATEWAY_URL, url.trim()) }
+        refreshAiReady()
+    }
+    fun effectiveGatewayUrl(s: AppSettings = load()): String =
+        s.customGatewayUrl.trim().ifBlank { BuildConfig.GATEWAY_URL.trim() }
+
+    /** Настроил ли пользователь собственного провайдера ИИ (свой ключ или прокси). */
+    fun hasOwnAiConfigured(s: AppSettings = load()): Boolean = when (s.provider) {
+        AiProvider.ANTHROPIC, AiProvider.GEMINI, AiProvider.GIGACHAT -> hasApiKey(s.provider)
+        AiProvider.OPENAI_COMPAT -> hasApiKey(s.provider) ||
+            (s.openAiBaseUrl.isNotBlank() && !OpenAiClient.requiresApiKey(s.openAiBaseUrl))
+        AiProvider.ANTHROPIC_COMPAT -> s.anthropicCompatBaseUrl.isNotBlank()
+    }
+
     /**
      * Готов ли выбранный провайдер к работе. null — готов, иначе текст, что сделать.
-     * Прокси и своим серверам ключ может быть не нужен, зато нужен адрес.
+     * В массовой редакции с заданным GATEWAY_URL шлюз используется автоматически, если свой ключ не задан.
      */
-    fun notReadyReason(s: AppSettings = load()): String? = when (s.provider) {
-        AiProvider.ANTHROPIC, AiProvider.GEMINI ->
-            if (hasApiKey(s.provider)) null else "Не задан API-ключ (${s.provider.title})"
-        AiProvider.OPENAI_COMPAT -> when {
-            s.openAiBaseUrl.isBlank() -> "Не задан адрес OpenAI-совместимого сервиса"
-            !hasApiKey(s.provider) && ("api.openai.com" in s.openAiBaseUrl || "openrouter.ai" in s.openAiBaseUrl) ->
-                "Не задан API-ключ (${s.provider.title})"
-            else -> null
+    fun notReadyReason(s: AppSettings = load()): String? {
+        if (CloudAccess.isGatewayActive(effectiveGatewayUrl(s), BuildConfig.MASS, hasOwnAiConfigured(s))) {
+            return null
         }
-        AiProvider.ANTHROPIC_COMPAT ->
-            if (s.anthropicCompatBaseUrl.isBlank()) "Не задан адрес Claude-совместимого прокси" else null
+        return when (s.provider) {
+            AiProvider.ANTHROPIC, AiProvider.GEMINI, AiProvider.GIGACHAT ->
+                if (hasApiKey(s.provider)) null else "Не задан API-ключ (${s.provider.shortTitle})"
+            AiProvider.OPENAI_COMPAT -> when {
+                s.openAiBaseUrl.isBlank() -> "Не задан адрес OpenAI-совместимого сервиса"
+                !hasApiKey(s.provider) && OpenAiClient.requiresApiKey(s.openAiBaseUrl) ->
+                    "Не задан API-ключ (${s.provider.shortTitle})"
+                else -> null
+            }
+            AiProvider.ANTHROPIC_COMPAT ->
+                if (s.anthropicCompatBaseUrl.isBlank()) "Не задан адрес Claude-совместимого прокси" else null
+        }
     }
     fun setStrictness(s: Strictness) = prefs.edit { putString(K_STRICTNESS, s.name) }
     fun setBubbleAlpha(a: Float) = prefs.edit { putFloat(K_ALPHA, a.coerceIn(MIN_ALPHA, MAX_ALPHA)) }
@@ -335,33 +487,89 @@ class SettingsRepo(private val context: Context) {
     // --- API-ключ ---
 
     /** false, если зашифрованное хранилище не открылось (тогда ключ живёт только до перезапуска). */
-    val secureStorageOk: Boolean get() = vault.isAvailable()
+    val secureStorageOk: Boolean
+        get() = if (BuildConfig.MASS) vault.secureStorageOk else vault.isAvailable()
 
-    /** Ключи на случай, если аппаратное хранилище не открылось. */
+    /** Ключи в памяти (кэш в mass для избежания IPC на каждом кадре, плюс fallback). */
     private val memoryKeys = java.util.concurrent.ConcurrentHashMap<AiProvider, String>()
+    private val cachedGatewayTokens = java.util.concurrent.ConcurrentHashMap<String, String>()
     @Volatile private var memorySyncPassword: String? = null
     @Volatile private var memorySyncPassphrase: String? = null
 
+    private val fishVault by lazy { KeyStoreVault(context, allowPlaintextFallback = false) }
+    fun fishKey(): String = fishVault.getString("fish_api_key").orEmpty()
+    fun setFishKey(key: String) = fishVault.putString("fish_api_key", key.trim().ifEmpty { null })
+
     private fun keyName(p: AiProvider) = "${K_API_KEY}_${p.name}"
+
+    private fun gatewayTokenKey(gatewayUrl: String): String {
+        val host = runCatching { URI(gatewayUrl.trim()).host?.lowercase() }.getOrNull()
+            ?.replace(Regex("[^a-z0-9._-]"), "_")
+            ?.takeIf { it.isNotBlank() }
+        return if (host != null) "${K_GATEWAY_TOKEN}_$host" else K_GATEWAY_TOKEN
+    }
 
     /** Ключ провайдера [p] (по умолчанию — выбранного сейчас). */
     fun apiKey(p: AiProvider = provider()): String {
+        if (BuildConfig.MASS) {
+            memoryKeys[p]?.let { return it }
+        }
         val stored = vault.getString(keyName(p))
             // Ключ Anthropic из первой версии хранился без суффикса.
             ?: (if (p == AiProvider.ANTHROPIC) vault.getString(K_API_KEY) else null)
             ?: memoryKeys[p]
-        return stored.orEmpty().trim()
+        val clean = stored.orEmpty().trim()
+        if (BuildConfig.MASS) {
+            memoryKeys[p] = clean
+        }
+        return clean
     }
 
     fun setApiKey(key: String, p: AiProvider = provider()) {
         val clean = key.trim()
-        vault.putString(keyName(p), clean)
+        if (clean.isEmpty()) {
+            vault.remove(keyName(p))
+        } else {
+            vault.putString(keyName(p), clean)
+        }
         memoryKeys[p] = clean
         // Дёргаем обычные настройки, чтобы подписчики flow() узнали об изменении.
         prefs.edit { putLong(K_KEY_STAMP, System.currentTimeMillis()) }
+        refreshAiReady()
     }
 
     fun hasApiKey(p: AiProvider = provider()): Boolean = apiKey(p).isNotEmpty()
+
+    @Volatile private var memoryGatewayToken: String? = null
+    fun gatewayToken(gatewayUrl: String = effectiveGatewayUrl()): String {
+        if (BuildConfig.MASS && gatewayUrl.isNotBlank()) {
+            val hostKey = gatewayTokenKey(gatewayUrl)
+            cachedGatewayTokens[hostKey]?.let { return it }
+            val stored = vault.getString(hostKey)
+                ?: (if (hostKey != K_GATEWAY_TOKEN) vault.getString(K_GATEWAY_TOKEN) else null)
+            val clean = stored.orEmpty().trim()
+            cachedGatewayTokens[hostKey] = clean
+            return clean
+        }
+        return (vault.getString(K_GATEWAY_TOKEN) ?: memoryGatewayToken).orEmpty().trim()
+    }
+
+    fun setGatewayToken(token: String, gatewayUrl: String = effectiveGatewayUrl()) {
+        val clean = token.trim()
+        if (BuildConfig.MASS && gatewayUrl.isNotBlank()) {
+            val hostKey = gatewayTokenKey(gatewayUrl)
+            if (clean.isEmpty()) {
+                vault.remove(hostKey)
+                vault.remove(K_GATEWAY_TOKEN)
+            } else {
+                vault.putString(hostKey, clean)
+            }
+            cachedGatewayTokens[hostKey] = clean
+            return
+        }
+        if (clean.isEmpty()) vault.remove(K_GATEWAY_TOKEN) else vault.putString(K_GATEWAY_TOKEN, clean)
+        memoryGatewayToken = clean
+    }
 
     // ---------- расписание ----------
     /** Группа в расписании Сириуса (пусто — не выбрана). */
@@ -388,6 +596,19 @@ class SettingsRepo(private val context: Context) {
     fun setQuietLessons(on: Boolean) = prefs.edit { putBoolean(K_QUIET, on) }
     fun quietRuleId(): String = prefs.getString(K_QUIET_RULE, "").orEmpty()
     fun setQuietRuleId(id: String) = prefs.edit { putString(K_QUIET_RULE, id) }
+    /** «Я не на паре»: до какого момента (мс) тишина поставлена на паузу. */
+    fun quietSkipUntilMs(): Long = prefs.getLong(K_QUIET_SKIP_UNTIL, 0L)
+    fun setQuietSkipUntilMs(untilMs: Long) = prefs.edit { putLong(K_QUIET_SKIP_UNTIL, untilMs) }
+    /** «Вообще сегодня нету»: ISO-дата дня, на который полностью отключены тишина и живое уведомление. */
+    fun quietSkipTodayDate(): String = prefs.getString(K_QUIET_SKIP_TODAY, "").orEmpty()
+    fun setQuietSkipTodayDate(dateIso: String) = prefs.edit { putString(K_QUIET_SKIP_TODAY, dateIso) }
+    fun clearQuietSkip() = prefs.edit { remove(K_QUIET_SKIP_UNTIL); remove(K_QUIET_SKIP_TODAY) }
+    fun isQuietSkippedAllToday(todayIso: String = java.time.LocalDate.now().toString()): Boolean =
+        quietSkipTodayDate() == todayIso
+    fun isQuietSkippedAt(
+        nowMs: Long = System.currentTimeMillis(),
+        todayIso: String = java.time.LocalDate.now().toString(),
+    ): Boolean = isQuietSkippedAllToday(todayIso) || nowMs < quietSkipUntilMs()
 
     // ---------- успеваемость (ЛКС) ----------
     fun gradesUrl(): String = prefs.getString(K_GRADES_URL, "").orEmpty()
@@ -473,19 +694,22 @@ class SettingsRepo(private val context: Context) {
     fun touchStudy() = prefs.edit { putLong(K_STUDY_STAMP, System.currentTimeMillis()) }
 
     private fun migrateToVault(vault: KeyStoreVault) {
-        runCatching {
-            val legacy = openLegacySecure()
-            if (legacy != null) {
-                val all = legacy.all
-                if (all.isNotEmpty()) {
-                    val editor = legacy.edit()
-                    for ((k, v) in all) {
-                        if (v is String && !vault.contains(k)) {
-                            vault.putString(k, v)
+        val legacyFile = context.filesDir.parentFile?.let { File(it, "shared_prefs/$SECURE_PREFS.xml") }
+        if (legacyFile != null && legacyFile.exists()) {
+            runCatching {
+                val legacy = openLegacySecure()
+                if (legacy != null) {
+                    val all = legacy.all
+                    if (all.isNotEmpty()) {
+                        val editor = legacy.edit()
+                        for ((k, v) in all) {
+                            if (v is String && !vault.contains(k)) {
+                                vault.putString(k, v)
+                            }
+                            editor.remove(k)
                         }
-                        editor.remove(k)
+                        editor.apply()
                     }
-                    editor.apply()
                 }
             }
         }
@@ -500,7 +724,9 @@ class SettingsRepo(private val context: Context) {
                 prefs.edit { remove(k) }
             }
         }
-        vault.remove(K_LKS_PASSWORD)
+        if (vault.contains(K_LKS_PASSWORD)) {
+            vault.remove(K_LKS_PASSWORD)
+        }
     }
 
     private fun openLegacySecure(): SharedPreferences? {
@@ -546,6 +772,8 @@ class SettingsRepo(private val context: Context) {
         private const val K_QUIET = "quiet_lessons"
         private const val K_TEACHER_PHOTOS = "teacher_photos"
         private const val K_QUIET_RULE = "quiet_rule_id"
+        private const val K_QUIET_SKIP_UNTIL = "quiet_skip_until_ms"
+        private const val K_QUIET_SKIP_TODAY = "quiet_skip_today_date"
         private const val K_ROLE = "device_role"
         private const val K_DEVICE_ID = "device_id"
         private const val K_SYNC_URL = "sync_url"
@@ -604,12 +832,26 @@ class SettingsRepo(private val context: Context) {
         private const val K_CLEAR_CHAT_ON_PROMPT = "clear_chat_on_prompt_change"
         private const val K_TTS_VOICE = "tts_voice"
         private const val K_TABLET_TAB_BAR = "tablet_tab_bar"
+        private const val K_TABLET_BOTTOM_MIGRATED = "tablet_tab_bottom_v1"
         private const val K_PHONE_TAB_BAR = "phone_tab_bar"
         private const val K_SIDE_CAPSULE_BIAS = "side_capsule_bias"
         private const val K_SIDE_CAPSULE_LABELS = "side_capsule_show_labels"
+        private const val K_BOTTOM_TAB_LABELS = "bottom_tab_show_labels"
         private const val K_MASCOT_COLOR = "mascot_color"
         private const val K_VISION_STYLE = "mentor_vision_style"
         private const val K_MENTOR_PERMISSION = "mentor_require_permission"
         private const val K_AMBIENT_MENTOR = "show_ambient_mentor"
+        private const val K_LEARNER_GRADE = "learner_grade"
+        private const val K_LEARNER_GOAL = "learner_goal"
+        private const val K_PROFILE_DONE = "profile_done"
+        private const val K_GATEWAY_TOKEN = "gateway_device_token"
+        private const val K_CUSTOM_GATEWAY_URL = "custom_gateway_url"
+        private const val K_NOTEBOOK_TOP_BAR = "notebook_top_bar_items"
+        private const val K_TOOLBAR_EXPANDED = "toolbar_expanded"
+        private const val K_NOTEBOOK_TEXT_ONLY = "notebook_text_only_chat"
+        private const val K_MENTOR_DOCK_X = "mentor_dock_x"
+        private const val K_MENTOR_DOCK_Y = "mentor_dock_y"
+        private const val K_CUSTOM_MASCOT_ENABLED = "custom_mascot_enabled"
+        private const val K_CUSTOM_MASCOT_CIRCLE = "custom_mascot_circle"
     }
 }

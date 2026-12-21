@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -57,8 +57,6 @@ import app.nastavnik.app
 import app.nastavnik.ink.NotebookMeta
 import app.nastavnik.ink.PageDrawer
 import app.nastavnik.ink.Paper
-import app.nastavnik.notes.NoteApps
-import app.nastavnik.overlay.BubbleService
 import app.nastavnik.study.Exam
 import app.nastavnik.schedule.Lesson
 import app.nastavnik.study.ExamPlan
@@ -81,9 +79,7 @@ import java.util.Locale
 @Composable
 fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Unit) {
     val context = LocalContext.current
-    var tick by remember { mutableIntStateOf(0) }
-    val overlay = remember(resumeTick, tick) { Permissions.overlay(context) }
-    val notReady = remember(resumeTick, tick) { context.app.settings.notReadyReason() }
+    val notReady = remember(resumeTick) { context.app.settings.notReadyReason() }
 
     var editing by remember { mutableStateOf(false) }
 
@@ -93,7 +89,7 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
         Modifier
             .fillMaxSize()
             .paperBackdrop()
-            .systemBarsPadding(),
+            .statusBarsPadding(),
     ) {
         BoxWithConstraints(
             Modifier
@@ -106,7 +102,12 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
                 Modifier
                     .widthIn(max = 1120.dp)
                     .fillMaxWidth()
-                    .padding(horizontal = if (wide) 32.dp else 18.dp, vertical = 18.dp),
+                    .padding(
+                        start = if (wide) 32.dp else 18.dp,
+                        end = if (wide) 32.dp else 18.dp,
+                        top = 18.dp,
+                        bottom = 28.dp + LocalBottomBarInset.current,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 val app = context.app
@@ -118,7 +119,6 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
                 HomeHeader(clock, dayStatus(lessons, clock, hasGroup)) {
                     RoundIconButton(R.drawable.ic_pen, "Изменить главную") { editing = !editing }
                     RoundIconButton(R.drawable.ic_search, "Поиск") { go(MainActivity.SCREEN_SEARCH) }
-                    RoundIconButton(R.drawable.ic_tune, "Настройки") { go(MainActivity.SCREEN_SETTINGS) }
                 }
                 InAppUpdateBanner()
 
@@ -133,7 +133,6 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
                     onSchedule = { go(MainActivity.SCREEN_SCHEDULE) },
                     extra = mapOf(
                         "notebooks" to { NotebooksSection(resumeTick, go, openNotebook) },
-                        "mentor" to { MentorStrip(resumeTick, tick, overlay) { tick++ } },
                     ),
                 )
             }
@@ -335,69 +334,6 @@ private fun RecentNotebook(m: NotebookMeta, onOpen: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-            )
-        }
-    }
-}
-
-/** Наставник поверх своего приложения для записей: одна строка — состояние и кнопка. */
-@Composable
-internal fun MentorStrip(resumeTick: Int, tick: Int, canStart: Boolean, changed: () -> Unit) {
-    val context = LocalContext.current
-    val running by BubbleService.runningFlow.collectAsStateWithLifecycle()
-    val missing = remember(resumeTick, tick) {
-        listOfNotNull(
-            "уведомления".takeIf { !Permissions.notifications(context) },
-            "микрофон".takeIf { !Permissions.mic(context) },
-        )
-    }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .enter().glass(RoundedCornerShape(26.dp), 10.dp)
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box {
-                MascotBadge(thinking = running, size = 46.dp)
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(13.dp)
-                        .clip(CircleShape)
-                        .background(Brand.Glass)
-                        .padding(2.dp)
-                        .clip(CircleShape)
-                        .background(if (running) Brand.Ok else Color(0xFFA3A2AB)),
-                )
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (running) "Наставник включён" else "Ассистент наставника",
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    if (running) "Кнопка наставника активна — подсказка прямо на записях"
-                    else "Кнопка у края экрана, стилусу не мешает",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                )
-            }
-            if (running) {
-                SoftButton("Выключить", icon = R.drawable.ic_power) { BubbleService.stop(context); changed() }
-            } else {
-                InkButton("Запустить", enabled = canStart, icon = R.drawable.ic_power) { BubbleService.start(context); changed() }
-            }
-        }
-        if (missing.isNotEmpty()) {
-            Text(
-                "Нет доступа: ${missing.joinToString(", ")}",
-                style = MaterialTheme.typography.bodySmall,
-                color = Brand.Error,
             )
         }
     }

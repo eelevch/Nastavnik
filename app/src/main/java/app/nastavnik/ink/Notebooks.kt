@@ -60,24 +60,28 @@ class Notebooks(private val context: Context) {
         val key = "$notebookId/$name/$maxSide"
         bgCache.get(key)?.let { return it }
         return withContext(Dispatchers.IO) {
-            val f = store.background(notebookId, name)
-            if (!f.exists()) return@withContext null
-            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(f.path, opts)
-            var sample = 1
-            while (max(opts.outWidth, opts.outHeight) / (sample * 2) >= maxSide) sample *= 2
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                if (isWeakDevice) inPreferredConfig = Bitmap.Config.RGB_565
-            }
-            BitmapFactory.decodeFile(f.path, decodeOpts)
+            runCatching {
+                val f = store.background(notebookId, name)
+                if (!f.exists()) return@runCatching null
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(f.path, opts)
+                if (opts.outWidth <= 0 || opts.outHeight <= 0) return@runCatching null
+                var sample = 1
+                while (max(opts.outWidth, opts.outHeight) / (sample * 2) >= maxSide) sample *= 2
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    if (isWeakDevice) inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                BitmapFactory.decodeFile(f.path, decodeOpts)
+            }.getOrNull()
         }?.also { bgCache.put(key, it) }
     }
 
     /** Снимок страницы для наставника или чистовика: картинка не больше [maxPixels]. */
     suspend fun render(notebookId: Long, page: InkPage, maxPixels: Int): Bitmap {
-        val bg = background(notebookId, page)
-        return withContext(Dispatchers.Default) { PageRenderer.render(page, bg, PageRenderer.widthFor(page, maxPixels)) }
+        val snap = page.snapshot()
+        val bg = background(notebookId, snap)
+        return withContext(Dispatchers.Default) { PageRenderer.render(snap, bg, PageRenderer.widthFor(snap, maxPixels)) }
     }
 
     suspend fun renderJpeg(notebookId: Long, page: InkPage, maxPixels: Int, quality: Int = 85): ByteArray {
@@ -111,7 +115,10 @@ class Notebooks(private val context: Context) {
         val pages = uris.take(MAX_IMPORT).mapNotNull { pageFromImage(it) }
         if (pages.isEmpty()) return@withContext null
         val meta = store.createWith(title ?: ("Фото · " + SimpleDateFormat("d MMMM, HH:mm", Locale("ru")).format(Date())), pages.map { it.first })
-        pages.forEach { (p, bytes) -> store.background(meta.id, p.background!!).writeBytes(bytes) }
+        pages.forEach { (p, bytes) ->
+            val bgName = p.background ?: return@forEach
+            store.background(meta.id, bgName).apply { parentFile?.mkdirs() }.writeBytes(bytes)
+        }
         meta
     }
 
@@ -120,7 +127,8 @@ class Notebooks(private val context: Context) {
         var m = meta
         for (u in uris.take(MAX_IMPORT)) {
             val (p, bytes) = pageFromImage(u) ?: continue
-            store.background(m.id, p.background!!).apply { parentFile?.mkdirs() }.writeBytes(bytes)
+            val bgName = p.background ?: continue
+            store.background(m.id, bgName).apply { parentFile?.mkdirs() }.writeBytes(bytes)
             m = store.addPage(m, p)
         }
         m
@@ -131,14 +139,18 @@ class Notebooks(private val context: Context) {
         val pages = pagesFromPdf(uri)
         if (pages.isEmpty()) return@withContext null
         val meta = store.createWith(title ?: displayName(uri)?.removeSuffix(".pdf") ?: "PDF", pages.map { it.first })
-        pages.forEach { (p, bytes) -> store.background(meta.id, p.background!!).writeBytes(bytes) }
+        pages.forEach { (p, bytes) ->
+            val bgName = p.background ?: return@forEach
+            store.background(meta.id, bgName).apply { parentFile?.mkdirs() }.writeBytes(bytes)
+        }
         meta
     }
 
     suspend fun appendPdf(meta: NotebookMeta, uri: Uri): NotebookMeta = withContext(Dispatchers.IO) {
         var m = meta
         for ((p, bytes) in pagesFromPdf(uri)) {
-            store.background(m.id, p.background!!).apply { parentFile?.mkdirs() }.writeBytes(bytes)
+            val bgName = p.background ?: continue
+            store.background(m.id, bgName).apply { parentFile?.mkdirs() }.writeBytes(bytes)
             m = store.addPage(m, p)
         }
         m
@@ -166,13 +178,18 @@ class Notebooks(private val context: Context) {
                 for (i in 0 until minOf(pdf.pageCount, MAX_PDF_PAGES)) {
                     pdf.openPage(i).use { pg ->
                         val w = PDF_WIDTH
-                        val h = (w.toFloat() * pg.height / pg.width).toInt().coerceAtLeast(1)
+                        val pw = pg.width.coerceAtLeast(1)
+                        val ph = pg.height.coerceAtLeast(1)
+                        val h = (w.toFloat() * ph / pw).toInt().coerceIn(1, 3200)
                         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        bmp.eraseColor(Color.WHITE)
-                        pg.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        val page = InkPage(store.newId(), Paper.BLANK, null, PAGE_W * h / w)
-                        out += withName(page) to ImageUtils.toJpeg(bmp, 88)
-                        bmp.recycle()
+                        try {
+                            bmp.eraseColor(Color.WHITE)
+                            pg.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            val page = InkPage(store.newId(), Paper.BLANK, null, PAGE_W * h / w)
+                            out += withName(page) to ImageUtils.toJpeg(bmp, 88)
+                        } finally {
+                            bmp.recycle()
+                        }
                     }
                 }
             }

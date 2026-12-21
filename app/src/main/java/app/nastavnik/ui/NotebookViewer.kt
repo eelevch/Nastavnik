@@ -69,6 +69,8 @@ fun NotebookViewer(notebookId: Long, onBack: () -> Unit) {
     }
     val shownScale by animateFloatAsState(scale, spring(dampingRatio = 0.85f, stiffness = 600f), label = "zoom")
 
+    val pdfExporter = rememberNotebookPdfExporter()
+
     Column(Modifier.fillMaxSize().paperBackdrop()) {
         Row(
             Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -79,6 +81,12 @@ fun NotebookViewer(notebookId: Long, onBack: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(data?.first?.title.orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 1)
                 Text("только просмотр · пишут на планшете", style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft)
+            }
+            val loaded = data
+            if (loaded != null) {
+                RoundIconButton(R.drawable.ic_pdf, "Экспорт в PDF") {
+                    pdfExporter.exportPages(loaded.first, loaded.second)
+                }
             }
         }
         val d = data
@@ -108,7 +116,8 @@ private fun PageImage(notebookId: Long, page: InkPage, number: Int) {
     val bmp by produceState<ImageBitmap?>(null, page.id) {
         value = runCatching { context.app.notebooks.render(notebookId, page, 1_800_000).asImageBitmap() }.getOrNull()
     }
-    val ratio = PAGE_W / page.height.coerceAtLeast(1f)
+    val safeH = page.height.takeIf { it.isFinite() && it > 1f } ?: 1414f
+    val ratio = (PAGE_W / safeH).let { if (it.isFinite() && it > 0.05f) it else 0.707f }
     Box(
         Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(12.dp)).background(Color.White),
         contentAlignment = Alignment.Center,

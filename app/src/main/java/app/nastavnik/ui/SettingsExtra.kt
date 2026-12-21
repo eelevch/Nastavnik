@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.nastavnik.BuildConfig
 import app.nastavnik.R
 import app.nastavnik.ai.Pricing
 import app.nastavnik.ai.UsageLog
@@ -40,7 +41,9 @@ import app.nastavnik.data.UpdateInfo
 import app.nastavnik.data.Updater
 import app.nastavnik.study.Streaks
 import app.nastavnik.study.ruPlural
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -155,7 +158,7 @@ fun BackupSection() {
             onDismissRequest = { confirmUri = null },
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Восстановить из копии?") },
-            text = { Text("Тетради, чистовики, карточки, прогресс и настройки заменятся тем, что в копии. Потом приложение перезапустится. API-ключ останется прежним.") },
+            text = { Text("Тетради, прогресс и настройки заменятся тем, что в копии. Потом приложение перезапустится. API-ключ останется прежним.") },
             confirmButton = {
                 InkButton("Восстановить", danger = true) {
                     confirmUri = null
@@ -172,14 +175,18 @@ fun BackupSection() {
     SectionCard("Резервная копия") {
         FieldLabel(
             "Все записи в одном файле",
-            "Тетради, чистовики, задачи с наставником, карточки и прогресс. Сохрани на Диск — и на новом планшете всё вернётся.",
+            "Тетради, прогресс и настройки. Сохрани на Диск — и на новом устройстве всё вернётся.",
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             InkButton("Сохранить копию", icon = R.drawable.ic_share) {
                 val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                save.launch("Наставник-копия-$date.zip")
+                runCatching { save.launch("Наставник-копия-$date.zip") }
+                    .onFailure { status = "На устройстве не найден файловый менеджер." to Tone.ERROR }
             }
-            SoftButton("Восстановить") { open.launch(arrayOf("application/zip", "application/octet-stream")) }
+            SoftButton("Восстановить") {
+                runCatching { open.launch(arrayOf("application/zip", "application/octet-stream")) }
+                    .onFailure { status = "На устройстве не найден файловый менеджер." to Tone.ERROR }
+            }
         }
         status?.let { (text, tone) -> StatusLine(text, tone) }
     }
@@ -188,6 +195,7 @@ fun BackupSection() {
 /** Обновления: свежая сборка из GitHub ставится поверх, записи сохраняются. */
 @Composable
 fun UpdateSection() {
+    if (!BuildConfig.SELF_UPDATE) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val updater = remember { Updater(context.applicationContext) }
@@ -215,7 +223,7 @@ fun UpdateSection() {
                 scope.launch {
                     runCatching {
                         val apk = updater.download(f) { progress = it }
-                        val trust = updater.verify(apk, f.sha256)
+                        val trust = withContext(Dispatchers.IO) { updater.verify(apk, f.sha256) }
                         when (trust) {
                             is TrustResult.Valid -> {
                                 updater.install(apk)

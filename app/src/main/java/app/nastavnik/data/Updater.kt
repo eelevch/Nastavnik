@@ -35,9 +35,10 @@ class Updater(private val context: Context) {
         }
     }
 
-    /** Скачать APK в кэш; [progress] — доля от 0 до 1. */
+    /** Скачать APK в кэш; [progress] — доля от 0 до 1. Старые APK из кэша предварительно удаляются. */
     suspend fun download(info: UpdateInfo, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "export").apply { mkdirs() }
+        dir.listFiles()?.filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) }?.forEach { it.delete() }
         val file = File(dir, "nastavnik-${info.build}.apk")
         http.newCall(Request.Builder().url(info.apkUrl).build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("Не удалось скачать: ${resp.code}")
@@ -47,12 +48,18 @@ class Updater(private val context: Context) {
                 file.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
                     var done = 0L
+                    var lastReportAt = 0L
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
                         done += n
-                        if (total > 0) progress((done.toFloat() / total).coerceIn(0f, 1f))
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (total > 0 && (now - lastReportAt >= 60L || done >= total)) {
+                            lastReportAt = now
+                            val frac = (done.toFloat() / total).coerceIn(0f, 1f)
+                            withContext(Dispatchers.Main.immediate) { progress(frac) }
+                        }
                     }
                 }
             }
@@ -64,10 +71,12 @@ class Updater(private val context: Context) {
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
     fun openInstallPermission() {
-        context.startActivity(
-            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
 
     /** Проверка подписи, версии и контрольной суммы скачанного APK перед установкой. */
@@ -76,11 +85,13 @@ class Updater(private val context: Context) {
     }
 
     fun install(apk: File) {
-        val uri = NoteApps.uriFor(context, apk)
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        runCatching {
+            val uri = NoteApps.uriFor(context, apk)
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
 }
