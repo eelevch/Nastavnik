@@ -126,13 +126,15 @@ fun PhoneShell(
     onRunDiagnostic: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val isWeak = remember(context) { app.nastavnik.data.DeviceProfile.isWeakDevice(context) }
-    val useRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isWeak && tabBarPosition == TabBarPosition.BOTTOM
+    val isLowRam = remember(context) {
+        (context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice == true
+    }
+    val useRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isLowRam && tabBarPosition == TabBarPosition.BOTTOM
     val contentLayer = rememberGraphicsLayer()
     var rootHeightPx by remember { mutableIntStateOf(0) }
 
     val bottomInset = when (tabBarPosition) {
-        TabBarPosition.BOTTOM -> if (showBottomTabLabels) 84.dp else 68.dp
+        TabBarPosition.BOTTOM -> if (showBottomTabLabels) 96.dp else 80.dp
         TabBarPosition.BOTTOM_CAPSULE -> if (showBottomTabLabels) 88.dp else 76.dp
         TabBarPosition.LEFT, TabBarPosition.RIGHT, TabBarPosition.BOTH -> 24.dp
     }
@@ -252,19 +254,21 @@ fun TabRowBar(
 ) {
     val density = LocalDensity.current
     var barHeightPx by remember { mutableIntStateOf(0) }
+    val hasBlur = contentLayer != null && rootHeightPx > 0 && barHeightPx > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val fade = Brush.verticalGradient(
         0.00f to Color.Transparent,
-        0.18f to Brand.Paper.copy(alpha = if (contentLayer != null) 0.16f else 0.26f),
-        0.42f to Brand.Paper.copy(alpha = if (contentLayer != null) 0.48f else 0.66f),
-        0.70f to Brand.Paper.copy(alpha = if (contentLayer != null) 0.80f else 0.92f),
-        1.00f to Brand.Paper.copy(alpha = if (contentLayer != null) 0.95f else 0.99f),
+        0.14f to Brand.Paper.copy(alpha = if (hasBlur) 0.28f else 0.38f),
+        0.34f to Brand.Paper.copy(alpha = if (hasBlur) 0.68f else 0.80f),
+        0.56f to Brand.Paper.copy(alpha = if (hasBlur) 0.88f else 0.95f),
+        0.78f to Brand.Paper.copy(alpha = if (hasBlur) 0.95f else 0.99f),
+        1.00f to Brand.Paper.copy(alpha = if (hasBlur) 0.98f else 1.00f),
     )
     Box(
         modifier
             .fillMaxWidth()
             .onSizeChanged { barHeightPx = it.height },
     ) {
-        if (contentLayer != null && rootHeightPx > 0 && barHeightPx > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (hasBlur) {
             Box(
                 Modifier
                     .matchParentSize()
@@ -273,9 +277,10 @@ fun TabRowBar(
                         drawContent()
                         drawRect(
                             Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.28f to Color.Black,
-                                1f to Color.Black,
+                                0.00f to Color.Transparent,
+                                0.16f to Color.Black.copy(alpha = 0.65f),
+                                0.32f to Color.Black,
+                                1.00f to Color.Black,
                             ),
                             blendMode = BlendMode.DstIn,
                         )
@@ -286,7 +291,7 @@ fun TabRowBar(
                         .matchParentSize()
                         .clipToBounds()
                         .graphicsLayer {
-                            val r = with(density) { 28.dp.toPx() }
+                            val r = with(density) { 42.dp.toPx() }
                             renderEffect = BlurEffect(r, r, TileMode.Mirror)
                         }
                         .drawWithContent {
@@ -303,7 +308,7 @@ fun TabRowBar(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(top = if (showLabels) 52.dp else 46.dp)
+                .padding(top = if (showLabels) 58.dp else 52.dp)
                 .navigationBarsPadding()
                 .height(if (showLabels) 64.dp else 54.dp),
         ) {

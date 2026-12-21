@@ -947,10 +947,11 @@ fun MassBottomBar(
     val hasBlur = contentLayer != null && rootHeightPx > 0 && barHeightPx > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val fade = Brush.verticalGradient(
         0.00f to Color.Transparent,
-        0.18f to mc.bg.copy(alpha = if (hasBlur) 0.18f else 0.30f),
-        0.42f to mc.bg.copy(alpha = if (hasBlur) 0.54f else 0.72f),
-        0.70f to mc.bg.copy(alpha = if (hasBlur) 0.84f else 0.94f),
-        1.00f to mc.bg.copy(alpha = if (hasBlur) 0.97f else 1.00f),
+        0.14f to mc.bg.copy(alpha = if (hasBlur) 0.30f else 0.40f),
+        0.34f to mc.bg.copy(alpha = if (hasBlur) 0.70f else 0.82f),
+        0.56f to mc.bg.copy(alpha = if (hasBlur) 0.89f else 0.96f),
+        0.78f to mc.bg.copy(alpha = if (hasBlur) 0.96f else 0.99f),
+        1.00f to mc.bg.copy(alpha = if (hasBlur) 0.98f else 1.00f),
     )
 
     Box(
@@ -967,9 +968,10 @@ fun MassBottomBar(
                         drawContent()
                         drawRect(
                             Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.28f to Color.Black,
-                                1f to Color.Black,
+                                0.00f to Color.Transparent,
+                                0.16f to Color.Black.copy(alpha = 0.65f),
+                                0.32f to Color.Black,
+                                1.00f to Color.Black,
                             ),
                             blendMode = BlendMode.DstIn,
                         )
@@ -980,7 +982,7 @@ fun MassBottomBar(
                         .matchParentSize()
                         .clipToBounds()
                         .graphicsLayer {
-                            val r = with(density) { 36.dp.toPx() }
+                            val r = with(density) { 42.dp.toPx() }
                             renderEffect = BlurEffect(r, r, TileMode.Mirror)
                         }
                         .drawWithContent {
@@ -997,7 +999,7 @@ fun MassBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = if (showLabels) 52.dp else 46.dp)
+                .padding(top = if (showLabels) 58.dp else 52.dp)
                 .navigationBarsPadding()
                 .height(if (showLabels) 64.dp else 54.dp),
         ) {

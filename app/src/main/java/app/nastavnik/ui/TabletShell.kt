@@ -142,9 +142,11 @@ fun TabletShell(
     onRunDiagnostic: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val isWeak = remember(context) { app.nastavnik.data.DeviceProfile.isWeakDevice(context) }
+    val isLowRam = remember(context) {
+        (context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice == true
+    }
     val pos = TabBarPosition.forTablet(tabBarPosition.id)
-    val useRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isWeak && pos == TabBarPosition.BOTTOM
+    val useRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isLowRam && pos == TabBarPosition.BOTTOM
     val contentLayer = rememberGraphicsLayer()
     var rootHeightPx by remember { mutableIntStateOf(0) }
 
@@ -157,7 +159,7 @@ fun TabletShell(
         )
     }
     val bottomInset = when (pos) {
-        TabBarPosition.BOTTOM -> if (showBottomTabLabels) 84.dp else 68.dp
+        TabBarPosition.BOTTOM -> if (showBottomTabLabels) 96.dp else 80.dp
         TabBarPosition.BOTTOM_CAPSULE -> if (showBottomTabLabels) 88.dp else 76.dp
         TabBarPosition.LEFT, TabBarPosition.RIGHT, TabBarPosition.BOTH -> 24.dp
     }
