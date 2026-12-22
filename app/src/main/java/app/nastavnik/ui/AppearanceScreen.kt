@@ -127,30 +127,6 @@ fun AppearanceScreen(onBack: () -> Unit, initialMascotDemoMode: String? = null) 
             initialDemoModeName = initialMascotDemoMode,
         )
 
-        SectionCard("Иконка приложения") {
-            var selectedIcon by remember { mutableStateOf(AppIconManager.current(context)) }
-            var iconNotice by remember { mutableStateOf<String?>(null) }
-            FieldLabel(
-                "Значок на рабочем столе",
-                "Выбери стиль логотипа (Перо, Перо и книга или Акцент) и цвет: фирменный синий или белый.",
-            )
-            AppIconPickerGrid(
-                selected = selectedIcon,
-                onSelect = { next ->
-                    selectedIcon = next
-                    val ok = AppIconManager.apply(context, next)
-                    iconNotice = if (ok) {
-                        "Установлена иконка «${next.fullTitle}». Лаунчер обновит её за пару секунд."
-                    } else {
-                        "Не удалось сменить иконку на этом устройстве."
-                    }
-                },
-            )
-            iconNotice?.let { msg ->
-                Text(msg, style = MaterialTheme.typography.bodySmall, color = Brand.Accent)
-            }
-        }
-
         SectionCard("Режим") {
             Segmented(ThemeMode.entries.map { it to it.label }, mode) { repo.setThemeMode(it.name); refresh() }
             Text(

@@ -8,7 +8,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -56,16 +55,8 @@ class BubbleView(context: Context, private val listener: Listener) : View(contex
             invalidate()
         }
 
-    var customMascotCircle: Boolean = false
-        set(value) {
-            if (field == value) return
-            field = value
-            invalidate()
-        }
-
     private val spritePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val spriteDst = RectF()
-    private val spriteClipPath = Path()
 
     var mascotColor: MascotColor = MascotColor.SUNSET
         set(value) {
@@ -265,30 +256,11 @@ class BubbleView(context: Context, private val listener: Listener) : View(contex
         } else null
         if (customBmp != null && !customBmp.isRecycled) {
             val bobY = sin(t * 2.4f) * r * 0.05f
-            val left = cx - r
-            val top = cy - r + bobY
-            spriteDst.set(left, top, cx + r, cy + r + bobY)
-            canvas.save()
-            if (customMascotCircle) {
-                spriteClipPath.reset()
-                spriteClipPath.addCircle(cx, cy + bobY, r, Path.Direction.CW)
-                canvas.clipPath(spriteClipPath)
-                val bw = customBmp.width.toFloat().coerceAtLeast(1f)
-                val bh = customBmp.height.toFloat().coerceAtLeast(1f)
-                val sc = maxOf((r * 2f) / bw, (r * 2f) / bh)
-                val dw = bw * sc
-                val dh = bh * sc
-                spriteDst.set(cx - dw / 2f, cy + bobY - dh / 2f, cx + dw / 2f, cy + bobY + dh / 2f)
-            } else {
-                val bw = customBmp.width.toFloat().coerceAtLeast(1f)
-                val bh = customBmp.height.toFloat().coerceAtLeast(1f)
-                val sc = minOf((r * 2f) / bw, (r * 2f) / bh)
-                val dw = bw * sc
-                val dh = bh * sc
-                spriteDst.set(cx - dw / 2f, cy + bobY - dh / 2f, cx + dw / 2f, cy + bobY + dh / 2f)
-            }
+            val scale = 2f * r / maxOf(customBmp.width, customBmp.height)
+            val dx = customBmp.width * scale / 2f
+            val dy = customBmp.height * scale / 2f
+            spriteDst.set(cx - dx, cy + bobY - dy, cx + dx, cy + bobY + dy)
             canvas.drawBitmap(customBmp, null, spriteDst, spritePaint)
-            canvas.restore()
 
             if (System.currentTimeMillis() < flashUntil) {
                 canvas.drawCircle(cx, cy, r - flashRing.strokeWidth / 2f, flashRing)

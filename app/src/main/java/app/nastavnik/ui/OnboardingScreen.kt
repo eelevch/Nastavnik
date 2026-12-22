@@ -52,6 +52,7 @@ private data class Step(
 fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
     val context = LocalContext.current
     val settings = context.app.settings
+    var name by rememberSaveable { mutableStateOf(settings.learnerName()) }
     var index by rememberSaveable { mutableIntStateOf(0) }
     var permTick by remember { mutableIntStateOf(0) }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permTick++ }
@@ -63,8 +64,8 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
 
     val steps = listOf(
         Step(
-            "Привет! Я — Наставник",
-            "Пиши прямо в тетради стилусом или пальцем. Подсказываю, как решать, но не решаю за тебя. Дай пару разрешений.",
+            "Давай знакомиться",
+            "Я помогу найти ошибку в решении и подскажу следующий шаг.",
             done = true, actionLabel = null, action = null,
         ),
         Step(
@@ -86,8 +87,8 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
             done = hasKey, actionLabel = null, action = null,
         ),
         Step(
-            "Всё готово",
-            "Открой тетрадь и напиши решение — наставник готов помогать.",
+            if (name.isBlank()) "Всё готово" else "Всё готово, ${name.trim()}!",
+            "Открой тетрадь и запиши решение. Подключить ИИ можно в настройках.",
             done = true, actionLabel = null, action = null,
         ),
     )
@@ -122,7 +123,9 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
                 .padding(26.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (index == 0 || index == steps.lastIndex) {
+            if (index == 0) {
+                WelcomeBanner()
+            } else if (index == steps.lastIndex) {
                 MascotIcon(
                     writing = index == steps.lastIndex,
                     thinking = index == 0,
@@ -140,6 +143,9 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
             }
             Text(step.title, style = MaterialTheme.typography.headlineMedium)
             Text(step.why, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (index == 0) {
+                NameField(name) { name = it }
+            }
             if (index in 1 until steps.lastIndex && step.done && step.actionLabel != "Понятно") {
                 Box(
                     Modifier
@@ -170,7 +176,16 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
             Spacer(Modifier.weight(1f))
             if (index < steps.lastIndex) {
                 val canSkip = step.done || step.optional || index == 0 || step.title.startsWith("Нейросеть") || step.title == "Уведомления"
-                InkButton(if (step.done || index == 0) "Далее" else "Пропустить", enabled = canSkip) { index++ }
+                val action = when {
+                    index == 0 && name.isNotBlank() -> "Создать профиль"
+                    index == 0 -> "Продолжить без имени"
+                    step.done -> "Далее"
+                    else -> "Пропустить"
+                }
+                InkButton(action, enabled = canSkip) {
+                    if (index == 0) settings.setLearnerName(name)
+                    index++
+                }
             }
         }
         Text(
@@ -182,10 +197,41 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
                 .clip(CircleShape)
                 .clickable {
                     settings.setOnboardingDone(true)
+                    settings.setLearnerName(name)
                     onSkip()
                 }
                 .padding(horizontal = 16.dp, vertical = 10.dp),
         )
       }
+    }
+}
+
+@Composable
+internal fun WelcomeBanner() {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(
+                androidx.compose.ui.graphics.Color(0xFF0027CF),
+                androidx.compose.ui.graphics.Color(0xFF344FEC),
+            ))).padding(horizontal = 16.dp, vertical = 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(painterResource(R.drawable.ic_launcher_foreground), null,
+            tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(80.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Наставник", style = MaterialTheme.typography.titleLarge, color = androidx.compose.ui.graphics.Color.White)
+            Text("Учимся вместе", style = MaterialTheme.typography.bodyMedium,
+                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f))
+        }
+    }
+}
+
+@Composable
+internal fun NameField(name: String, onChange: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        AppTextField(name, { onChange(it.take(32)) }, "Имя или псевдоним")
+        Text("Имя хранится на устройстве. Можно оставить поле пустым.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

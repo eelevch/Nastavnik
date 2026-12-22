@@ -10,12 +10,12 @@ class NeuralSpeechTest {
         val text = "Что значит \"интеграл\"?\nОбъясни."
         val voices = NeuralSpeech.voices.map { it.first }
         assertEquals(listOf("de9a2c99fcee4dfbbaec90327eab36d8", "911cdc7841634850ba72d88f5ed8c576"), voices)
-        for (voice in voices) {
+        for (voice in voices + "933563129e564b19a115bedd57b7406a") {
             val request = NeuralSpeech.request("test-key", text, voice)
             assertEquals("https://api.fish.audio/v1/tts", request.url.toString())
             assertEquals("POST", request.method)
             assertEquals("Bearer test-key", request.header("Authorization"))
-            assertEquals("s3-pro-free", request.header("model"))
+            assertEquals("s3-pro", request.header("model"))
             val body = requireNotNull(request.body)
             assertEquals("json", body.contentType()?.subtype)
             val buffer = Buffer()
@@ -26,6 +26,9 @@ class NeuralSpeechTest {
             assertEquals("mp3", json.getValue("format").jsonPrimitive.content)
         }
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsInvalidId() { NeuralSpeech.request("key", "Привет", "../id") }
 
     @Test fun longTextIsNotTruncatedAndWordsStayTogether() {
         val text = ("Это предложение для чтения вслух. ").repeat(400).trim()

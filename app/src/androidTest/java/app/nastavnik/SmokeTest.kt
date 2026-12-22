@@ -14,6 +14,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import app.nastavnik.notes.CleanNoteParser
@@ -47,6 +48,12 @@ class SmokeTest {
     private val ctx = instr.targetContext
     private val device = UiDevice.getInstance(instr)
     private val pkg = ctx.packageName
+
+    @org.junit.Before
+    fun setUp() {
+        // Mascot animations keep sending accessibility events. Bound implicit waits per lookup.
+        Configurator.getInstance().waitForIdleTimeout = 500L
+    }
 
     @After
     fun tearDown() {

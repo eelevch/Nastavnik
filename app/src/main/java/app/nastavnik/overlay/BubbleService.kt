@@ -370,7 +370,6 @@ class BubbleService : LifecycleService(), BubbleView.Listener, SpeechInput.Callb
         bubble.mascotColor = MascotColor.fromId(s.mascotColor)
         bubble.themeAccentArgb = if (s.accent != 0) s.accent else 0xFF2563EB.toInt()
         bubble.customMascotEnabled = s.customMascotEnabled
-        bubble.customMascotCircle = s.customMascotCircle
         bubble.invalidate()
         if (bubbleAdded) placeBubble(s.bubbleSide, s.bubbleYFraction)
     }

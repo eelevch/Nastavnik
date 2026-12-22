@@ -1,5 +1,6 @@
 package app.nastavnik.ui
 
+import app.nastavnik.study.NeuralSpeech
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -403,61 +404,83 @@ private fun MentorSettingsPage(tablet: Boolean, s: AppSettings, repo: SettingsRe
             repo.setTtsVoice(it)
             context.app.speaker.refreshVoice()
         }
-        CollapsibleBlock("Расширенные настройки голоса") {
-            val speaker = context.app.speaker
-            LaunchedEffect(Unit) { speaker.prepare() }
-            val voices by speaker.voices.collectAsStateWithLifecycle()
-            var selectedVoice by remember { mutableStateOf(speaker.selectedVoice()) }
-            var neural by remember { mutableStateOf(speaker.neuralEnabled()) }
-            var neuralVoice by remember { mutableStateOf(speaker.neuralVoice()) }
-            val speechProblem by speaker.problem.collectAsStateWithLifecycle()
-            if (!BuildConfig.MASS) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        FieldLabel("Fish Audio · s3-pro-free", "Текст для озвучки отправляется в Fish Audio. Без ключа используется системный голос.")
-                    }
-                    AppSwitch(neural) { neural = it; speaker.setNeural(it) }
+        VoiceSettings(repo)
+    }
+}
+
+@Composable
+internal fun VoiceSettings(repo: SettingsRepo) {
+    val context = LocalContext.current
+    CollapsibleBlock("Расширенные настройки голоса") {
+        val speaker = context.app.speaker
+        LaunchedEffect(Unit) { speaker.prepare() }
+        val voices by speaker.voices.collectAsStateWithLifecycle()
+        var selectedVoice by remember { mutableStateOf(speaker.selectedVoice()) }
+        var neural by remember { mutableStateOf(speaker.neuralEnabled()) }
+        var neuralVoice by remember { mutableStateOf(speaker.neuralVoice()) }
+        val speechProblem by speaker.problem.collectAsStateWithLifecycle()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                FieldLabel("Fish Audio · s3-pro", "Текст для озвучки отправляется в Fish Audio. Без ключа используется системный голос.")
+            }
+            AppSwitch(neural) { neural = it; speaker.setNeural(it) }
+        }
+        if (neural) {
+            var key by remember { mutableStateOf(repo.fishKey()) }
+            AppTextField(
+                value = key,
+                onValueChange = {
+                    speaker.stop()
+                    key = it.trim()
+                    repo.setFishKey(key)
+                },
+                label = "Ваш API-ключ с сайта Fish Audio",
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                ),
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            )
+            speaker.neuralVoices.forEach { (id, label) ->
+                RadioRow(neuralVoice == id, label) {
+                    neuralVoice = id
+                    speaker.setNeuralVoice(id)
                 }
             }
-            if (!BuildConfig.MASS && neural) {
-                var key by remember { mutableStateOf(repo.fishKey()) }
-                AppTextField(
-                    value = key,
-                    onValueChange = {
-                        speaker.stop()
-                        key = it.trim()
-                        repo.setFishKey(key)
-                    },
-                    label = "Ваш API-ключ с сайта Fish Audio",
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
-                    ),
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                )
-                speaker.neuralVoices.forEach { (id, label) ->
-                    RadioRow(neuralVoice == id, label) {
-                        neuralVoice = id
-                        speaker.setNeuralVoice(id)
+            var customId by remember(neuralVoice) {
+                mutableStateOf(neuralVoice.takeUnless { id -> speaker.neuralVoices.any { it.first == id } }.orEmpty())
+            }
+            AppTextField(
+                value = customId,
+                onValueChange = { customId = it.trim().lowercase() },
+                label = "Свой ID голоса Fish Audio",
+            )
+            if (customId.isNotEmpty() && customId != neuralVoice) {
+                if (NeuralSpeech.validVoiceId(customId)) {
+                    SoftButton("Выбрать голос") {
+                        speaker.setNeuralVoice(customId)
+                        neuralVoice = customId
                     }
+                } else {
+                    Text("Вставь 32 символа ID из библиотеки Fish Audio", color = MaterialTheme.colorScheme.error)
                 }
-                if (key.isNotBlank()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SoftButton("Послушать") { speaker.speak("Привет! Я помогу разобраться с задачей.") }
-                        SoftButton("Остановить") { speaker.stop() }
-                    }
+            }
+            if (key.isNotBlank() && (customId.isEmpty() || customId == neuralVoice)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SoftButton("Послушать") { speaker.speak("Привет! Я помогу разобраться с задачей.") }
+                    SoftButton("Остановить") { speaker.stop() }
                 }
-                speechProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            } else {
-                RadioRow(selectedVoice.isEmpty(), "Системный автоматически") {
-                    selectedVoice = ""
-                    speaker.selectVoice("")
-                }
-                voices.forEach { voice ->
-                    RadioRow(selectedVoice == voice.name, voice.name + if (voice.isNetworkConnectionRequired) " · онлайн" else " · офлайн") {
-                        selectedVoice = voice.name
-                        speaker.selectVoice(voice.name)
-                        speaker.speak("Привет! Давай разберёмся вместе.")
-                    }
+            }
+            speechProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        } else {
+            RadioRow(selectedVoice.isEmpty(), "Системный автоматически") {
+                selectedVoice = ""
+                speaker.selectVoice("")
+            }
+            voices.forEach { voice ->
+                RadioRow(selectedVoice == voice.name, voice.name + if (voice.isNetworkConnectionRequired) " · онлайн" else " · офлайн") {
+                    selectedVoice = voice.name
+                    speaker.selectVoice(voice.name)
+                    speaker.speak("Привет! Давай разберёмся вместе.")
                 }
             }
         }

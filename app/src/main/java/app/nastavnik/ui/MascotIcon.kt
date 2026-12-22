@@ -96,7 +96,6 @@ fun MascotIcon(
         CustomSpriteMascot(
             bitmap = customSprite!!,
             emotion = resolvedEmotion,
-            circleCrop = Brand.customMascotCircle,
             thinking = thinking || resolvedEmotion == MascotEmotion.THINKING,
             speaking = speaking || resolvedEmotion == MascotEmotion.SPEAKING,
             listening = listening || resolvedEmotion == MascotEmotion.LISTENING,
@@ -523,7 +522,6 @@ fun MascotBadge(
 private fun CustomSpriteMascot(
     bitmap: ImageBitmap,
     emotion: MascotEmotion,
-    circleCrop: Boolean,
     thinking: Boolean,
     speaking: Boolean,
     listening: Boolean,
@@ -622,7 +620,7 @@ private fun CustomSpriteMascot(
             Image(
                 bitmap = bmp,
                 contentDescription = null,
-                contentScale = if (circleCrop) ContentScale.Crop else ContentScale.Fit,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .size(sizeDp * 0.88f)
                     .graphicsLayer {
@@ -630,8 +628,7 @@ private fun CustomSpriteMascot(
                         rotationZ = tiltDeg
                         scaleX = scalePulse
                         scaleY = scalePulse
-                    }
-                    .then(if (circleCrop) Modifier.clip(CircleShape) else Modifier),
+                    },
             )
         }
     }

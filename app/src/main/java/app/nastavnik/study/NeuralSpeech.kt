@@ -32,7 +32,10 @@ internal object NeuralSpeech {
         return result
     }
 
+    fun validVoiceId(id: String) = id.matches(Regex("[a-fA-F0-9]{32}"))
+
     fun request(key: String, text: String, voice: String): Request {
+        require(validVoiceId(voice)) { "Неверный ID голоса Fish Audio" }
         val body = buildJsonObject {
             put("text", text)
             put("reference_id", voice)
@@ -40,7 +43,7 @@ internal object NeuralSpeech {
         }
         return Request.Builder().url("https://api.fish.audio/v1/tts")
             .header("Authorization", "Bearer $key")
-            .header("model", "s3-pro-free")
+            .header("model", "s3-pro")
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
     }
 
@@ -61,6 +64,7 @@ internal object NeuralSpeech {
                     response.use {
                         val result = runCatching {
                             check(it.isSuccessful) { when (it.code) {
+                                400, 404, 422 -> "Проверь ID голоса и доступность модели Fish Audio"
                                 401, 403 -> "Проверь ключ Fish Audio и доступ к озвучке"
                                 429 -> "Лимит озвучки Fish Audio исчерпан"
                                 else -> "Сервис озвучки недоступен (HTTP ${it.code})"

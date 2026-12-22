@@ -1,11 +1,8 @@
 package app.nastavnik.ui
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
+import android.graphics.*
 import android.net.Uri
-import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -78,10 +75,15 @@ object CustomMascotSprites {
     var version by mutableIntStateOf(0)
         private set
 
-    private data class CachedEntry(val stamp: Long, val bitmap: Bitmap, val imageBitmap: ImageBitmap)
+    fun refresh() {
+        cache.clear()
+        version++
+    }
+
+    private data class CachedEntry(val file: File, val stamp: Long, val bitmap: Bitmap, val imageBitmap: ImageBitmap)
     private val cache = ConcurrentHashMap<MascotEmotion, CachedEntry>()
 
-    private fun dir(context: Context): File = File(context.filesDir, "custom/mascot").apply { mkdirs() }
+    private fun dir(context: Context): File = MascotLibrary(context).directory.apply { mkdirs() }
 
     fun fileFor(context: Context, emotion: MascotEmotion): File = File(dir(context), "sprite_${emotion.id}.png")
 
@@ -101,20 +103,24 @@ object CustomMascotSprites {
         MascotEmotion.resolveFallback(requested, availableEmotions(context))
 
     /** Сохраняет выбранное изображение как PNG с сохранением альфа-канала (прозрачности). */
-    suspend fun save(context: Context, emotion: MascotEmotion, uri: Uri): Boolean = withContext(Dispatchers.IO) {
-        val bmp = decodeScaledBitmap(context, uri) ?: return@withContext false
+    suspend fun save(context: Context, emotion: MascotEmotion, uri: Uri): Boolean {
         val dst = fileFor(context, emotion)
-        val tmp = File(dst.parentFile, "${dst.name}.tmp")
+        return writeSprite(context, emotion, uri, dst)
+    }
+
+    private suspend fun writeSprite(context: Context, emotion: MascotEmotion, uri: Uri, dst: File): Boolean = withContext(Dispatchers.IO) {
+        val bmp = decodeScaledBitmap(context, uri) ?: return@withContext false
+        val tmp = File(dst.parentFile, "${dst.name}.${java.util.UUID.randomUUID()}.tmp")
         val ok = try {
             FileOutputStream(tmp).use { out ->
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                check(bmp.compress(Bitmap.CompressFormat.PNG, 100, out))
             }
-            if (dst.exists()) dst.delete()
             tmp.renameTo(dst)
         } catch (_: Throwable) {
             runCatching { tmp.delete() }
             false
         } finally {
+            tmp.delete()
             if (!bmp.isRecycled) bmp.recycle()
         }
         if (ok) {
@@ -150,7 +156,7 @@ object CustomMascotSprites {
         val file = fileFor(context, target)
         if (!file.exists() || file.length() <= 0L) return null
         val stamp = file.lastModified()
-        cache[target]?.takeIf { it.stamp == stamp && !it.bitmap.isRecycled }?.let { return it.imageBitmap }
+        cache[target]?.takeIf { it.file == file && it.stamp == stamp && !it.bitmap.isRecycled }?.let { return it.imageBitmap }
         return withContext(Dispatchers.IO) {
             loadAndCache(target, file, stamp)?.imageBitmap
         }
@@ -162,7 +168,7 @@ object CustomMascotSprites {
         val file = fileFor(context, target)
         if (!file.exists() || file.length() <= 0L) return null
         val stamp = file.lastModified()
-        cache[target]?.takeIf { it.stamp == stamp && !it.bitmap.isRecycled }?.let { return it.bitmap }
+        cache[target]?.takeIf { it.file == file && it.stamp == stamp && !it.bitmap.isRecycled }?.let { return it.bitmap }
         return loadAndCache(target, file, stamp)?.bitmap
     }
 
@@ -171,51 +177,38 @@ object CustomMascotSprites {
             val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
             BitmapFactory.decodeFile(file.absolutePath, opts)
         }.getOrNull() ?: return null
-        val entry = CachedEntry(stamp, bmp, bmp.asImageBitmap())
+        val entry = CachedEntry(file, stamp, bmp, bmp.asImageBitmap())
         cache[emotion] = entry
         return entry
     }
 
     private fun decodeScaledBitmap(context: Context, uri: Uri): Bitmap? = runCatching {
-        if (Build.VERSION.SDK_INT >= 28) {
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
-            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                val side = max(info.size.width, info.size.height)
-                if (side > MAX_SIDE) {
-                    val scale = MAX_SIDE.toFloat() / side.toFloat()
-                    decoder.setTargetSize(
-                        (info.size.width * scale).roundToInt().coerceAtLeast(1),
-                        (info.size.height * scale).roundToInt().coerceAtLeast(1),
-                    )
-                }
-            }
-        } else {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            val side = max(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
-            var sample = 1
-            while (side / sample > MAX_SIDE * 2) sample *= 2
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-                ?: return@runCatching null
-            val rawSide = max(raw.width, raw.height)
-            if (rawSide <= MAX_SIDE) {
-                raw
-            } else {
-                val scale = MAX_SIDE.toFloat() / rawSide.toFloat()
-                val scaled = Bitmap.createScaledBitmap(
-                    raw,
-                    (raw.width * scale).roundToInt().coerceAtLeast(1),
-                    (raw.height * scale).roundToInt().coerceAtLeast(1),
-                    true,
+        // Inspect the decoder's format before normalizing every saved sprite to PNG.
+        var png = false
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            png = info.mimeType == "image/png"
+            val side = max(info.size.width, info.size.height)
+            if (side > MAX_SIDE) {
+                val scale = MAX_SIDE.toFloat() / side
+                decoder.setTargetSize(
+                    (info.size.width * scale).roundToInt().coerceAtLeast(1),
+                    (info.size.height * scale).roundToInt().coerceAtLeast(1),
                 )
-                if (scaled !== raw && !raw.isRecycled) raw.recycle()
-                scaled
             }
         }
+        if (png) return@runCatching bitmap
+        val size = minOf(bitmap.width, bitmap.height)
+        val radius = size / 2f
+        val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                setLocalMatrix(Matrix().apply { setTranslate(radius - bitmap.width / 2f, radius - bitmap.height / 2f) })
+            }
+        }
+        Canvas(result).drawCircle(radius, radius, radius, paint)
+        bitmap.recycle()
+        result
     }.getOrNull()
 }

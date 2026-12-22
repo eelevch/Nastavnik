@@ -59,6 +59,8 @@ class CampusFlowTest {
 
     @Before
     fun setUp() {
+        // Mascot animations keep sending accessibility events. Bound implicit waits per lookup.
+        Configurator.getInstance().waitForIdleTimeout = 500L
         device.executeShellCommand("settings put global hide_error_dialogs 1")
         // Иначе поверх экрана выскочит системный вопрос про уведомления.
         device.executeShellCommand("pm grant ${ctx.packageName} android.permission.POST_NOTIFICATIONS")

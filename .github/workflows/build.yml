@@ -111,6 +111,13 @@ jobs:
           if-no-files-found: error
 
   smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    env:
+      SHARD_INDEX: ${{ matrix.shard }}
+      SHARD_COUNT: ${{ strategy.job-total }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -155,7 +162,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-reports
+          name: smoke-reports-${{ matrix.shard }}
           path: app/build/reports/androidTests/
           if-no-files-found: ignore
 

@@ -78,33 +78,16 @@ object ModelPresets {
     private val hydrogen = ModelPreset("gemini-4-hydrogen", "Gemini 4 Hydrogen", "gemini-4-hydrogen")
 
     fun mentor(provider: AiProvider): List<ModelPreset> = when (provider) {
-        AiProvider.ANTHROPIC -> ClaudeModel.entries.map { ModelPreset(it.id, it.label, it.hint) }
-        AiProvider.GEMINI -> listOf(
-            hydrogen,
-            ModelPreset("gemini-flash-latest", "Gemini Flash (последняя)", "быстро и недорого, есть бесплатный лимит"),
-            ModelPreset("gemini-pro-latest", "Gemini Pro (последняя)", "для сложных задач"),
-            ModelPreset("gemini-flash-lite-latest", "Gemini Flash-Lite (последняя)", "самая дешёвая"),
-        )
-        AiProvider.GIGACHAT -> listOf(
-            ModelPreset("GigaChat-2", "GigaChat 2 (базовая)", "Текст — экономно; фото автоматически уходят в GigaChat 2 Pro"),
-            ModelPreset("GigaChat-2-Pro", "GigaChat 2 Pro", "40 млн бесплатных токенов/год, понимает фото и формулы"),
-            ModelPreset("GigaChat-2-Max", "GigaChat 2 Max", "25 млн бесплатных токенов/год, для сложных задач"),
-        )
-        AiProvider.OPENAI_COMPAT -> listOf(
-            luna, hydrogen,
-            ModelPreset("gpt-5-mini", "GPT-5 mini", "OpenAI, быстро и недорого"),
-            ModelPreset("gpt-5", "GPT-5", "OpenAI, для сложных задач"),
-        )
-        // Прокси сам решает, куда отправить модель; эти имена понимают Claudex и CLIProxyAPI.
-        AiProvider.ANTHROPIC_COMPAT -> listOf(
-            luna, hydrogen,
-            ModelPreset("claude-sonnet-4-5", "claude-sonnet-4-5", "частое имя модели в прокси"),
-            ModelPreset("claude-opus-4-1", "claude-opus-4-1", "для сложных задач"),
-            ModelPreset("gpt-5-codex", "gpt-5-codex", "если прокси работает через подписку Codex"),
-        )
+        AiProvider.ANTHROPIC, AiProvider.GIGACHAT -> emptyList()
+        AiProvider.GEMINI -> listOf(hydrogen)
+        AiProvider.OPENAI_COMPAT, AiProvider.ANTHROPIC_COMPAT -> listOf(luna, hydrogen)
     }
 
-    fun defaultMentor(provider: AiProvider): String = mentor(provider).first().id
+    fun defaultMentor(provider: AiProvider): String = when (provider) {
+        AiProvider.ANTHROPIC -> ClaudeModel.entries.first().id
+        AiProvider.GIGACHAT -> "GigaChat-2"
+        else -> mentor(provider).first().id
+    }
 
     fun defaultClean(provider: AiProvider): String = when (provider) {
         AiProvider.GEMINI -> "gemini-flash-latest"
@@ -135,6 +118,7 @@ object OpenAiCompatPresets {
     const val OPENAI = "https://api.openai.com/v1"
     const val OPENROUTER = "https://openrouter.ai/api/v1"
     val all = listOf(
+        "Clodex" to "https://clodex.xyz/v1",
         "Yandex AI Studio (РФ)" to YANDEX,
         "ProxyAPI (РФ без VPN)" to PROXYAPI,
         "AITUNNEL (РФ без VPN)" to AITUNNEL,

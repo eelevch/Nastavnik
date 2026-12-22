@@ -158,7 +158,7 @@ class MainActivity : ComponentActivity() {
         } else {
             screen = savedInstanceState?.getString(KEY_SCREEN)
                 ?: screenFrom(intent)
-                ?: if (app.settings.load().onboardingDone || !app.isTablet()) {
+                ?: if (app.settings.load().onboardingDone) {
                     SCREEN_HOME
                 } else {
                     SCREEN_ONBOARDING
@@ -657,9 +657,8 @@ class MainActivity : ComponentActivity() {
         enableHighRefreshRate()
         resumeTick++
         if (!BuildConfig.MASS) app.sync.onForeground()
-        // Оценки, виджет, иконка и телеметрия — в фоне, чтобы первый кадр при возврате открывался плавно.
+        // Оценки, виджет и телеметрия — в фоне, чтобы первый кадр при возврате открывался плавно.
         app.appScope.launch(Dispatchers.IO) {
-            runCatching { AppIconManager.migrateToNewDefaultLogoOnce(this@MainActivity) }
             if (!BuildConfig.MASS) {
                 runCatching { StudyWidget.refresh(this@MainActivity) }
                 runCatching { app.grades.refresh(); app.grades.refreshLks() }
@@ -892,5 +891,4 @@ internal fun appearanceOf(st: AppSettings) = Appearance(
     mascotColor = MascotColor.fromId(st.mascotColor),
     visionStyle = MentorVisionStyle.fromId(st.mentorVisionStyle),
     customMascotEnabled = st.customMascotEnabled,
-    customMascotCircle = st.customMascotCircle,
 )

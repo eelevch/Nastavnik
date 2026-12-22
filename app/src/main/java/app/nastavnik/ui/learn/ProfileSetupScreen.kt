@@ -106,6 +106,7 @@ fun ProfileSetupScreen(
     val scope = rememberCoroutineScope()
     val mc = MassColors.current
 
+    var name by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(host.settings.learnerName()) }
     val savedGrade = remember { host.settings.learnerGrade() }
     val savedGoal = remember { host.settings.learnerGoal() }
 
@@ -124,6 +125,7 @@ fun ProfileSetupScreen(
 
     fun saveProfile(markDone: Boolean) {
         val g = Prompts.effectiveMassGrade(grade)
+        host.settings.setLearnerName(name)
         host.settings.setLearnerGrade(g)
         host.settings.setLearnerGoal(goal)
         if (markDone) host.settings.setProfileDone(true)
@@ -167,16 +169,8 @@ fun ProfileSetupScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             if (step == SetupStep.PROFILE) {
-                Spacer(Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    MassMascot(
-                        sizeDp = 82.dp,
-                        mascotColorId = host.settings.mascotColor(),
-                    )
-                }
+                app.nastavnik.ui.WelcomeBanner()
+                app.nastavnik.ui.NameField(name) { name = it }
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -217,6 +211,7 @@ fun ProfileSetupScreen(
                                     12 -> LearnerGoal.UNI
                                     else -> LearnerGoal.NONE
                                 }
+                                host.settings.setLearnerName(name)
                                 host.settings.setLearnerGrade(g)
                                 host.settings.setLearnerGoal(goal)
                                 host.settings.setProfileDone(true)

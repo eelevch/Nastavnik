@@ -51,9 +51,6 @@ import app.nastavnik.ai.Prompts
 import app.nastavnik.app
 import app.nastavnik.learn.ProgramRepo
 import app.nastavnik.theme.MascotColor
-import app.nastavnik.ui.AppIconChoice
-import app.nastavnik.ui.AppIconManager
-import app.nastavnik.ui.AppIconPickerDialog
 import app.nastavnik.ui.CustomMascotDialog
 import app.nastavnik.ui.CustomMascotSprites
 import kotlinx.coroutines.Dispatchers
@@ -87,8 +84,6 @@ fun MeScreen(
     var coachCount by remember { mutableIntStateOf(0) }
     var showGradeSheet by remember { mutableStateOf(false) }
     var showSpriteDialog by remember { mutableStateOf(false) }
-    var showIconDialog by remember { mutableStateOf(false) }
-    var currentAppIcon by remember { mutableStateOf(AppIconManager.current(context)) }
     val spriteVersion = CustomMascotSprites.version
     val spriteCount = remember(spriteVersion) { CustomMascotSprites.configuredCount(context) }
 
@@ -117,7 +112,7 @@ fun MeScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "Профиль",
+                text = host.settings.learnerName().ifBlank { "Профиль" },
                 style = MaterialTheme.typography.headlineMedium,
                 color = mc.ink,
             )
@@ -236,14 +231,6 @@ fun MeScreen(
                     onClick = onOpenMap,
                 )
                 MassGroupRow(
-                    title = "Иконка приложения",
-                    subtitle = "Перо, Перо и книга или Акцент · синий и белый",
-                    icon = R.drawable.ic_image,
-                    badgeText = currentAppIcon.styleTitle,
-                    showDivider = true,
-                    onClick = { showIconDialog = true },
-                )
-                MassGroupRow(
                     title = "Настройки и резервная копия",
                     subtitle = "Ключ GigaChat, тема оформления, размер текста, экспорт",
                     icon = R.drawable.ic_tune,
@@ -260,13 +247,6 @@ fun MeScreen(
         CustomMascotDialog(
             repo = host.settings,
             onDismiss = { showSpriteDialog = false },
-        )
-    }
-
-    if (showIconDialog) {
-        AppIconPickerDialog(
-            onDismiss = { showIconDialog = false },
-            onApplied = { currentAppIcon = it },
         )
     }
 

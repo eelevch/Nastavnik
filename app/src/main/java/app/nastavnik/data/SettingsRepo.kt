@@ -127,7 +127,6 @@ data class AppSettings(
     /** Использовать пользовательский спрайт маскота с эмоциями вместо 3D-сферы. */
     val customMascotEnabled: Boolean = false,
     /** Обрезать пользовательский спрайт в круг (false — сохранять прозрачность PNG). */
-    val customMascotCircle: Boolean = false,
 )
 
 /**
@@ -222,7 +221,6 @@ class SettingsRepo(private val context: Context) {
         mentorDockX = mentorDockX(),
         mentorDockY = mentorDockY(),
         customMascotEnabled = customMascotEnabled(),
-        customMascotCircle = customMascotCircle(),
     )
 
     /**
@@ -267,8 +265,6 @@ class SettingsRepo(private val context: Context) {
     }
     fun customMascotEnabled(): Boolean = prefs.getBoolean(K_CUSTOM_MASCOT_ENABLED, false)
     fun setCustomMascotEnabled(on: Boolean) = prefs.edit { putBoolean(K_CUSTOM_MASCOT_ENABLED, on) }
-    fun customMascotCircle(): Boolean = prefs.getBoolean(K_CUSTOM_MASCOT_CIRCLE, false)
-    fun setCustomMascotCircle(on: Boolean) = prefs.edit { putBoolean(K_CUSTOM_MASCOT_CIRCLE, on) }
 
     /** Подсказки по жестам листа показаны (один раз). */
     fun editorTipsShown(): Boolean = prefs.getBoolean(K_TIPS, false)
@@ -327,6 +323,9 @@ class SettingsRepo(private val context: Context) {
 
     fun showAmbientMentor(): Boolean = prefs.getBoolean(K_AMBIENT_MENTOR, true)
     fun setShowAmbientMentor(on: Boolean) = prefs.edit { putBoolean(K_AMBIENT_MENTOR, on) }
+
+    fun learnerName(): String = prefs.getString("learner_name", "").orEmpty()
+    fun setLearnerName(name: String) = prefs.edit { putString("learner_name", name.trim().take(32)) }
 
     fun learnerGrade(): Int = prefs.getInt(K_LEARNER_GRADE, 0)
     fun setLearnerGrade(grade: Int) = prefs.edit { putInt(K_LEARNER_GRADE, grade.coerceIn(0, 13)) }
@@ -852,6 +851,5 @@ class SettingsRepo(private val context: Context) {
         private const val K_MENTOR_DOCK_X = "mentor_dock_x"
         private const val K_MENTOR_DOCK_Y = "mentor_dock_y"
         private const val K_CUSTOM_MASCOT_ENABLED = "custom_mascot_enabled"
-        private const val K_CUSTOM_MASCOT_CIRCLE = "custom_mascot_circle"
     }
 }

@@ -12,11 +12,19 @@ logpid=$!
 
 export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx2048m"
 
-./gradlew --no-daemon :app:connectedSiriusReleaseAndroidTest
+args=("-Pandroid.testInstrumentationRunnerArguments.timeout_msec=300000")
+if [[ -n "${SHARD_INDEX:-}" ]]; then
+    args+=("-Pandroid.testInstrumentationRunnerArguments.numShards=${SHARD_COUNT:?}"
+           "-Pandroid.testInstrumentationRunnerArguments.shardIndex=$SHARD_INDEX")
+fi
+# Show the running test even if Gradle hangs and Actions terminates the job.
+adb logcat -v brief TestRunner:I AndroidRuntime:E '*:S' &
+progress=$!
+./gradlew --no-daemon :app:connectedSiriusReleaseAndroidTest "${args[@]}"
 code=$?
 
 sleep 2
-kill $logpid 2>/dev/null || true
+kill "$progress" "$logpid" 2>/dev/null || true
 echo "===== logcat (SmokeTest / System.out / ошибки) ====="
 cat smoke-logcat.txt
 exit $code

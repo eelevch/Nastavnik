@@ -100,7 +100,8 @@ fun HomeHeader(now: LocalDateTime, status: String, actions: @Composable RowScope
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", ru)).replaceFirstChar { it.titlecase(ru) } + " · " + greeting(now.hour),
+                now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", ru)).replaceFirstChar { it.titlecase(ru) } + " · " + greeting(now.hour) +
+                    LocalContext.current.app.settings.learnerName().let { if (it.isBlank()) "" else ", $it" },
                 style = MaterialTheme.typography.labelLarge, color = Brand.InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(status, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

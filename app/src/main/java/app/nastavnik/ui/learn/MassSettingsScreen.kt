@@ -45,8 +45,6 @@ import app.nastavnik.data.UpdateInfo
 import app.nastavnik.data.Updater
 import app.nastavnik.study.ruPlural
 import app.nastavnik.theme.TabBarPosition
-import app.nastavnik.ui.AppIconManager
-import app.nastavnik.ui.AppIconPickerGrid
 import app.nastavnik.ui.CustomMascotDialog
 import app.nastavnik.ui.CustomMascotSprites
 import app.nastavnik.ui.ThemeMode
@@ -483,21 +481,11 @@ fun MassSettingsScreen(
                     onDismiss = { showSpriteDialog = false },
                 )
             }
+        }
 
-            var selectedIcon by remember { mutableStateOf(AppIconManager.current(context)) }
-            var iconStatus by remember { mutableStateOf<String?>(null) }
-            Text("Иконка приложения", style = MaterialTheme.typography.labelLarge, color = mc.inkSoft)
-            AppIconPickerGrid(
-                selected = selectedIcon,
-                onSelect = { next ->
-                    selectedIcon = next
-                    val ok = AppIconManager.apply(context, next)
-                    iconStatus = if (ok) "Иконка изменена: ${next.fullTitle}" else "Не удалось сменить иконку."
-                },
-            )
-            iconStatus?.let { msg ->
-                Text(msg, style = MaterialTheme.typography.bodySmall, color = mc.accent)
-            }
+        MassSectionHeader(title = "Голос")
+        MassCard(contentPadding = PaddingValues(16.dp)) {
+            app.nastavnik.ui.VoiceSettings(repo)
         }
 
         // 4. Данные (резервная копия + сброс карты знаний в нативном стиле MassKit)

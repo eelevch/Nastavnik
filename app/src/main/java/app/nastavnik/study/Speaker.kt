@@ -25,8 +25,8 @@ class Speaker(private val context: Context) {
     private var audioFile: File? = null
     private val _problem = MutableStateFlow<String?>(null)
     val problem = _problem.asStateFlow()
-    fun neuralEnabled() = if (BuildConfig.MASS) false else prefs.getBoolean("neural", true)
-    fun setNeural(enabled: Boolean) { stop(); prefs.edit().putBoolean("neural", if (BuildConfig.MASS) false else enabled).apply() }
+    fun neuralEnabled() = prefs.getBoolean("neural", !BuildConfig.MASS)
+    fun setNeural(enabled: Boolean) { stop(); prefs.edit().putBoolean("neural", enabled).apply() }
     fun neuralVoice() = prefs.getString("fish_voice", null) ?: NeuralSpeech.DEFAULT_VOICE
     fun setNeuralVoice(name: String) { stop(); prefs.edit().putString("fish_voice", name).apply() }
     val neuralVoices get() = NeuralSpeech.voices

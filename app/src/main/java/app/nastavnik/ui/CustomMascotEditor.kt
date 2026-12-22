@@ -69,7 +69,6 @@ fun CustomMascotEditorContent(
     val spriteVersion = CustomMascotSprites.version
 
     var enabled by remember { mutableStateOf(repo.customMascotEnabled()) }
-    var circleCrop by remember { mutableStateOf(repo.customMascotCircle()) }
     var pickingFor by remember { mutableStateOf<MascotEmotion?>(null) }
     var previewEmotion by remember { mutableStateOf(MascotEmotion.IDLE) }
     var statusText by remember { mutableStateOf<String?>(null) }
@@ -119,6 +118,11 @@ fun CustomMascotEditorContent(
         }
 
         if (enabled) {
+            MascotProfiles {
+                statusText = null
+                previewEmotion = MascotEmotion.IDLE
+                onChanged()
+            }
             if (showPreviewStage) {
                 // Живое превью с переключением всех 7 эмоций
                 Column(
@@ -168,21 +172,8 @@ fun CustomMascotEditorContent(
                 }
             }
 
-            // 2. Форма кадрирования (PNG с прозрачностью vs круг)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Форма спрайта", style = MaterialTheme.typography.labelLarge, color = Brand.Ink)
-                Segmented(
-                    options = listOf(false to "PNG без рамки", true to "В круге"),
-                    selected = circleCrop,
-                ) { next ->
-                    circleCrop = next
-                    repo.setCustomMascotCircle(next)
-                    onChanged()
-                }
-            }
-
             Text(
-                "Загрузи картинку для «Спокойный» — она станет базовой. Остальные эмоции можно добавить отдельно (поддерживаются PNG с прозрачным фоном).",
+                "«Спокойный» заменяет недостающие эмоции. PNG сохраняет контур и прозрачность, остальные картинки обрезаются по кругу.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -196,7 +187,6 @@ fun CustomMascotEditorContent(
                 MascotEmotion.entries.forEach { emo ->
                     EmotionSpriteRow(
                         emotion = emo,
-                        circleCrop = circleCrop,
                         version = spriteVersion,
                         onPick = { launchPick(emo) },
                         onClear = {
@@ -216,7 +206,7 @@ fun CustomMascotEditorContent(
                     icon = R.drawable.ic_trash,
                 ) {
                     CustomMascotSprites.clearAll(context)
-                    statusText = "Все пользовательские спрайты очищены."
+                    statusText = "Картинки этого маскота удалены."
                     onChanged()
                 }
             }
@@ -227,7 +217,6 @@ fun CustomMascotEditorContent(
 @Composable
 private fun EmotionSpriteRow(
     emotion: MascotEmotion,
-    circleCrop: Boolean,
     version: Int,
     onPick: () -> Unit,
     onClear: () -> Unit,
@@ -254,7 +243,7 @@ private fun EmotionSpriteRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val thumbShape = if (circleCrop) CircleShape else RoundedCornerShape(10.dp)
+        val thumbShape = androidx.compose.ui.graphics.RectangleShape
         Box(
             Modifier
                 .size(44.dp)
@@ -269,8 +258,8 @@ private fun EmotionSpriteRow(
                 Image(
                     bitmap = bmp,
                     contentDescription = emotion.title,
-                    contentScale = if (circleCrop) ContentScale.Crop else ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().padding(if (circleCrop) 0.dp else 3.dp),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(3.dp),
                 )
             } else {
                 Icon(
