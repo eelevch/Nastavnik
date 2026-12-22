@@ -126,7 +126,10 @@ data class AppSettings(
     val mentorDockY: Float = 0.92f,
     /** Использовать пользовательский спрайт маскота с эмоциями вместо 3D-сферы. */
     val customMascotEnabled: Boolean = false,
-    /** Обрезать пользовательский спрайт в круг (false — сохранять прозрачность PNG). */
+    /** Стиль дизайна интерфейса: "standard" (Стандартный) или "experimental" (Экспериментальный). */
+    val uiDesignStyle: String = "standard",
+    /** Формат новых страниц/тетрадей по умолчанию: true — бесконечное полотно, false — лист A4. */
+    val defaultInfiniteCanvas: Boolean = false,
 )
 
 /**
@@ -221,6 +224,8 @@ class SettingsRepo(private val context: Context) {
         mentorDockX = mentorDockX(),
         mentorDockY = mentorDockY(),
         customMascotEnabled = customMascotEnabled(),
+        uiDesignStyle = uiDesignStyle(),
+        defaultInfiniteCanvas = defaultInfiniteCanvas(),
     )
 
     /**
@@ -240,6 +245,10 @@ class SettingsRepo(private val context: Context) {
     fun setAccent(c: Int) = prefs.edit { putInt(K_ACCENT, c) }
     fun setBackdrop(name: String) = prefs.edit { putString(K_BACKDROP, name) }
     fun setTextScale(k: Float) = prefs.edit { putFloat(K_TEXT_SCALE, k.coerceIn(0.9f, 1.25f)) }
+    fun uiDesignStyle(): String = prefs.getString(K_UI_DESIGN_STYLE, "standard") ?: "standard"
+    fun setUiDesignStyle(id: String) = prefs.edit { putString(K_UI_DESIGN_STYLE, if (id == "experimental") "experimental" else "standard") }
+    fun defaultInfiniteCanvas(): Boolean = prefs.getBoolean(K_DEFAULT_INFINITE, false)
+    fun setDefaultInfiniteCanvas(on: Boolean) = prefs.edit { putBoolean(K_DEFAULT_INFINITE, on) }
 
     /** Плашка инструментов в тетради: у какого края и на какой высоте. */
     fun railRight(): Boolean = prefs.getBoolean(K_RAIL_RIGHT, false)
@@ -851,5 +860,7 @@ class SettingsRepo(private val context: Context) {
         private const val K_MENTOR_DOCK_X = "mentor_dock_x"
         private const val K_MENTOR_DOCK_Y = "mentor_dock_y"
         private const val K_CUSTOM_MASCOT_ENABLED = "custom_mascot_enabled"
+        private const val K_UI_DESIGN_STYLE = "ui_design_style"
+        private const val K_DEFAULT_INFINITE = "default_infinite_canvas"
     }
 }

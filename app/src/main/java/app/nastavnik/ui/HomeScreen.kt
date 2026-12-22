@@ -194,7 +194,8 @@ internal fun NotebooksSection(resumeTick: Int, go: (String) -> Unit, openNoteboo
                 busy = busy,
                 onNew = {
                     scope.launch {
-                        val (m, _) = withContext(Dispatchers.IO) { nbs.store.create(nbs.defaultTitle(), Paper.GRID) }
+                        val inf = context.app.settings.defaultInfiniteCanvas()
+                        val (m, _) = withContext(Dispatchers.IO) { nbs.store.create(nbs.defaultTitle(), Paper.GRID, infinite = inf) }
                         openNotebook(m.id)
                     }
                 },
@@ -284,7 +285,7 @@ private fun RecentNotebook(m: NotebookMeta, onOpen: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(1f / 1.25f)
                 .enter().glass(RoundedCornerShape(22.dp), 8.dp, strong = true)
-                .border(0.8.dp, Brand.Line.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                .then(if (!Brand.experimental) Modifier.border(0.8.dp, Brand.Line.copy(alpha = 0.5f), RoundedCornerShape(22.dp)) else Modifier)
                 .padding(6.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(PageDrawer.PAPER))

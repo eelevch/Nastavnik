@@ -67,33 +67,8 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Вход в «Оформление» из настроек: мини-палитра текущей темы и стрелка. */
-@Composable
-fun AppearanceEntry(onOpen: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .glass()
-            .clickable(onClick = onOpen)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
-            listOf(Brand.BlobCool, Brand.BlobWarm, Brand.Accent).forEach {
-                Box(Modifier.size(30.dp).clip(CircleShape).background(it).border(2.dp, Brand.Glass, CircleShape))
-            }
-        }
-        Column(Modifier.weight(1f)) {
-            Text("Оформление", style = MaterialTheme.typography.titleMedium)
-            Text("${Brand.current.name} · темы, акцент, фон, размер текста", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = Brand.InkSoft, modifier = Modifier.size(18.dp))
-    }
-}
-
 /**
- * Оформление: светлая и тёмная тема из галереи, режим, свой акцент, фон и размер текста.
+ * Оформление: стиль интерфейса, светлая и тёмная тема из галереи, режим, свой акцент, фон и размер текста.
  * Всё применяется сразу и плавно; лист тетради всегда белый.
  */
 @Composable
@@ -116,9 +91,26 @@ fun AppearanceScreen(onBack: () -> Unit, initialMascotDemoMode: String? = null) 
         pickBackdrop.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
     val mode = runCatching { ThemeMode.valueOf(s.themeMode) }.getOrDefault(ThemeMode.LIGHT)
+    val designStyle = UiDesignStyle.byId(s.uiDesignStyle)
 
     ScreenScaffold(title = "Оформление", onBack = onBack) {
         SheetPreview()
+
+        SectionCard("Дизайн интерфейса") {
+            Segmented(UiDesignStyle.entries.map { it to it.label }, designStyle) {
+                repo.setUiDesignStyle(it.id)
+                refresh()
+            }
+            Text(
+                if (designStyle == UiDesignStyle.EXPERIMENTAL) {
+                    "Экспериментальный — современный студийный стиль с чёткими контурами, мягкой глубиной, скользящими индикаторами и свежей типографикой."
+                } else {
+                    "Стандартный — привычный мягкий интерфейс с улучшенной плавностью всех переходов."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         MascotStyleCard(
             s = s,

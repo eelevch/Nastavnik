@@ -164,7 +164,18 @@ enum class Backdrop(val label: String) { BLOBS("Пятна"), LIVE("Живые")
 /** Как выбрана тема в настройках. */
 enum class ThemeMode(val label: String) { SYSTEM("Как в системе"), LIGHT("Светлая"), DARK("Тёмная") }
 
-/** Всё оформление: режим, светлая и тёмная тема, свой акцент (0 — как в теме), фон и размер текста. */
+/** Стиль интерфейса: привычный стандартный или новый экспериментальный. */
+enum class UiDesignStyle(val id: String, val label: String) {
+    STANDARD("standard", "Стандартный"),
+    EXPERIMENTAL("experimental", "Экспериментальный"),
+    ;
+
+    companion object {
+        fun byId(id: String?): UiDesignStyle = entries.firstOrNull { it.id == id } ?: STANDARD
+    }
+}
+
+/** Всё оформление: режим, светлая и тёмная тема, свой акцент (0 — как в теме), фон, стиль и размер текста. */
 @Immutable
 data class Appearance(
     val mode: ThemeMode = ThemeMode.LIGHT,
@@ -176,6 +187,7 @@ data class Appearance(
     val mascotColor: MascotColor = MascotColor.SUNSET,
     val visionStyle: MentorVisionStyle = MentorVisionStyle.AURORA_SCAN,
     val customMascotEnabled: Boolean = false,
+    val designStyle: UiDesignStyle = UiDesignStyle.STANDARD,
 ) {
     fun resolve(systemDark: Boolean): Palette {
         val useDark = when (mode) {
@@ -183,7 +195,24 @@ data class Appearance(
             ThemeMode.LIGHT -> false
             ThemeMode.DARK -> true
         }
-        val base = if (useDark) Palettes.byId(dark, Palettes.GRAPHITE) else Palettes.byId(light, Palettes.PAPER)
+        val raw = if (useDark) Palettes.byId(dark, Palettes.GRAPHITE) else Palettes.byId(light, Palettes.PAPER)
+        val base = if (designStyle == UiDesignStyle.EXPERIMENTAL) {
+            if (useDark) raw.copy(
+                paper = Color(0xFF0A0D14),
+                glass = Color(0xFF141925),
+                line = Color(0x28E2E8F5),
+                ink = Color(0xFFF1F5FB),
+                inkSoft = Color(0xFF8F9BB3),
+            ) else raw.copy(
+                paper = Color(0xFFF3F5F9),
+                glass = Color(0xFFFFFFFF),
+                line = Color(0x18131B2E),
+                ink = Color(0xFF111726),
+                inkSoft = Color(0xFF5D687E),
+            )
+        } else {
+            raw
+        }
         if (accent == 0) return base
         val a = Color(accent)
         // Текст на акценте: белый на тёмном акценте, тёмный на светлом.
@@ -202,6 +231,8 @@ object Brand {
     var mascotColor by mutableStateOf(MascotColor.SUNSET)
     var visionStyle by mutableStateOf(MentorVisionStyle.AURORA_SCAN)
     var customMascotEnabled by mutableStateOf(false)
+    var designStyle by mutableStateOf(UiDesignStyle.STANDARD)
+    val experimental: Boolean get() = designStyle == UiDesignStyle.EXPERIMENTAL
 
     /** Своя картинка фона (для [Backdrop.IMAGE]). */
     var backdropImage by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
@@ -245,23 +276,30 @@ val Onest = FontFamily(
     Font(R.font.onest_bold, FontWeight.Bold),
 )
 
-private fun typography(k: Float): Typography {
-    fun t(size: Int, line: Int, weight: FontWeight, tracking: Double = 0.0) =
-        TextStyle(fontFamily = Onest, fontSize = (size * k).sp, lineHeight = (line * k).sp, fontWeight = weight, letterSpacing = tracking.sp)
+private fun typography(k: Float, experimental: Boolean = false): Typography {
+    fun t(size: Int, line: Int, weight: FontWeight, tracking: Double = 0.0, tnum: Boolean = false) =
+        TextStyle(
+            fontFamily = Onest,
+            fontSize = (size * k).sp,
+            lineHeight = (line * k).sp,
+            fontWeight = weight,
+            letterSpacing = tracking.sp,
+            fontFeatureSettings = if (tnum || experimental) "tnum" else null,
+        )
     return Typography(
-        displaySmall = t(34, 40, FontWeight.Bold, -0.6),
-        headlineLarge = t(30, 36, FontWeight.Bold, -0.5),
-        headlineMedium = t(26, 32, FontWeight.Bold, -0.4),
-        headlineSmall = t(22, 28, FontWeight.SemiBold, -0.3),
-        titleLarge = t(20, 26, FontWeight.SemiBold, -0.2),
-        titleMedium = t(17, 22, FontWeight.SemiBold),
+        displaySmall = t(34, 40, FontWeight.Bold, if (experimental) -0.9 else -0.6, true),
+        headlineLarge = t(30, 36, FontWeight.Bold, if (experimental) -0.7 else -0.5, true),
+        headlineMedium = t(26, 32, FontWeight.Bold, if (experimental) -0.6 else -0.4, true),
+        headlineSmall = t(22, 28, FontWeight.SemiBold, if (experimental) -0.4 else -0.3, true),
+        titleLarge = t(20, 26, FontWeight.SemiBold, -0.25),
+        titleMedium = t(17, 22, FontWeight.SemiBold, -0.1),
         titleSmall = t(15, 20, FontWeight.SemiBold),
         bodyLarge = t(16, 24, FontWeight.Normal),
         bodyMedium = t(15, 22, FontWeight.Normal),
         bodySmall = t(13, 18, FontWeight.Normal),
-        labelLarge = t(15, 20, FontWeight.SemiBold),
-        labelMedium = t(13, 18, FontWeight.Medium),
-        labelSmall = t(12, 16, FontWeight.SemiBold, 0.4),
+        labelLarge = t(15, 20, FontWeight.SemiBold, 0.0, true),
+        labelMedium = t(13, 18, FontWeight.Medium, 0.0, true),
+        labelSmall = t(12, 16, FontWeight.SemiBold, if (experimental) 0.55 else 0.4, true),
     )
 }
 
@@ -329,6 +367,7 @@ fun NastavnikTheme(appearance: Appearance = Appearance(), content: @Composable (
     Brand.mascotColor = appearance.mascotColor
     Brand.visionStyle = appearance.visionStyle
     Brand.customMascotEnabled = appearance.customMascotEnabled
+    Brand.designStyle = appearance.designStyle
     // Своя картинка фона — загружаем, когда выбрана (и заново, если её сменили).
     val context = androidx.compose.ui.platform.LocalContext.current
     val image by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, appearance.backdrop, CustomImages.version) {
@@ -349,16 +388,19 @@ fun NastavnikTheme(appearance: Appearance = Appearance(), content: @Composable (
         }
     }
 
-    val typography = remember(appearance.textScale) { typography(appearance.textScale) }
+    val typography = remember(appearance.textScale, appearance.designStyle) {
+        typography(appearance.textScale, appearance.designStyle == UiDesignStyle.EXPERIMENTAL)
+    }
+    val exp = appearance.designStyle == UiDesignStyle.EXPERIMENTAL
     MaterialTheme(
         colorScheme = scheme(palette),
         typography = typography,
         shapes = Shapes(
-            extraSmall = RoundedCornerShape(10.dp),
-            small = RoundedCornerShape(14.dp),
-            medium = RoundedCornerShape(18.dp),
-            large = RoundedCornerShape(24.dp),
-            extraLarge = RoundedCornerShape(28.dp),
+            extraSmall = RoundedCornerShape(if (exp) 8.dp else 10.dp),
+            small = RoundedCornerShape(if (exp) 12.dp else 14.dp),
+            medium = RoundedCornerShape(if (exp) 16.dp else 18.dp),
+            large = RoundedCornerShape(if (exp) 18.dp else 24.dp),
+            extraLarge = RoundedCornerShape(if (exp) 22.dp else 28.dp),
         ),
     ) {
         // Текст без явного цвета — цвета темы (на прозрачном фоне Scaffold иначе остаётся чёрным).

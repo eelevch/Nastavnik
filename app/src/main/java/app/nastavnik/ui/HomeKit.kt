@@ -94,17 +94,38 @@ private fun greeting(hour: Int) = when (hour) {
     else -> "Доброй ночи"
 }
 
-/** Шапка: дата с приветствием мелко, крупно — что сейчас; справа кнопки. */
+/** Шапка: дата с приветствием мелко (в экспериментальном стиле — акцентной капсулой), крупно — что сейчас; справа кнопки. */
 @Composable
 fun HomeHeader(now: LocalDateTime, status: String, actions: @Composable RowScope.() -> Unit) {
+    val exp = Brand.experimental
+    val dateLine = now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", ru)).replaceFirstChar { it.titlecase(ru) } + " · " + greeting(now.hour) +
+        LocalContext.current.app.settings.learnerName().let { if (it.isBlank()) "" else ", $it" }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (exp) 6.dp else 2.dp)) {
+            if (exp) {
+                Text(
+                    dateLine,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Brand.Accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Brand.AccentSoft)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            } else {
+                Text(
+                    dateLine,
+                    style = MaterialTheme.typography.labelLarge, color = Brand.InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
-                now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", ru)).replaceFirstChar { it.titlecase(ru) } + " · " + greeting(now.hour) +
-                    LocalContext.current.app.settings.learnerName().let { if (it.isBlank()) "" else ", $it" },
-                style = MaterialTheme.typography.labelLarge, color = Brand.InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                status,
+                style = if (exp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            Text(status, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         actions()
     }
@@ -194,18 +215,21 @@ fun HomeTile(
     extra: @Composable ColumnScope.() -> Unit = {},
 ) {
     val src = remember { MutableInteractionSource() }
+    val exp = Brand.experimental
+    val shape = RoundedCornerShape(if (exp) 18.dp else 24.dp)
+    val badgeShape = if (exp) RoundedCornerShape(10.dp) else CircleShape
     Column(
         modifier
             .heightIn(min = 124.dp)
             .enter()
             .pressable(src)
-            .glass(RoundedCornerShape(24.dp), 10.dp)
-            .border(0.8.dp, Brand.Line.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
+            .glass(shape, 10.dp)
+            .then(if (exp) Modifier else Modifier.border(0.8.dp, Brand.Line.copy(alpha = 0.45f), shape))
             .clickable(src, indication = ripple(), onClick = onClick)
             .padding(14.dp),
     ) {
         Box(
-            Modifier.size(32.dp).clip(CircleShape).background(if (accent) Brand.Accent else Brand.Accent.copy(alpha = 0.12f)),
+            Modifier.size(34.dp).clip(badgeShape).background(if (accent) Brand.Accent else Brand.Accent.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center,
         ) { Icon(painterResource(icon), contentDescription = null, tint = if (accent) Brand.OnAccent else Brand.Accent, modifier = Modifier.size(17.dp)) }
         Text(big, style = MaterialTheme.typography.headlineSmall, maxLines = 1, modifier = Modifier.padding(top = 10.dp))

@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -305,57 +306,97 @@ fun TabRowBar(
             }
         }
         Box(Modifier.matchParentSize().background(fade))
-        Row(
+        val exp = Brand.experimental
+        val selIdx = items.indexOfFirst { it.third }.coerceAtLeast(0)
+        Box(
             Modifier
                 .fillMaxWidth()
                 .padding(top = if (showLabels) 58.dp else 52.dp)
-                .navigationBarsPadding()
-                .height(if (showLabels) 64.dp else 54.dp),
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.BottomCenter,
         ) {
-            items.forEachIndexed { i, (title, icon, sel) ->
-                val fg by animateColorAsState(
-                    if (sel) Brand.Accent else Brand.InkSoft.copy(alpha = 0.68f),
-                    tween(240, easing = Motion.Emphasized),
-                    label = "tabColor",
-                )
-                val iconScale by animateFloatAsState(
-                    if (sel) (if (showLabels) 1.08f else 1.10f) else 1f,
-                    spring(dampingRatio = 0.88f, stiffness = 500f),
-                    label = "tabIconScale",
-                )
-                val source = remember { MutableInteractionSource() }
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .pressable(source)
-                        .clickable(source, indication = null) { onClick(i) }
-                        .then(if (showLabels) Modifier else Modifier.padding(bottom = 11.dp))
-                        .semantics { contentDescription = title; selected = sel },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = if (showLabels) Arrangement.Center else Arrangement.Bottom,
-                ) {
-                    Icon(
-                        painterResource(icon),
-                        contentDescription = null,
-                        tint = fg,
-                        modifier = Modifier
-                            .size(if (showLabels) 24.dp else 29.dp)
-                            .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+            Box(
+                Modifier
+                    .then(
+                        if (exp) {
+                            Modifier
+                                .widthIn(max = 460.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .glass(RoundedCornerShape(22.dp), 12.dp, strong = true)
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
                     )
-                    if (showLabels) {
-                        Text(
-                            title,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
-                            color = fg,
-                            maxLines = 1,
-                            modifier = Modifier.padding(top = 4.dp),
+                    .height(if (showLabels) 60.dp else 52.dp),
+            ) {
+            if (exp && items.isNotEmpty()) {
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val slotW = maxWidth / items.size
+                    val pillX by androidx.compose.animation.core.animateDpAsState(
+                        targetValue = slotW * selIdx,
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
+                        label = "expTabPill",
+                    )
+                    Box(
+                        Modifier
+                            .offset(x = pillX)
+                            .width(slotW)
+                            .fillMaxHeight()
+                            .padding(horizontal = 4.dp, vertical = 5.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Brand.AccentSoft),
+                    )
+                }
+            }
+            Row(Modifier.fillMaxSize()) {
+                items.forEachIndexed { i, (title, icon, sel) ->
+                    val fg by animateColorAsState(
+                        if (sel) Brand.Accent else Brand.InkSoft.copy(alpha = 0.68f),
+                        tween(220, easing = Motion.Emphasized),
+                        label = "tabColor",
+                    )
+                    val iconScale by animateFloatAsState(
+                        if (sel) (if (showLabels) 1.08f else 1.10f) else 1f,
+                        spring(dampingRatio = 0.88f, stiffness = 500f),
+                        label = "tabIconScale",
+                    )
+                    val source = remember { MutableInteractionSource() }
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .pressable(source)
+                            .clickable(source, indication = null) { onClick(i) }
+                            .then(if (showLabels || exp) Modifier else Modifier.padding(bottom = 11.dp))
+                            .semantics { contentDescription = title; selected = sel },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = if (showLabels || exp) Arrangement.Center else Arrangement.Bottom,
+                    ) {
+                        Icon(
+                            painterResource(icon),
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier
+                                .size(if (showLabels) 23.dp else 27.dp)
+                                .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
                         )
+                        if (showLabels) {
+                            Text(
+                                title,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = fg,
+                                maxLines = 1,
+                                modifier = Modifier.padding(top = 3.dp),
+                            )
+                        }
                     }
                 }
             }
+        }
         }
     }
 }
@@ -463,13 +504,6 @@ private fun QuickChip(
             maxLines = 1,
         )
     }
-}
-
-/** Число, которое «докручивается» до значения. */
-@Composable
-fun AnimatedCount(n: Int) {
-    val shown by animateFloatAsState(n.toFloat(), tween(700), label = "count")
-    Text(shown.toInt().toString(), style = MaterialTheme.typography.displaySmall)
 }
 
 /** Точка синхронизации: дышит, пока идёт; зелёная — всё хорошо, красная — ошибка. */
