@@ -692,16 +692,8 @@ private fun NotebookTopBar(
     val mentorState by ctl.mentor.state.collectAsState()
     val effectiveBusy = mentorState.busy || (ctl.debugVisionAnswer?.streaming == true)
     val rowScroll = rememberScrollState()
-    val itemsWidth = ctl.topBarItems.fold(0) { total, item ->
-        total + when (item) {
-            NotebookBarItem.TITLE -> 183
-            NotebookBarItem.PAGES -> 166
-            NotebookBarItem.CHAT -> 80
-            NotebookBarItem.TOOL_BAR_TOGGLE -> 0
-            else -> 38
-        }
-    }
-    val isWide = LocalConfiguration.current.screenWidthDp >= itemsWidth + 560
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val isWide = screenWidthDp >= 600
     val inlineTools = isWide && (NotebookBarItem.TOOL_BAR_TOGGLE in ctl.topBarItems)
 
     @Composable
@@ -725,7 +717,13 @@ private fun NotebookTopBar(
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = if (inlineTools) 150.dp else 210.dp),
+                            modifier = Modifier.widthIn(
+                                max = when {
+                                    !inlineTools -> 210.dp
+                                    screenWidthDp < 1100 -> 114.dp
+                                    else -> 150.dp
+                                },
+                            ),
                         )
                         if (subj.isNotEmpty() && !inlineTools) {
                             Text(
@@ -902,9 +900,9 @@ private fun NotebookTopBar(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             BarButton(R.drawable.ic_arrow_back, "Назад", onClick = onBack)
 

@@ -668,7 +668,7 @@ private fun InlineColorStrip(
     onPick: (Int) -> Unit,
 ) {
     val shape = if (marker) RoundedCornerShape(5.dp) else CircleShape
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         colors.forEach { col ->
             val on = selected == col
             Box(
@@ -745,7 +745,7 @@ private fun InlineNumericStepper(
     ) {
         Box(
             Modifier
-                .size(22.dp)
+                .size(19.dp)
                 .clickable(onClick = onMinus)
                 .semantics { contentDescription = "Уменьшить толщину" },
             contentAlignment = Alignment.Center,
@@ -761,11 +761,11 @@ private fun InlineNumericStepper(
             overflow = TextOverflow.Clip,
             modifier = Modifier
                 .clickable(onClick = onTapValue)
-                .padding(horizontal = 3.dp),
+                .padding(horizontal = 2.dp),
         )
         Box(
             Modifier
-                .size(22.dp)
+                .size(19.dp)
                 .clickable(onClick = onPlus)
                 .semantics { contentDescription = "Увеличить толщину" },
             contentAlignment = Alignment.Center,
