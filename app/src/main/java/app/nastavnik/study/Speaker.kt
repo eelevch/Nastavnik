@@ -58,7 +58,11 @@ class Speaker(private val context: Context) {
     val wordBeat = _wordBeat.asStateFlow()
 
     /** Прочитать текст подсказки (Markdown + LaTeX). Новое чтение прерывает предыдущее. */
-    fun speak(markdown: String) {
+    fun speak(markdown: String) = play(markdown, preview = false)
+
+    fun previewFish() = play("Привет! Я помогу разобраться с задачей.", preview = true)
+
+    private fun play(markdown: String, preview: Boolean) {
         val text = SpeakText.from(markdown)
         if (text.isBlank()) return
         stop()
@@ -67,18 +71,29 @@ class Speaker(private val context: Context) {
             val app = context.applicationContext as? NastavnikApp
             val key = app?.settings?.fishKey().orEmpty()
             if (key.isBlank()) {
-                speakSystem(text)
+                if (preview) _problem.value = "Введи API-ключ Fish Audio." else speakSystem(text)
                 return
             }
             val voice = neuralVoice()
-            val model = fishModel()
+            val selected = fishModel()
             _isSpeaking.value = true
             val generation = playbackGeneration
             neuralJob = scope.launch {
+                var model = selected
+                var playing = false
                 try {
                     // Последовательные фрагменты позволяют читать длинные ответы целиком.
                     for (chunk in NeuralSpeech.chunks(text)) {
-                        val bytes = NeuralSpeech.generate(key, chunk, voice, model)
+                        playing = false
+                        val (used, bytes) = NeuralSpeech.withFreeFallback(model) { requested ->
+                            ensureActive()
+                            model = requested
+                            NeuralSpeech.generate(key, chunk, voice, requested)
+                        }
+                        if (used != selected) {
+                            _problem.value = "${selected.label} вернула HTTP 402. Для этого ответа используется ${used.label}."
+                        }
+                        playing = true
                         ensureActive()
                         val file = File.createTempFile("mentor-voice-", ".mp3", context.cacheDir)
                         audioFile = file
@@ -104,7 +119,7 @@ class Speaker(private val context: Context) {
                                 if (continuation.isActive) continuation.resumeWithException(IllegalStateException("Не удалось воспроизвести голос"))
                                 true
                             }
-                            media.setDataSource(file.absolutePath)
+                            file.inputStream().use { media.setDataSource(it.fd) }
                             media.setOnPreparedListener { mp ->
                                 if (!continuation.isActive) return@setOnPreparedListener
                                 runCatching { mp.start() }.onFailure { err ->
@@ -119,10 +134,12 @@ class Speaker(private val context: Context) {
                     throw e
                 } catch (e: Exception) {
                     if (generation == playbackGeneration) {
-                        _problem.value = if (e is IllegalStateException) e.message else "Fish Audio недоступен"
+                        _problem.value = if (playing) {
+                            "Fish Audio · ${model.label}. Аудио получено, но Android не смог его воспроизвести."
+                        } else NeuralSpeech.failureMessage(e, model)
                         releaseAudio()
                         _isSpeaking.value = false
-                        speakSystem(text)
+                        if (!preview) speakSystem(text)
                         return@launch
                     }
                 } finally {

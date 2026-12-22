@@ -445,7 +445,7 @@ internal fun VoiceSettings(repo: SettingsRepo) {
             )
             var model by remember { mutableStateOf(speaker.fishModel()) }
             var showModels by remember { mutableStateOf(false) }
-            FieldLabel("Модель озвучки", "Доступность и стоимость зависят от тарифа Fish Audio.")
+            FieldLabel("Модель озвучки", "Без средств на балансе выбери S3 Pro Free. При HTTP 402 платную модель заменит S3 Pro Free для текущего ответа.")
             Box {
                 SoftButton("${model.label}  ▾", modifier = Modifier.fillMaxWidth()) { showModels = true }
                 DropdownMenu(expanded = showModels, onDismissRequest = { showModels = false }) {
@@ -489,7 +489,7 @@ internal fun VoiceSettings(repo: SettingsRepo) {
             }
             if (key.isNotBlank() && (customId.isEmpty() || customId == neuralVoice)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SoftButton("Послушать") { speaker.speak("Привет! Я помогу разобраться с задачей.") }
+                    SoftButton("Послушать") { speaker.previewFish() }
                     SoftButton("Остановить") { speaker.stop() }
                 }
             }

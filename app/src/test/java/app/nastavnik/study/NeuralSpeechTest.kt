@@ -43,9 +43,26 @@ class NeuralSpeechTest {
         }
     }
 
-    @Test fun missingOrUnknownModelKeepsPreviousDefault() {
-        assertEquals(FishModel.S3_PRO, FishModel.fromId(null))
-        assertEquals(FishModel.S3_PRO, FishModel.fromId("retired"))
+    @Test fun missingOrUnknownModelUsesFreeTier() {
+        assertEquals(FishModel.S3_PRO_FREE, FishModel.fromId(null))
+        assertEquals(FishModel.S3_PRO_FREE, FishModel.fromId("retired"))
+    }
+
+    @Test fun retriesOnlyPaid402Once() = kotlinx.coroutines.runBlocking {
+        for (selected in FishModel.entries) {
+            for (status in listOf(401, 402, 429)) {
+                val attempts = mutableListOf<FishModel>()
+                val error = runCatching {
+                    NeuralSpeech.withFreeFallback(selected) {
+                        attempts += it
+                        throw FishHttpError(status, it)
+                    }
+                }.exceptionOrNull()
+                val retry = status == 402 && !selected.id.endsWith("-free")
+                assertEquals(if (retry) listOf(selected, FishModel.S3_PRO_FREE) else listOf(selected), attempts)
+                assertEquals(status, (error as FishHttpError).status)
+            }
+        }
     }
 
     @Test fun longTextIsNotTruncatedAndWordsStayTogether() {

@@ -20,11 +20,49 @@ internal enum class FishModel(val id: String, val label: String) {
     S1("s1", "S1");
 
     companion object {
-        fun fromId(id: String?): FishModel = entries.firstOrNull { it.id == id } ?: S3_PRO
+        fun fromId(id: String?): FishModel = entries.firstOrNull { it.id == id } ?: S3_PRO_FREE
     }
 }
 
+internal class FishHttpError(val status: Int, model: FishModel) : IllegalStateException(
+    "Fish Audio · ${model.label} (HTTP $status). " + when (status) {
+        400, 404, 422 -> "Проверь ID голоса и доступность модели."
+        401, 403 -> "Проверь API-ключ и права доступа."
+        402 -> "Проверь баланс API и лимит расходов ключа в Fish Audio."
+        429 -> "Достигнут лимит запросов. Попробуй позже."
+        else -> "Сервис не смог обработать запрос."
+    }
+)
+
 internal object NeuralSpeech {
+    suspend fun withFreeFallback(
+        selected: FishModel,
+        fetch: suspend (FishModel) -> ByteArray,
+    ): Pair<FishModel, ByteArray> {
+        return try {
+            selected to fetch(selected)
+        } catch (error: FishHttpError) {
+            val free = FishModel.S3_PRO_FREE
+            if (error.status != 402 || selected == free || selected == FishModel.S21_PRO_FREE) throw error
+            free to fetch(free)
+        }
+    }
+
+    fun failureMessage(error: Exception, model: FishModel): String {
+        if (error is FishHttpError) return error.message.orEmpty()
+        val reason = when (error) {
+            is java.net.UnknownHostException -> "Не удалось найти api.fish.audio. Проверь сеть и DNS."
+            is javax.net.ssl.SSLException -> "Не удалось установить защищённое соединение с api.fish.audio."
+            is java.io.InterruptedIOException -> "Истекло время ожидания ответа."
+            is IOException -> "Ошибка соединения с api.fish.audio. Проверь доступ к сети."
+            is IllegalArgumentException -> "Проверь формат ключа и ID голоса."
+            is IllegalStateException -> "Сервис не вернул аудио в формате MP3."
+            else -> "Не удалось получить озвучку."
+        }
+        return "Fish Audio · ${model.label}. $reason"
+    }
+
+
     const val DEFAULT_VOICE = "de9a2c99fcee4dfbbaec90327eab36d8"
     val voices = listOf(
         DEFAULT_VOICE to "Голос 1 · de9a2c99",
@@ -77,12 +115,7 @@ internal object NeuralSpeech {
                 override fun onResponse(call: Call, response: Response) {
                     response.use {
                         val result = runCatching {
-                            check(it.isSuccessful) { when (it.code) {
-                                400, 404, 422 -> "Проверь ID голоса и доступность модели Fish Audio"
-                                401, 403 -> "Проверь ключ Fish Audio и доступ к озвучке"
-                                429 -> "Лимит озвучки Fish Audio исчерпан"
-                                else -> "Сервис озвучки недоступен (HTTP ${it.code})"
-                            } }
+                            if (!it.isSuccessful) throw FishHttpError(it.code, model)
                             audio(it.body?.bytes() ?: error("Пустой ответ озвучки"))
                         }
                         if (continuation.isActive) result.fold(continuation::resume, continuation::resumeWithException)
