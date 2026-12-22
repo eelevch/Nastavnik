@@ -1,5 +1,8 @@
 package app.nastavnik.ui
 
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import app.nastavnik.study.FishModel
 import app.nastavnik.study.NeuralSpeech
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -421,7 +424,7 @@ internal fun VoiceSettings(repo: SettingsRepo) {
         val speechProblem by speaker.problem.collectAsStateWithLifecycle()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                FieldLabel("Fish Audio · s3-pro", "Текст для озвучки отправляется в Fish Audio. Без ключа используется системный голос.")
+                FieldLabel("Fish Audio", "Текст для озвучки отправляется в Fish Audio. Без ключа используется системный голос.")
             }
             AppSwitch(neural) { neural = it; speaker.setNeural(it) }
         }
@@ -440,6 +443,26 @@ internal fun VoiceSettings(repo: SettingsRepo) {
                 ),
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
             )
+            var model by remember { mutableStateOf(speaker.fishModel()) }
+            var showModels by remember { mutableStateOf(false) }
+            FieldLabel("Модель озвучки", "Доступность и стоимость зависят от тарифа Fish Audio.")
+            Box {
+                SoftButton("${model.label}  ▾", modifier = Modifier.fillMaxWidth()) { showModels = true }
+                DropdownMenu(expanded = showModels, onDismissRequest = { showModels = false }) {
+                    FishModel.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            trailingIcon = { if (option == model) Text("✓", color = Brand.Accent) },
+                            onClick = {
+                                speaker.setFishModel(option)
+                                model = option
+                                showModels = false
+                            },
+                        )
+                    }
+                }
+            }
+            FieldLabel("Голос")
             speaker.neuralVoices.forEach { (id, label) ->
                 RadioRow(neuralVoice == id, label) {
                     neuralVoice = id

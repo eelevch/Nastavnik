@@ -11,7 +11,7 @@ class NeuralSpeechTest {
         val voices = NeuralSpeech.voices.map { it.first }
         assertEquals(listOf("de9a2c99fcee4dfbbaec90327eab36d8", "911cdc7841634850ba72d88f5ed8c576"), voices)
         for (voice in voices + "933563129e564b19a115bedd57b7406a") {
-            val request = NeuralSpeech.request("test-key", text, voice)
+            val request = NeuralSpeech.request("test-key", text, voice, FishModel.S3_PRO)
             assertEquals("https://api.fish.audio/v1/tts", request.url.toString())
             assertEquals("POST", request.method)
             assertEquals("Bearer test-key", request.header("Authorization"))
@@ -28,7 +28,25 @@ class NeuralSpeechTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
-    fun rejectsInvalidId() { NeuralSpeech.request("key", "Привет", "../id") }
+    fun rejectsInvalidId() { NeuralSpeech.request("key", "Привет", "../id", FishModel.S3_PRO) }
+
+    @Test fun modelSelectionSurvivesReloadAndIsSentWithCustomVoice() {
+        val ids = setOf("s3-pro", "s3-pro-free", "s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3", "s1")
+        assertEquals(ids, FishModel.entries.map { it.id }.toSet())
+        val voice = "933563129e564b19a115bedd57b7406a"
+        for (id in ids) {
+            val request = NeuralSpeech.request("key", "Привет", voice, FishModel.fromId(id))
+            assertEquals(id, request.header("model"))
+            val buffer = Buffer()
+            requireNotNull(request.body).writeTo(buffer)
+            assertEquals(voice, Json.parseToJsonElement(buffer.readUtf8()).jsonObject.getValue("reference_id").jsonPrimitive.content)
+        }
+    }
+
+    @Test fun missingOrUnknownModelKeepsPreviousDefault() {
+        assertEquals(FishModel.S3_PRO, FishModel.fromId(null))
+        assertEquals(FishModel.S3_PRO, FishModel.fromId("retired"))
+    }
 
     @Test fun longTextIsNotTruncatedAndWordsStayTogether() {
         val text = ("Это предложение для чтения вслух. ").repeat(400).trim()

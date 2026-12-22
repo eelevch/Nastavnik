@@ -10,6 +10,20 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+internal enum class FishModel(val id: String, val label: String) {
+    S3_PRO("s3-pro", "S3 Pro"),
+    S3_PRO_FREE("s3-pro-free", "S3 Pro Free"),
+    S21_PRO("s2.1-pro", "S2.1 Pro"),
+    S21_PRO_FREE("s2.1-pro-free", "S2.1 Pro Free"),
+    S2_PRO("s2-pro", "S2 Pro"),
+    DRAMA_3("drama-3", "Drama 3"),
+    S1("s1", "S1");
+
+    companion object {
+        fun fromId(id: String?): FishModel = entries.firstOrNull { it.id == id } ?: S3_PRO
+    }
+}
+
 internal object NeuralSpeech {
     const val DEFAULT_VOICE = "de9a2c99fcee4dfbbaec90327eab36d8"
     val voices = listOf(
@@ -34,7 +48,7 @@ internal object NeuralSpeech {
 
     fun validVoiceId(id: String) = id.matches(Regex("[a-fA-F0-9]{32}"))
 
-    fun request(key: String, text: String, voice: String): Request {
+    fun request(key: String, text: String, voice: String, model: FishModel): Request {
         require(validVoiceId(voice)) { "Неверный ID голоса Fish Audio" }
         val body = buildJsonObject {
             put("text", text)
@@ -43,7 +57,7 @@ internal object NeuralSpeech {
         }
         return Request.Builder().url("https://api.fish.audio/v1/tts")
             .header("Authorization", "Bearer $key")
-            .header("model", "s3-pro")
+            .header("model", model.id)
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
     }
 
@@ -54,9 +68,9 @@ internal object NeuralSpeech {
         return bytes
     }
 
-    suspend fun generate(key: String, text: String, voice: String): ByteArray =
+    suspend fun generate(key: String, text: String, voice: String, model: FishModel): ByteArray =
         suspendCancellableCoroutine { continuation ->
-            val call = http.newCall(request(key, text, voice))
+            val call = http.newCall(request(key, text, voice, model))
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) { if (continuation.isActive) continuation.resumeWithException(e) }

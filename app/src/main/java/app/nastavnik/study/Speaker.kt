@@ -27,6 +27,14 @@ class Speaker(private val context: Context) {
     val problem = _problem.asStateFlow()
     fun neuralEnabled() = prefs.getBoolean("neural", !BuildConfig.MASS)
     fun setNeural(enabled: Boolean) { stop(); prefs.edit().putBoolean("neural", enabled).apply() }
+    internal fun fishModel() = FishModel.fromId(prefs.getString("fish_model", null))
+    internal fun setFishModel(model: FishModel) {
+        if (model == fishModel()) return
+        stop()
+        _problem.value = null
+        prefs.edit().putString("fish_model", model.id).apply()
+    }
+
     fun neuralVoice() = prefs.getString("fish_voice", null) ?: NeuralSpeech.DEFAULT_VOICE
     fun setNeuralVoice(name: String) { stop(); prefs.edit().putString("fish_voice", name).apply() }
     val neuralVoices get() = NeuralSpeech.voices
@@ -63,13 +71,14 @@ class Speaker(private val context: Context) {
                 return
             }
             val voice = neuralVoice()
+            val model = fishModel()
             _isSpeaking.value = true
             val generation = playbackGeneration
             neuralJob = scope.launch {
                 try {
                     // Последовательные фрагменты позволяют читать длинные ответы целиком.
                     for (chunk in NeuralSpeech.chunks(text)) {
-                        val bytes = NeuralSpeech.generate(key, chunk, voice)
+                        val bytes = NeuralSpeech.generate(key, chunk, voice, model)
                         ensureActive()
                         val file = File.createTempFile("mentor-voice-", ".mp3", context.cacheDir)
                         audioFile = file
