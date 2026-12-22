@@ -76,9 +76,6 @@ class InkView(context: Context) : View(context) {
 
         /** Перо задержали — временно включился ластик (или выключился, когда перо подняли). */
         fun onTemporaryEraser(active: Boolean) {}
-
-        /** Живое положение пера в пикселях InkView и нормализованных координатах листа (0..1). */
-        fun onPenMotion(viewX: Float, viewY: Float, pageNormX: Float, pageNormY: Float) {}
     }
 
     var listener: Listener? = null
@@ -172,6 +169,15 @@ class InkView(context: Context) : View(context) {
     fun setPage(p: InkPage, bg: Bitmap?, history: UndoStack, direction: Int = 0) {
         val old = if (direction != 0 && width > 0 && page != null) snapshot() else null
         cancelTurn()
+        matrixAnim?.cancel()
+        removeCallbacks(flingStep)
+        removeCallbacks(holdEraser)
+        removeCallbacks(snapShape)
+        morphAnim?.cancel()
+        shapePreview = emptyList()
+        morph = null
+        snapped = null
+        mode = Mode.NONE
         clearSelection()
         page = p
         bgBitmap = bg
@@ -188,6 +194,13 @@ class InkView(context: Context) : View(context) {
         invalidate()
         notifyUndo()
         if (old != null) animatePageTurn(old, direction)
+    }
+
+    /** Декодирование фото не задерживает переключение редактируемой страницы. */
+    fun setBackgroundForPage(target: InkPage, bitmap: Bitmap) {
+        if (page !== target) return
+        bgBitmap = bitmap
+        invalidateCache()
     }
 
     fun undo() {
@@ -561,10 +574,19 @@ class InkView(context: Context) : View(context) {
     private var resizingUntil = 0L
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        if (!fitted) {
+        if (!fitted || oldw == 0) {
             fitWidth()
         } else {
+            if (oldw != w && w > 0) {
+                matrixAnim?.cancel()
+                val margin = MARGIN * density
+                val oldFit = ((oldw - rightInset - 2 * margin) / PAGE_W).coerceAtLeast(0.01f)
+                val ratio = fitScale() / oldFit
+                // Сохраняем относительный масштаб и строку у верхнего края при открытии учебника.
+                pageMatrix.postScale(ratio, ratio, margin, margin)
+            }
             clampMatrix()
+            zoomChanged()
             resizingUntil = SystemClock.uptimeMillis() + 400L
             invalidate()
             postDelayed({
@@ -1658,24 +1680,6 @@ class InkView(context: Context) : View(context) {
         }
     }
 
-    private var lastPenReportMs = 0L
-    private var lastPenReportX = -1f
-    private var lastPenReportY = -1f
-
-    private fun reportPenMotion(viewX: Float, viewY: Float, pageX: Float, pageY: Float, force: Boolean = false) {
-        val now = SystemClock.uptimeMillis()
-        if (!force && now - lastPenReportMs < 16L && hypot(viewX - lastPenReportX, viewY - lastPenReportY) < 4f) {
-            return
-        }
-        lastPenReportMs = now
-        lastPenReportX = viewX
-        lastPenReportY = viewY
-        val pH = (page?.height ?: A4_H).coerceAtLeast(1f)
-        val normX = (pageX / PAGE_W).coerceIn(0f, 1f)
-        val normY = (pageY / pH).coerceIn(0f, 1f)
-        listener?.onPenMotion(viewX, viewY, normX, normY)
-    }
-
     /** Текущие границы листа в пикселях InkView (без аллокаций). */
     fun getSheetBoundsInView(out: RectF): Boolean {
         val p = page ?: return false
@@ -1690,15 +1694,6 @@ class InkView(context: Context) : View(context) {
         if (page == null || width <= 0 || height <= 0) return false
         out.set(pageRect)
         pageMatrix.mapRect(out)
-        return true
-    }
-
-    /** Переводит точку из координат страницы в координаты InkView. */
-    fun mapPagePointToView(pageX: Float, pageY: Float, out: FloatArray): Boolean {
-        if (page == null || width <= 0 || height <= 0 || out.size < 2) return false
-        out[0] = pageX
-        out[1] = pageY
-        pageMatrix.mapPoints(out)
         return true
     }
 
@@ -1762,7 +1757,6 @@ class InkView(context: Context) : View(context) {
         when (mode) {
             Mode.DRAW -> {
                 listener?.onWritingStarted()
-                reportPenMotion(touchX, touchY, q[0], q[1], force = true)
                 snapped = null
                 morph = null
                 current = newLive().also { it.add(q[0], q[1], pressure(e, i, pen)) }
@@ -1774,7 +1768,6 @@ class InkView(context: Context) : View(context) {
             }
             Mode.ERASE -> {
                 listener?.onWritingStarted()
-                reportPenMotion(touchX, touchY, q[0], q[1], force = true)
                 beginErase()
                 page?.let { eraseAt(it, touchX, touchY) }
             }
@@ -1800,7 +1793,6 @@ class InkView(context: Context) : View(context) {
             }
             Mode.SHAPE -> {
                 listener?.onWritingStarted()
-                reportPenMotion(touchX, touchY, q[0], q[1], force = true)
                 shapePreview = emptyList()
             }
             else -> Unit
@@ -1823,7 +1815,6 @@ class InkView(context: Context) : View(context) {
                 val l = current ?: return
                 addPoints(l, e, i, pen)
                 val q = toPage(x, y)
-                reportPenMotion(x, y, q[0], q[1])
                 // Сдвинул перо от места касания — это письмо, а не «подержать для ластика».
                 if (!holdCancelled && hypot(x - penDownX, y - penDownY) > HOLD_SLOP * density) {
                     holdCancelled = true
@@ -1842,7 +1833,6 @@ class InkView(context: Context) : View(context) {
                 for (h in 0 until e.historySize) eraseAt(p, e.getHistoricalX(i, h), e.getHistoricalY(i, h))
                 eraseAt(p, x, y)
                 val q = toPage(x, y)
-                reportPenMotion(x, y, q[0], q[1])
                 touchX = x; touchY = y
                 invalidate()
             }
@@ -1870,7 +1860,6 @@ class InkView(context: Context) : View(context) {
             }
             Mode.SHAPE -> {
                 val q = toPage(x, y)
-                reportPenMotion(x, y, q[0], q[1])
                 shapePreview = Shapes.build(shapeKind, startPX, startPY, q[0], q[1], penWidth, color)
                 invalidate()
             }
@@ -1938,10 +1927,11 @@ class InkView(context: Context) : View(context) {
             Mode.MOVE -> commitMove()
             Mode.RESIZE -> commitResize()
             Mode.SHAPE -> {
-                val shapes = shapePreview
                 shapePreview = emptyList()
-                if (shapes.isNotEmpty() && hypot(touchX - e.getX(i), touchY - e.getY(i)) > 4 * density) {
-                    replace(p, p.strokes + shapes, p.texts.toList())
+                if (hypot(touchX - e.getX(i), touchY - e.getY(i)) > 4 * density) {
+                    val q = toPage(e.getX(i), e.getY(i))
+                    val shapes = Shapes.build(shapeKind, startPX, startPY, q[0], q[1], penWidth, color)
+                    if (shapes.isNotEmpty()) replace(p, p.strokes + shapes, p.texts.toList())
                 }
                 invalidate()
             }

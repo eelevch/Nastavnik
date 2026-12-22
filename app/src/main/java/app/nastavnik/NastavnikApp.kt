@@ -1,6 +1,7 @@
 package app.nastavnik
 
 import android.app.Application
+import app.nastavnik.study.ReferenceLibrary
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -101,6 +102,7 @@ class NastavnikApp : Application() {
 
     /** Тетради, в которых пишут прямо в приложении (и фото, и PDF). */
     val notebooks: Notebooks by lazy { Notebooks(this) }
+    val references by lazy { ReferenceLibrary(this) }
 
     /** Карточки повторения и учебные события для «Прогресса». */
     val study: StudyRepo by lazy { StudyRepo(this) }

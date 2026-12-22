@@ -101,7 +101,7 @@ data class AppSettings(
     val bottomTabShowLabels: Boolean = true,
     /** Цвет сферы маскота-наставника. */
     val mascotColor: String = MascotColor.SUNSET.id,
-    /** Стиль визуализации чтения, анализа и слежения за письмом на странице. */
+    /** Стиль визуализации чтения и анализа страницы. */
     val mentorVisionStyle: String = MentorVisionStyle.AURORA_SCAN.id,
     /** Спрашивать разрешение перед тем, как наставник меняет лист или страницы. */
     val mentorRequirePermission: Boolean = true,

@@ -208,7 +208,16 @@ private fun SettingsRootHub(
         )
     }
 
+    var libraryOpen by rememberSaveable { mutableStateOf(false) }
+    if (libraryOpen) ReferencePicker { libraryOpen = false }
     if (!BuildConfig.MASS) SectionCard("Учёба") {
+        SettingsHubRow(
+            icon = R.drawable.ic_book,
+            title = "Учебники и материалы",
+            subtitle = "PDF, фотографии и тексты для чтения рядом с конспектом",
+            onClick = { libraryOpen = true },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         val lessonMin = repo.lessonAlertMin()
         val lessonText = if (lessonMin > 0) "Напоминания за $lessonMin мин" else "Без напоминаний о парах"
         SettingsHubRow(

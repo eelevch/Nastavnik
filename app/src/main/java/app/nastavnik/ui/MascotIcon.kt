@@ -412,7 +412,7 @@ fun MascotIcon(
                     }
                 }
 
-                // Радостные белые дуги `^ ^` при письме (когда нет пространственного трекинга пера).
+                // Радостные белые дуги `^ ^` в режиме письма.
                 if (effectiveWritingArcs > 0.01f) {
                     val stroke = Stroke(width = (r * 0.145f).coerceAtLeast(1.4f), cap = StrokeCap.Round)
                     val arcScale = 0.74f + 0.26f * effectiveWritingArcs

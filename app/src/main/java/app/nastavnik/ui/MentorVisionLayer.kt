@@ -56,10 +56,8 @@ import kotlin.math.sin
 
 /**
  * Неперехватывающий (0 pointer modifiers) HUD-слой «живого зрения» наставника поверх листа тетради:
- * 1) Письмо: светящееся волокно и боковые метки на высоте кончика пера.
- * 2) Пауза перед автопроверкой: мягкое дыхание на последней строке + кольцо отсчёта.
- * 3) Чтение страницы: 4-угловой видоискатель, световой луч сканирования и подсветка найденных строк.
- * 4) Анализ шагов: перескакивающий нейронный фокус с плавной кривой связи между формулами.
+ * 1) Чтение страницы: 4-угловой видоискатель, световой луч сканирования и подсветка найденных строк.
+ * 2) Анализ шагов: перескакивающий нейронный фокус с плавной кривой связи между формулами.
  */
 @Composable
 fun MentorVisionLayer(
@@ -97,16 +95,6 @@ fun MentorVisionLayer(
         )
     val isAnalyzingPhase = streaming && !isReadingPhase
 
-    val writeMix by animateFloatAsState(
-        targetValue = if (ctl.writing) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
-        label = "writeMix",
-    )
-    val countdownMix by animateFloatAsState(
-        targetValue = if (isCountingDown) 1f else 0f,
-        animationSpec = tween(260),
-        label = "countdownMix",
-    )
     val scanMix by animateFloatAsState(
         targetValue = if (isReadingPhase) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 340f),
@@ -123,19 +111,7 @@ fun MentorVisionLayer(
         label = "okMix",
     )
 
-    val smoothPenX by animateFloatAsState(
-        targetValue = ctl.penViewX,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 620f),
-        label = "penX",
-    )
-    val smoothPenY by animateFloatAsState(
-        targetValue = ctl.penViewY,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 620f),
-        label = "penY",
-    )
-
-    val anyActive = ctl.writing || isCountingDown || streaming || isOkFlashing ||
-        writeMix > 0.01f || countdownMix > 0.01f || scanMix > 0.01f || analyzeMix > 0.01f || okMix > 0.01f
+    val anyActive = streaming || isOkFlashing || scanMix > 0.01f || analyzeMix > 0.01f || okMix > 0.01f
 
     var timeSec by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(anyActive) {
@@ -165,10 +141,6 @@ fun MentorVisionLayer(
 
     // Пространственная цель взгляда сферы внутри плашки статуса.
     val pillGaze: Offset? = when {
-        ctl.writing -> Offset(
-            x = -0.85f + (ctl.penNormX - 0.5f) * 0.4f,
-            y = ((ctl.penNormY - 0.35f) * 1.1f).coerceIn(-0.85f, 0.85f),
-        )
         isAnalyzingPhase && lineCount > 0 -> {
             val l = detectedLines[activeFocusIdx]
             Offset(
@@ -198,76 +170,7 @@ fun MentorVisionLayer(
                 val sW = (sR - sL).coerceAtLeast(1f)
                 val sH = (sB - sT).coerceAtLeast(1f)
 
-                // 1. Слежение за кончиком пера (письмо или ожидание автопроверки).
-                val penTrackAlpha = maxOf(writeMix, countdownMix * 0.72f)
-                if (penTrackAlpha > 0.01f && smoothPenY > 1f) {
-                    val pyMin = sT + 12f
-                    val pyMax = (sB - 12f).coerceAtLeast(pyMin)
-                    val py = smoothPenY.coerceIn(pyMin, pyMax)
-                    val filamentH = 78.dp.toPx()
-                    val filamentW = 3.5.dp.toPx()
-                    val breath = 0.85f + 0.15f * sin(timeSec * 4.5f)
-                    val barAlpha = (if (style == MentorVisionStyle.SUBTLE) 0.65f else 0.92f) * penTrackAlpha * breath
-
-                    // Правое световое волокно у кромки листа.
-                    val barX = sR - 5.dp.toPx()
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.25f to haloColor.copy(alpha = 0.45f * barAlpha),
-                            0.5f to sparkColor.copy(alpha = barAlpha),
-                            0.75f to midColor.copy(alpha = 0.55f * barAlpha),
-                            1.0f to Color.Transparent,
-                            startY = py - filamentH * 0.5f,
-                            endY = py + filamentH * 0.5f,
-                        ),
-                        topLeft = Offset(barX, py - filamentH * 0.5f),
-                        size = Size(filamentW, filamentH),
-                        cornerRadius = CornerRadius(filamentW * 0.5f, filamentW * 0.5f),
-                    )
-
-                    // Мягкое боковое свечение на полях.
-                    val auraR = 52.dp.toPx()
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0.0f to haloColor.copy(alpha = 0.16f * barAlpha),
-                            1.0f to Color.Transparent,
-                            center = Offset(barX, py),
-                            radius = auraR,
-                        ),
-                        radius = auraR,
-                        center = Offset(barX, py),
-                    )
-
-                    if (style != MentorVisionStyle.SUBTLE) {
-                        // Аккуратные парные риски на левой и правой кромке листа + невесомый горизонтальный луч.
-                        val tickW = 8.dp.toPx()
-                        val tickH = 2.2.dp.toPx()
-                        drawRoundRect(
-                            color = midColor.copy(alpha = 0.72f * penTrackAlpha),
-                            topLeft = Offset(sL + 4.dp.toPx(), py - tickH * 0.5f),
-                            size = Size(tickW, tickH),
-                            cornerRadius = CornerRadius(tickH * 0.5f, tickH * 0.5f),
-                        )
-                        val guideLeft = sL + 14.dp.toPx()
-                        val guideW = (sR - 10.dp.toPx() - guideLeft).coerceAtLeast(1f)
-                        val guideH = 1.2.dp.toPx()
-                        drawRoundRect(
-                            brush = Brush.horizontalGradient(
-                                0.0f to midColor.copy(alpha = 0.03f * penTrackAlpha),
-                                0.5f to haloColor.copy(alpha = 0.07f * penTrackAlpha),
-                                1.0f to sparkColor.copy(alpha = 0.16f * penTrackAlpha),
-                                startX = sL,
-                                endX = sR,
-                            ),
-                            topLeft = Offset(guideLeft, py - guideH * 0.5f),
-                            size = Size(guideW, guideH),
-                            cornerRadius = CornerRadius(guideH * 0.5f, guideH * 0.5f),
-                        )
-                    }
-                }
-
-                // 2. Видоискатель и волна чтения страницы.
+                // Видоискатель и волна чтения страницы.
                 val visionAura = maxOf(scanMix, analyzeMix)
                 if (visionAura > 0.01f) {
                     val bracketAlpha = (0.45f + 0.25f * sin(timeSec * 3.8f)) * visionAura
@@ -352,7 +255,7 @@ fun MentorVisionLayer(
                     }
                 }
 
-                // 3. Глубокий пошаговый анализ: фокус перелетает между формулами со связующим лучом.
+                // Глубокий пошаговый анализ: фокус перелетает между формулами со связующим лучом.
                 if (analyzeMix > 0.01f && style != MentorVisionStyle.SUBTLE) {
                     detectedLines.forEachIndexed { idx, pRect ->
                         if (ctl.ink.mapPageRectToView(pRect, mappedRect)) {
@@ -411,7 +314,7 @@ fun MentorVisionLayer(
                     }
                 }
 
-                // 4. Вспышка «Всё верно» при тихой проверке.
+                // Вспышка «Всё верно» при тихой проверке.
                 if (okMix > 0.01f) {
                     drawRoundRect(
                         color = Brand.Ok.copy(alpha = 0.42f * okMix),
@@ -424,9 +327,7 @@ fun MentorVisionLayer(
             }
         }
 
-        // Неблокирующая капсула-телеметрия в углу листа (уходит вниз, если перо в верхней четверти).
-        val hudVisible = ctl.writing || isCountingDown || streaming || isOkFlashing
-        val hudAtBottom = ctl.writing && ctl.penNormY < 0.24f
+        val hudVisible = isCountingDown || streaming || isOkFlashing
         val statusText = when {
             isOkFlashing -> "Проверил шаг · всё верно"
             streaming && marks.isNotEmpty() -> "Отмечаю на листе · ${marks.size}"
@@ -436,14 +337,13 @@ fun MentorVisionLayer(
                 val leftSec = (((1f - ctl.autoCheckProgress) * 7f) + 0.8f).roundToInt().coerceIn(1, 7)
                 "Автопроверка через $leftSec с"
             }
-            ctl.writing -> "Слежу за строкой"
             else -> ""
         }
 
         AnimatedVisibility(
             visible = hudVisible && statusText.isNotEmpty(),
             modifier = Modifier
-                .align(if (hudAtBottom) Alignment.BottomEnd else Alignment.TopEnd)
+                .align(Alignment.TopEnd)
                 .padding(14.dp),
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f),
             exit = fadeOut(tween(200)) + scaleOut(targetScale = 0.94f),
@@ -459,7 +359,6 @@ fun MentorVisionLayer(
             ) {
                 Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                     MascotIcon(
-                        writing = ctl.writing,
                         thinking = streaming,
                         sizeDp = 22.dp,
                         gazeTarget = pillGaze,

@@ -98,7 +98,7 @@ private enum class DockMode { IDLE, COMPOSE }
  * - tap — быстрый вопрос / возврат скрытого ответа;
  * - long press — голосовой вопрос;
  * - double tap — открыть полный чат;
- * умеет уклоняться в противоположный нижний угол, если перо приближается к нему.
+ * положение можно изменить перетаскиванием.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -674,7 +674,6 @@ fun BoxScope.MentorDock(
                 val hasError = answer?.errorText != null || answer?.marks?.any { it.kind == app.nastavnik.ai.MarkKind.ERROR } == true
                 val isHappy = answer?.done == true || answer?.allGood == true
                 MascotIcon(
-                    writing = writingNow,
                     thinking = busy,
                     speaking = isSpeaking,
                     listening = listening,

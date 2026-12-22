@@ -58,8 +58,10 @@ import kotlinx.coroutines.withContext
 fun NotebookViewer(notebookId: Long, onBack: () -> Unit) {
     val context = LocalContext.current
     val nbs = context.app.notebooks
+    var failed by remember(notebookId) { mutableStateOf(false) }
     val data by produceState<Pair<NotebookMeta, List<InkPage>>?>(null, notebookId) {
-        value = withContext(Dispatchers.IO) { nbs.store.meta(notebookId)?.let { it to nbs.store.loadPages(it) } }
+        value = withContext(nbs.disk) { nbs.store.meta(notebookId)?.let { it to nbs.store.loadPages(it) } }
+        failed = value?.second.isNullOrEmpty()
     }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -70,6 +72,7 @@ fun NotebookViewer(notebookId: Long, onBack: () -> Unit) {
     val shownScale by animateFloatAsState(scale, spring(dampingRatio = 0.85f, stiffness = 600f), label = "zoom")
 
     val pdfExporter = rememberNotebookPdfExporter()
+    val dock = rememberReferenceDock(notebookId) {}
 
     Column(Modifier.fillMaxSize().paperBackdrop()) {
         Row(
@@ -82,6 +85,7 @@ fun NotebookViewer(notebookId: Long, onBack: () -> Unit) {
                 Text(data?.first?.title.orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 1)
                 Text("только просмотр · пишут на планшете", style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft)
             }
+            RoundIconButton(R.drawable.ic_book, "Учебники") { dock.choosing = true }
             val loaded = data
             if (loaded != null) {
                 RoundIconButton(R.drawable.ic_pdf, "Экспорт в PDF") {
@@ -90,21 +94,29 @@ fun NotebookViewer(notebookId: Long, onBack: () -> Unit) {
             }
         }
         val d = data
+        if (failed) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Тетрадь недоступна на этом устройстве", color = Brand.InkSoft)
+            }
+            return@Column
+        }
         if (d == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Brand.Accent) }
             return@Column
         }
-        LazyColumn(
-            Modifier
-                .fillMaxSize()
-                .transformable(state, lockRotationOnZoomPan = true)
-                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { scale = if (scale > 1.2f) 1f else 2.2f; if (scale == 1f) offset = Offset.Zero }) }
-                .graphicsLayer { scaleX = shownScale; scaleY = shownScale; translationX = offset.x; translationY = offset.y },
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            itemsIndexed(d.second, key = { _, p -> p.id }) { i, page ->
-                PageImage(notebookId, page, i + 1)
+        ReferenceWorkspace(dock, Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier
+                    .fillMaxSize()
+                    .transformable(state, lockRotationOnZoomPan = true)
+                    .pointerInput(Unit) { detectTapGestures(onDoubleTap = { scale = if (scale > 1.2f) 1f else 2.2f; if (scale == 1f) offset = Offset.Zero }) }
+                    .graphicsLayer { scaleX = shownScale; scaleY = shownScale; translationX = offset.x; translationY = offset.y },
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                itemsIndexed(d.second, key = { _, p -> p.id }) { i, page ->
+                    PageImage(notebookId, page, i + 1)
+                }
             }
         }
     }

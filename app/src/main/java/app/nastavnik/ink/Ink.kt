@@ -512,7 +512,7 @@ object InkFormat {
         require(magic == MAGIC || magic == MAGIC2) { "не страница тетради" }
         val id = i.readLong()
         val paper = runCatching { Paper.valueOf(i.readUTF()) }.getOrDefault(Paper.GRID)
-        val bg = i.readUTF().ifEmpty { null }
+        val bg = i.readUTF().takeIf { it.isNotBlank() && it != "." && it != ".." && '/' !in it && '\\' !in it }
         val rawHeight = i.readFloat()
         val height = if (rawHeight.isFinite() && rawHeight in 100f..100_000f) rawHeight else A4_H
         val count = i.readInt()
@@ -538,7 +538,7 @@ object InkFormat {
                 floatBuf.get(pts, off, chunk)
                 off += chunk
             }
-            strokes += Stroke(tool, color, width, pts)
+            if (n > 0 && pts.all { it.isFinite() }) strokes += Stroke(tool, color, width, pts)
         }
         val texts = ArrayList<TextBox>()
         if (magic == MAGIC2) {

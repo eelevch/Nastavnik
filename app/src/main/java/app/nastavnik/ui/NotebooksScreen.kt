@@ -81,7 +81,7 @@ fun NotebooksScreen(
     var list by remember { mutableStateOf<List<NotebookMeta>?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(reload, resumeTick) { list = withContext(Dispatchers.IO) { nbs.store.list() } }
+    LaunchedEffect(reload, resumeTick) { list = withContext(nbs.disk) { nbs.store.list() } }
 
     val importers = rememberImporters(
         onImages = { uris ->
@@ -97,7 +97,7 @@ fun NotebooksScreen(
                 busy = "Открываю PDF…"
                 val m = nbs.importPdf(uri)
                 busy = null
-                if (m != null) onOpen(m.id) else problem = "Не получилось открыть PDF. Может, он защищён паролем?"
+                if (m != null) onOpen(m.id) else problem = "Для записи поверх PDF выберите документ до ${app.nastavnik.ink.Notebooks.MAX_PDF_PAGES} страниц без пароля. Для чтения откройте «Учебники»."
             }
         },
     )

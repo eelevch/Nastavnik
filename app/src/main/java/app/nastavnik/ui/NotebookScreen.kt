@@ -170,17 +170,45 @@ fun NotebookScreen(
         if (!ctl.loaded) {
             ctl.load()
             // Первый раз — коротко, как устроен лист.
-            if (!context.app.settings.editorTipsShown()) tips = true
+            if (ctl.loaded && !context.app.settings.editorTipsShown()) tips = true
         } else if (BuildConfig.DEBUG) {
             NotebookVisionDemoStart.take(notebookId)?.let { mode ->
                 ctl.applyDebugVisionDemoWhenReady(mode)
             }
         }
     }
-    DisposableEffect(ctl) { onDispose { ctl.close() } }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(ctl, lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) ctl.flushSave()
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            ctl.close()
+        }
+    }
     val close = {
-        ctl.close()
+        ctl.close(discardUnused = true)
         onBack()
+    }
+    ctl.loadError?.let { problem ->
+        AlertDialog(
+            onDismissRequest = close,
+            title = { Text("Не удалось открыть тетрадь") },
+            text = { Text(problem) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { scope.launch { ctl.load() } }) { Text("Повторить") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = close) { Text("Назад") } },
+        )
+    }
+    if (ctl.saveFailed) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Правки ещё не сохранены") },
+            text = { Text("Проверьте свободное место на устройстве. При выходе можно потерять последние изменения.") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { ctl.flushSave() }) { Text("Повторить") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = close) { Text("Выйти") } },
+        )
     }
     BackHandler(onBack = close)
 
@@ -193,6 +221,7 @@ fun NotebookScreen(
     val wide = screenWidthDp >= 840
     // Окно чата больше не открывается само: с наставником можно общаться прямо на листе.
     var panel by rememberSaveable(notebookId) { mutableStateOf(false) }
+    val dock = rememberReferenceDock(notebookId) { panel = false }
     var quickProblem by remember { mutableStateOf<String?>(null) }
     val settingsRepo = context.app.settings
     val appSettings by remember { settingsRepo.flow() }.collectAsStateWithLifecycle(initialValue = settingsRepo.load())
@@ -305,10 +334,6 @@ fun NotebookScreen(
     TextDialog(ctl)
 
     val mentorGaze: Offset? = when {
-        ctl.writing -> Offset(
-            x = (-0.90f + (ctl.penNormX - 0.5f) * 0.35f).coerceIn(-1f, -0.2f),
-            y = ((ctl.penNormY - 0.35f) * 1.15f).coerceIn(-0.85f, 0.85f),
-        )
         effectiveAnswer?.streaming == true && ctl.detectedPageLines.isNotEmpty() -> {
             val l = ctl.detectedPageLines[(ctl.debugVisionFocusIdx ?: 0).coerceIn(0, ctl.detectedPageLines.lastIndex)]
             Offset(
@@ -346,6 +371,8 @@ fun NotebookScreen(
                 },
                 onTogglePanel = { panel = !panel },
                 onPages = { pagesOpen = true },
+                onLibrary = { dock.choosing = true },
+                hasBook = dock.reading != null,
                 onExportPdf = { pdfExporter.exportController(ctl) },
                 onBuildClean = buildClean,
                 importers = importers,
@@ -358,10 +385,11 @@ fun NotebookScreen(
             // Наставник не закрывает лист, а сдвигает его: лист вписывается в оставшуюся слева часть.
             val insetPx = with(LocalDensity.current) { if (panel && wide) (effectivePanelWidth.dp + 12.dp).toPx() else 0f }
             LaunchedEffect(insetPx) { ctl.ink.setRightInset(insetPx) }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+            ReferenceWorkspace(
+                dock = dock,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                obstructed = panel,
+                onExpand = { panel = false },
             ) {
                 BoxWithConstraints(
                     Modifier
@@ -455,7 +483,7 @@ fun NotebookScreen(
                     )
 
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = !ctl.loaded,
+                        visible = (!ctl.loaded && ctl.loadError == null) || ctl.importing,
                         modifier = Modifier.align(Alignment.Center),
                         exit = fadeOut(),
                     ) { CircularProgressIndicator(color = Brand.Accent) }
@@ -623,6 +651,8 @@ private fun NotebookTopBar(
     onToggleVoice: () -> Unit,
     onTogglePanel: () -> Unit,
     onPages: () -> Unit,
+    onLibrary: () -> Unit,
+    hasBook: Boolean,
     onExportPdf: (() -> Unit)? = null,
     onBuildClean: () -> Unit = {},
     importers: Importers,
@@ -662,7 +692,16 @@ private fun NotebookTopBar(
     val mentorState by ctl.mentor.state.collectAsState()
     val effectiveBusy = mentorState.busy || (ctl.debugVisionAnswer?.streaming == true)
     val rowScroll = rememberScrollState()
-    val isWide = LocalConfiguration.current.screenWidthDp >= 600
+    val itemsWidth = ctl.topBarItems.fold(0) { total, item ->
+        total + when (item) {
+            NotebookBarItem.TITLE -> 183
+            NotebookBarItem.PAGES -> 166
+            NotebookBarItem.CHAT -> 80
+            NotebookBarItem.TOOL_BAR_TOGGLE -> 0
+            else -> 38
+        }
+    }
+    val isWide = LocalConfiguration.current.screenWidthDp >= itemsWidth + 560
     val inlineTools = isWide && (NotebookBarItem.TOOL_BAR_TOGGLE in ctl.topBarItems)
 
     @Composable
@@ -751,7 +790,7 @@ private fun NotebookTopBar(
                     Text(
                         "${ctl.index + 1} / ${ctl.pages.size.coerceAtLeast(1)}",
                         style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.clickable(onClick = onPages).padding(horizontal = 3.dp),
+                        modifier = Modifier.clickable(onClick = onPages).semantics { contentDescription = "Все страницы" }.padding(horizontal = 3.dp),
                     )
                     BarIcon(R.drawable.ic_chevron, "Следующая страница", enabled = ctl.index < ctl.pages.lastIndex) { ctl.showPage(ctl.index + 1) }
                     if (ctl.pages.size > 1) {
@@ -845,7 +884,6 @@ private fun NotebookTopBar(
                             )
                         }
                         MascotBarButton(
-                            writing = ctl.writing,
                             thinking = effectiveBusy,
                             autoCheckProgress = ctl.autoCheckProgress,
                             gazeTarget = gazeTarget,
@@ -898,10 +936,13 @@ private fun NotebookTopBar(
                 }
             }
 
+            BarButton(R.drawable.ic_book, "Учебники", active = hasBook, onClick = onLibrary)
+
             // Закреплённое меню «Ещё»: настройка верхней панели + все действия всегда доступны.
             Box {
                 BarButton(R.drawable.ic_more, "Ещё") { moreMenu = true }
                 DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }, containerColor = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
+                    MenuItem("Учебники и материалы", R.drawable.ic_book) { moreMenu = false; onLibrary() }
                     MenuItem("Настроить верхнюю панель…", R.drawable.ic_tune) {
                         moreMenu = false
                         customizeBarDialog = true
@@ -940,6 +981,8 @@ private fun NotebookTopBar(
                     MenuItem("Очистить страницу", R.drawable.ic_eraser) { moreMenu = false; ctl.clearPage() }
                 }
                 DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }, containerColor = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
+                    MenuItem("Открыть рядом с конспектом", R.drawable.ic_book) { addMenu = false; onLibrary() }
+                    HorizontalDivider(color = Brand.Line)
                     MenuItem("Сфотографировать", R.drawable.ic_camera) { addMenu = false; importers.camera() }
                     MenuItem("Фото из галереи", R.drawable.ic_image) { addMenu = false; importers.gallery() }
                     MenuItem("Страницы из PDF", R.drawable.ic_pdf) { addMenu = false; importers.pdf() }
@@ -947,7 +990,7 @@ private fun NotebookTopBar(
             }
         }
 
-        // На узком экране (< 600dp) тонкая полоса кистей 34.dp размещается сразу под верхней строкой
+        // Если не хватает места в верхней строке, тонкая полоса кистей 34.dp размещается сразу под верхней строкой
         if (!isWide && ctl.toolBarExpanded) {
             Box(
                 Modifier
@@ -1176,10 +1219,9 @@ private fun barItemIcon(item: NotebookBarItem): Int = when (item) {
     NotebookBarItem.CHAT -> R.drawable.ic_panel
 }
 
-/** Круглая стеклянная кнопка вызова наставника с живым маскотом (следит за пером, показывает отсчёт и размышление). */
+/** Круглая стеклянная кнопка вызова наставника с живым маскотом (показывает отсчёт и размышление). */
 @Composable
 private fun MascotBarButton(
-    writing: Boolean,
     thinking: Boolean,
     autoCheckProgress: Float = 0f,
     gazeTarget: Offset? = null,
@@ -1199,7 +1241,7 @@ private fun MascotBarButton(
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        if (autoCheckProgress > 0.02f && !thinking && !writing) {
+        if (autoCheckProgress > 0.02f && !thinking) {
             androidx.compose.foundation.Canvas(Modifier.fillMaxSize().padding(1.5.dp)) {
                 drawArc(
                     color = Color(stops.midArgb),
@@ -1213,7 +1255,7 @@ private fun MascotBarButton(
                 )
             }
         }
-        MascotIcon(writing = writing, thinking = thinking, sizeDp = 24.dp, gazeTarget = gazeTarget)
+        MascotIcon(thinking = thinking, sizeDp = 24.dp, gazeTarget = gazeTarget)
     }
 }
 
@@ -1532,7 +1574,7 @@ private fun MentorPanel(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Большой живой маскот по центру — реагирует на письмо, голос и размышления
+                    // Большой живой маскот по центру — реагирует на голос и размышления
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -1542,16 +1584,11 @@ private fun MentorPanel(
                         contentAlignment = Alignment.Center,
                     ) {
                         MascotIcon(
-                            writing = ctl.writing,
                             thinking = busy,
                             speaking = isSpeaking,
                             listening = listening,
                             voiceLevel = voiceRms,
                             sizeDp = 148.dp,
-                            gazeTarget = when {
-                                ctl.writing -> Offset(-0.75f, ((ctl.penNormY - 0.35f) * 1.1f).coerceIn(-0.85f, 0.85f))
-                                else -> null
-                            },
                         )
                     }
 

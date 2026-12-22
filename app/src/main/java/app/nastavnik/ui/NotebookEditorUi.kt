@@ -29,6 +29,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -254,7 +255,7 @@ private fun OptionsButton(ctl: NotebookController, open: Boolean, onClick: () ->
                 AnimatedSwatch(Color(ctl.penColor), d, CircleShape)
             }
             EditTool.HIGHLIGHTER -> AnimatedSwatch(Color(ctl.markerColor), 22.dp, RoundedCornerShape(6.dp))
-            EditTool.SHAPE -> Icon(painterResource(SHAPES.firstOrNull { it.first == ctl.shapeKind }?.second ?: R.drawable.ic_line), contentDescription = null, tint = Color(ctl.penColor), modifier = Modifier.size(22.dp))
+            EditTool.SHAPE -> Icon(painterResource((SHAPES + SOLIDS).firstOrNull { it.first == ctl.shapeKind }?.second ?: R.drawable.ic_line), contentDescription = null, tint = Color(ctl.penColor), modifier = Modifier.size(22.dp))
             EditTool.ERASER -> Text(if (ctl.partialEraser) "½" else "1", style = MaterialTheme.typography.titleMedium)
             EditTool.LASSO -> Icon(painterResource(R.drawable.ic_paste), contentDescription = null, tint = if (ctl.canPaste) Brand.Ink else Brand.Ink.copy(alpha = 0.3f), modifier = Modifier.size(20.dp))
         }
@@ -271,6 +272,7 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
     var openSettings by remember { mutableStateOf(false) }
     val shown = if (ctl.tempEraser) EditTool.ERASER else ctl.editTool
     val scroll = rememberScrollState()
+    LaunchedEffect(ctl.editTool, ctl.shapeKind.solid) { scroll.scrollTo(0) }
 
     Row(
         modifier = modifier
@@ -281,7 +283,7 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // 1. Все 6 основных инструментов — слева
+        // Основные инструменты
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -320,8 +322,9 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
             ) {
                 when (shown) {
                 EditTool.SHAPE -> {
-                    // Все 5 фигур (без координатной оси) видны сразу; активная подсвечена с коротким названием
-                    SHAPES.forEach { (kind, iconRes) ->
+                    ShapeTabs(ctl)
+                    ToolSubDivider()
+                    (if (ctl.shapeKind.solid) SOLIDS else SHAPES).forEach { (kind, iconRes) ->
                         val selected = ctl.shapeKind == kind
                         Row(
                             Modifier
@@ -519,7 +522,7 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
                     .glass(RoundedCornerShape(24.dp), 18.dp, strong = true)
                     .padding(16.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (ctl.editTool) {
                         EditTool.PEN -> {
                             PopTitle("Ручка")
@@ -545,24 +548,7 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
                             if (ctl.canPaste) InkButton("Вставить", Modifier.fillMaxWidth(), icon = R.drawable.ic_paste) { ctl.paste(); openSettings = false }
                         }
                         EditTool.SHAPE -> {
-                            PopTitle("Фигура")
-                            SHAPES.chunked(3).forEach { row ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    row.forEach { (k, icon) ->
-                                        val on = ctl.shapeKind == k
-                                        Box(
-                                            Modifier
-                                                .size(width = 72.dp, height = 44.dp)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(if (on) Brand.Accent else Brand.Line)
-                                                .clickable { ctl.pickShape(k) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(painterResource(icon), contentDescription = null, tint = if (on) Brand.OnAccent else Brand.Ink, modifier = Modifier.size(22.dp))
-                                        }
-                                    }
-                                }
-                            }
+                            ShapePicker(ctl) { openSettings = false }
                             PopTitle("Толщина (${formatWidthPt(ctl.penWidth)})")
                             WidthSlider(ctl.penWidth, 1.2f..8f, Color(ctl.penColor)) { ctl.changePenWidth(it) }
                             PopTitle("Цвет")
@@ -605,6 +591,68 @@ private fun shortShapeLabel(k: ShapeKind): String = when (k) {
     ShapeKind.ELLIPSE -> "Овал"
     ShapeKind.TRIANGLE -> "Треуг."
     ShapeKind.AXES -> "Линия"
+    ShapeKind.BOX -> "Брус"
+    ShapeKind.PRISM -> "Призма"
+    else -> k.label
+}
+
+@Composable
+private fun ShapeTabs(ctl: NotebookController) {
+    Row(
+        Modifier.clip(CircleShape).background(Brand.Ink.copy(alpha = .055f)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        listOf(false, true).forEach { solid ->
+            val selected = ctl.shapeKind.solid == solid
+            Text(
+                if (solid) "3D" else "2D",
+                Modifier.clip(CircleShape)
+                    .background(if (selected) Brand.Accent else Color.Transparent)
+                    .clickable {
+                        if (!selected) ctl.pickShape(if (solid) ShapeKind.CUBE else ShapeKind.LINE)
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                color = if (selected) Brand.OnAccent else Brand.InkSoft,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShapePicker(ctl: NotebookController, onPick: () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        PopTitle("Фигура")
+        ShapeTabs(ctl)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        (if (ctl.shapeKind.solid) SOLIDS else SHAPES).chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { (kind, icon) ->
+                    val selected = ctl.shapeKind == kind
+                    val tint = if (selected) Brand.OnAccent else Brand.Ink
+                    Column(
+                        Modifier.weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) Brand.Accent else Brand.Ink.copy(alpha = .055f))
+                            .clickable { ctl.pickShape(kind); onPick() }
+                            .semantics { contentDescription = kind.label }
+                            .padding(vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(painterResource(icon), null, Modifier.size(23.dp), tint)
+                        Text(shortShapeLabel(kind), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, color = tint)
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
 }
 
 @Composable
@@ -768,6 +816,7 @@ private fun ToolPopover(ctl: NotebookController, open: Boolean, fromRight: Boole
                 .padding(top = 120.dp)
                 .width(244.dp)
                 .softCard(RoundedCornerShape(24.dp), 18.dp, MaterialTheme.colorScheme.surface)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -796,27 +845,7 @@ private fun ToolPopover(ctl: NotebookController, open: Boolean, fromRight: Boole
                     if (ctl.canPaste) InkButton("Вставить", Modifier.fillMaxWidth(), icon = R.drawable.ic_paste) { ctl.paste(); onClose() }
                 }
                 EditTool.SHAPE -> {
-                    PopTitle("Фигура")
-                    SHAPES.chunked(3).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            row.forEach { (k, icon) ->
-                                val on = ctl.shapeKind == k
-                                val bg by animateColorAsState(if (on) Brand.Accent else Brand.Line, tween(200), label = "shapeBg")
-                                val tint by animateColorAsState(if (on) Brand.OnAccent else Brand.Ink, tween(200), label = "shapeTint")
-                                Box(
-                                    Modifier
-                                        .size(width = 66.dp, height = 44.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(bg)
-                                        .clickable { ctl.pickShape(k); onClose() }
-                                        .semantics { contentDescription = k.label },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-                                }
-                            }
-                        }
-                    }
+                    ShapePicker(ctl) { onClose() }
                     PopTitle("Толщина (${formatWidthPt(ctl.penWidth)})")
                     WidthSlider(ctl.penWidth, 1.2f..8f, Color(ctl.penColor)) { ctl.changePenWidth(it) }
                     PopTitle("Цвет")
@@ -876,6 +905,18 @@ private val SHAPES = listOf(
     ShapeKind.RECT to R.drawable.ic_rect,
     ShapeKind.ELLIPSE to R.drawable.ic_ellipse,
     ShapeKind.TRIANGLE to R.drawable.ic_triangle,
+)
+
+private val SOLIDS = listOf(
+    ShapeKind.CUBE to R.drawable.ic_cube,
+    ShapeKind.BOX to R.drawable.ic_box,
+    ShapeKind.PRISM to R.drawable.ic_prism,
+    ShapeKind.PYRAMID to R.drawable.ic_pyramid,
+    ShapeKind.CYLINDER to R.drawable.ic_cylinder,
+    ShapeKind.CONE to R.drawable.ic_cone,
+    ShapeKind.SPHERE to R.drawable.ic_sphere,
+    ShapeKind.TETRAHEDRON to R.drawable.ic_tetrahedron,
+    ShapeKind.OCTAHEDRON to R.drawable.ic_octahedron,
 )
 
 fun colorName(c: Int) = when (c) {
@@ -1202,6 +1243,7 @@ fun EditorTips(onDone: () -> Unit) {
                     .clip(shape)
                     .background(mc.surface)
                     .border(1.dp, mc.line, shape)
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -1225,13 +1267,15 @@ fun EditorTips(onDone: () -> Unit) {
             Modifier
                 .widthIn(max = 460.dp)
                 .softCard(RoundedCornerShape(32.dp), 24.dp, MaterialTheme.colorScheme.surface)
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("Как устроен лист", style = MaterialTheme.typography.headlineSmall)
             Tip(R.drawable.ic_pen, "Пиши пером", "Пальцем листаешь и увеличиваешь. Ладонь на экране не мешает.")
             Tip(R.drawable.ic_eraser, "Задержи перо на секунду", "Включится ластик — сотри, что нужно. Отпустишь — снова ручка.")
-            Tip(R.drawable.ic_shapes, "Нарисуй и задержи", "Линия, треугольник, прямоугольник или овал станут ровными.")
+            Tip(R.drawable.ic_shapes, "Фигуры и объёмные тела", "Выбери 2D или 3D и протяни по листу. Повторное нажатие на инструмент открывает настройки.")
+            Tip(R.drawable.ic_book, "Учебник рядом", "Открой книгу в верхней панели. Потяни разделитель или сверни учебник в островок.")
             Tip(R.drawable.ic_undo, "Коснись двумя пальцами", "Отменить последнее. Двойное касание одним — увеличить.")
             Tip(R.drawable.ic_lasso, "Лассо", "Обведи записи — двигай, копируй, перекрашивай, удаляй.")
             InkButton("Понятно", Modifier.fillMaxWidth(), onClick = onDone)

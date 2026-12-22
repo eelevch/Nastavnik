@@ -772,14 +772,9 @@ class MentorFlowTest {
         // 5. Фигуры: овал.
         device.findObject(By.desc("Фигуры"))!!.click()
         SystemClock.sleep(300)
-        // Вид фигуры и цвет — во всплывающем окне у плашки, по кружку «Настройки инструмента».
-        device.findObject(By.desc("Настройки инструмента"))!!.click()
-        var oval = device.wait(Until.findObject(By.desc("Овал")), 6000)
-        if (oval == null) {
-            screenshot("no_oval")
-            device.findObject(By.desc("Настройки инструмента"))?.click()
-            oval = device.wait(Until.findObject(By.desc("Овал")), 6000)
-        }
+        // Ещё одно нажатие активного инструмента открывает его настройки.
+        device.findObject(By.desc("Фигуры"))!!.click()
+        val oval = device.wait(Until.findObject(By.desc("Овал")), 6000)
         screenshot("editor_popover")
         oval!!.click()
         SystemClock.sleep(400)
@@ -787,32 +782,26 @@ class MentorFlowTest {
         assertEquals(app.nastavnik.ink.Tool.SHAPE, page().strokes.single().tool)
         screenshot("editor_shapes")
 
-        // 6. Текст: коснулся листа — ввёл — «Готово».
-        device.findObject(By.desc("Текст"))!!.click()
-        SystemClock.sleep(300)
-        down = SystemClock.uptimeMillis()
-        touch(MotionEvent.ACTION_DOWN, x0, y0 + 420f, down, down)
-        touch(MotionEvent.ACTION_UP, x0, y0 + 420f, down, down + 60)
-        device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5000)!!.text = "Дано: f(x) = x² − 3x"
-        device.findObject(By.text("Готово"))!!.click()
-        assertEquals("текст не напечатался", "Дано: f(x) = x² − 3x", page().texts.singleOrNull()?.text)
-        screenshot("editor_text")
+        // 6. Инструмента ввода текста на листе нет. Объёмная фигура отменяется одним действием.
+        assertFalse(device.hasObject(By.desc("Текст")))
+        device.findObject(By.desc("Фигуры"))!!.click()
+        device.wait(Until.findObject(By.text("3D")), 3000)!!.click()
+        device.wait(Until.findObject(By.desc("Куб")), 3000)!!.click()
+        SystemClock.sleep(400)
+        penStroke((0..20).map { k -> (x0 + k * 11f) to (y0 + 300f + k * 10f) })
+        assertTrue(page().strokes.size > 3)
+        assertFalse(device.hasObject(By.text("Слежу за строкой")))
+        device.findObject(By.desc("Отменить"))!!.click()
+        assertEquals(1, page().strokes.size)
+        assertTrue(page().texts.isEmpty())
 
         // 7. Частичный ластик режет линию на две.
         device.findObject(By.desc("Ручка"))!!.click()
         penStroke((0..40).map { k -> (x0 + k * 10f) to (y0 + 560f) })
         device.findObject(By.desc("Ластик"))!!.click()
         SystemClock.sleep(600)
-        val opt = device.wait(Until.findObject(By.desc("Настройки инструмента")), 5000)
-        opt?.click()
-        SystemClock.sleep(500)
-        var part = device.wait(Until.findObject(By.text("Часть линии")), 5000)
-        if (part == null) {
-            opt?.click()
-            SystemClock.sleep(500)
-            part = device.wait(Until.findObject(By.text("Часть линии")), 5000)
-        }
-        part?.click()
+        device.findObject(By.desc("Ластик"))!!.click()
+        device.wait(Until.findObject(By.text("Часть линии")), 5000)!!.click()
         SystemClock.sleep(600)
         penStroke((0..10).map { k -> (x0 + 200f) to (y0 + 520f + k * 8f) })
         assertEquals("частичный ластик не разрезал линию", 3, page().strokes.size)

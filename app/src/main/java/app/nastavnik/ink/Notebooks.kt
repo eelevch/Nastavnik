@@ -11,6 +11,9 @@ import android.provider.OpenableColumns
 import app.nastavnik.capture.ImageUtils
 import app.nastavnik.data.DeviceProfile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -23,6 +26,8 @@ import kotlin.math.max
  * Тетради приложения: хранилище, подложки-фото, импорт фото и PDF, превью и снимки страниц для наставника.
  */
 class Notebooks(private val context: Context) {
+    // Снимки редактора и повторное открытие тетради проходят через одну очередь.
+    val disk = Dispatchers.IO.limitedParallelism(1)
     val store = NotebookStore(File(context.filesDir, "notebooks"))
     private val isWeakDevice = DeviceProfile.isWeakDevice(context)
 
@@ -110,50 +115,96 @@ class Notebooks(private val context: Context) {
 
     // ---------------- импорт ----------------
 
-    /** Новая тетрадь из фото (камера, галерея, «Поделиться»). Фото поворачиваются по EXIF сами. */
-    suspend fun importImages(uris: List<Uri>, title: String? = null): NotebookMeta? = withContext(Dispatchers.IO) {
-        val pages = uris.take(MAX_IMPORT).mapNotNull { pageFromImage(it) }
-        if (pages.isEmpty()) return@withContext null
-        val meta = store.createWith(title ?: ("Фото · " + SimpleDateFormat("d MMMM, HH:mm", Locale("ru")).format(Date())), pages.map { it.first })
-        pages.forEach { (p, bytes) ->
-            val bgName = p.background ?: return@forEach
-            store.background(meta.id, bgName).apply { parentFile?.mkdirs() }.writeBytes(bytes)
+    suspend fun importImages(uris: List<Uri>, title: String? = null): NotebookMeta? =
+        createFrom(title ?: ("Фото · " + SimpleDateFormat("d MMMM, HH:mm", Locale("ru")).format(Date()))) {
+            prepareImages(it, uris)
         }
-        meta
-    }
 
-    /** Добавить фото страницами в конец тетради. */
-    suspend fun appendImages(meta: NotebookMeta, uris: List<Uri>): NotebookMeta = withContext(Dispatchers.IO) {
-        var m = meta
-        for (u in uris.take(MAX_IMPORT)) {
-            val (p, bytes) = pageFromImage(u) ?: continue
-            val bgName = p.background ?: continue
-            store.background(m.id, bgName).apply { parentFile?.mkdirs() }.writeBytes(bytes)
-            m = store.addPage(m, p)
-        }
-        m
-    }
-
-    /** Новая тетрадь из PDF: каждая страница PDF — страница тетради, поверх неё можно писать. */
     suspend fun importPdf(uri: Uri, title: String? = null): NotebookMeta? = withContext(Dispatchers.IO) {
-        val pages = pagesFromPdf(uri)
-        if (pages.isEmpty()) return@withContext null
-        val meta = store.createWith(title ?: displayName(uri)?.removeSuffix(".pdf") ?: "PDF", pages.map { it.first })
-        pages.forEach { (p, bytes) ->
-            val bgName = p.background ?: return@forEach
-            store.background(meta.id, bgName).apply { parentFile?.mkdirs() }.writeBytes(bytes)
-        }
-        meta
+        createFrom(title ?: displayName(uri)?.substringBeforeLast('.') ?: "PDF") { preparePdf(it, uri) }
     }
 
-    suspend fun appendPdf(meta: NotebookMeta, uri: Uri): NotebookMeta = withContext(Dispatchers.IO) {
-        var m = meta
-        for ((p, bytes) in pagesFromPdf(uri)) {
-            val bgName = p.background ?: continue
-            store.background(m.id, bgName).apply { parentFile?.mkdirs() }.writeBytes(bytes)
-            m = store.addPage(m, p)
+    /** Публикуем метаданные только после записи всех файлов. При ошибке исходник не меняется. */
+    private suspend fun createFrom(title: String, prepare: suspend (Long) -> List<InkPage>): NotebookMeta? =
+        withContext(Dispatchers.IO) {
+            val id = store.newId()
+            var saved = false
+            try {
+                val pages = prepare(id)
+                if (pages.isEmpty()) return@withContext null
+                val now = System.currentTimeMillis()
+                val meta = NotebookMeta(id, title, now, now, pages.map { it.id }, Paper.BLANK.name, lastEditedPageId = pages.first().id)
+                pages.forEach { store.savePage(id, it) }
+                store.saveMeta(meta)
+                saved = true
+                meta
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } finally {
+                if (!saved) store.delete(id)
+            }
         }
-        m
+
+    suspend fun prepareImages(id: Long, uris: List<Uri>) = preparePages(id) { write ->
+        for (u in uris.take(MAX_IMPORT)) {
+            currentCoroutineContext().ensureActive()
+            pageFromImage(u)?.let { write(it.first, it.second) }
+        }
+    }
+
+    suspend fun preparePdf(id: Long, uri: Uri) = preparePages(id) { write ->
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
+            PdfRenderer(fd).use { pdf ->
+                require(pdf.pageCount in 1..MAX_PDF_PAGES)
+                for (i in 0 until pdf.pageCount) {
+                    currentCoroutineContext().ensureActive()
+                    pdf.openPage(i).use { pg ->
+                        require(pg.width > 0 && pg.height > 0)
+                        val scale = minOf(PDF_WIDTH.toFloat() / pg.width, 3200f / pg.height)
+                        val w = (pg.width * scale).toInt().coerceIn(1, PDF_WIDTH)
+                        val h = (pg.height * scale).toInt().coerceIn(1, 3200)
+                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        try {
+                            bmp.eraseColor(Color.WHITE)
+                            pg.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            val page = InkPage(store.newId(), Paper.BLANK, null, PAGE_W * h / w)
+                            write(withName(page), ImageUtils.toJpeg(bmp, 88))
+                        } finally {
+                            bmp.recycle()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Держим в памяти один JPEG, даже когда в PDF много страниц. */
+    private suspend fun preparePages(
+        id: Long,
+        decode: suspend ((InkPage, ByteArray) -> Unit) -> Unit,
+    ): List<InkPage> = withContext(Dispatchers.IO) {
+        val pages = ArrayList<InkPage>()
+        var complete = false
+        try {
+            decode { page, bytes ->
+                pages.add(page)
+                val file = store.background(id, requireNotNull(page.background))
+                file.parentFile?.mkdirs()
+                file.writeBytes(bytes)
+            }
+            complete = true
+            pages
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        } catch (_: OutOfMemoryError) {
+            emptyList()
+        } finally {
+            if (!complete) pages.forEach { store.deletePageFiles(id, it.id) }
+        }
     }
 
     private fun pageFromImage(uri: Uri): Pair<InkPage, ByteArray>? = runCatching {
@@ -165,37 +216,13 @@ class Notebooks(private val context: Context) {
             val k = minOf(1f, MAX_SIDE.toFloat() / max(w, h))
             if (k < 1f) decoder.setTargetSize((w * k).toInt().coerceAtLeast(1), (h * k).toInt().coerceAtLeast(1))
         }
-        val bytes = ImageUtils.toJpeg(bmp, 88)
-        val page = InkPage(store.newId(), Paper.BLANK, NotebookStore.backgroundName(0), PAGE_W * bmp.height / bmp.width)
-        bmp.recycle()
-        withName(page) to bytes
-    }.getOrNull()
-
-    private fun pagesFromPdf(uri: Uri): List<Pair<InkPage, ByteArray>> = runCatching {
-        val out = ArrayList<Pair<InkPage, ByteArray>>()
-        context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
-            PdfRenderer(fd).use { pdf ->
-                for (i in 0 until minOf(pdf.pageCount, MAX_PDF_PAGES)) {
-                    pdf.openPage(i).use { pg ->
-                        val w = PDF_WIDTH
-                        val pw = pg.width.coerceAtLeast(1)
-                        val ph = pg.height.coerceAtLeast(1)
-                        val h = (w.toFloat() * ph / pw).toInt().coerceIn(1, 3200)
-                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        try {
-                            bmp.eraseColor(Color.WHITE)
-                            pg.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            val page = InkPage(store.newId(), Paper.BLANK, null, PAGE_W * h / w)
-                            out += withName(page) to ImageUtils.toJpeg(bmp, 88)
-                        } finally {
-                            bmp.recycle()
-                        }
-                    }
-                }
-            }
+        try {
+            val page = InkPage(store.newId(), Paper.BLANK, null, PAGE_W * bmp.height / bmp.width)
+            withName(page) to ImageUtils.toJpeg(bmp, 88)
+        } finally {
+            bmp.recycle()
         }
-        out
-    }.getOrDefault(emptyList())
+    }.getOrNull()
 
     /** У страницы с подложкой имя файла подложки — по её id. */
     private fun withName(p: InkPage) = InkPage(p.id, p.paper, NotebookStore.backgroundName(p.id), p.height, p.strokes)
@@ -213,6 +240,6 @@ class Notebooks(private val context: Context) {
         private const val MAX_SIDE = 2400
         private const val PDF_WIDTH = 1600
         private const val MAX_IMPORT = 30
-        private const val MAX_PDF_PAGES = 40
+        const val MAX_PDF_PAGES = 200
     }
 }

@@ -2,6 +2,7 @@ package app.nastavnik.ink
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -12,13 +13,22 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Фигуры, которые можно нарисовать инструментом «Фигуры». */
-enum class ShapeKind(val label: String) {
+enum class ShapeKind(val label: String, val solid: Boolean = false) {
     LINE("Линия"),
     ARROW("Стрелка"),
     RECT("Прямоугольник"),
     ELLIPSE("Овал"),
     TRIANGLE("Треугольник"),
     AXES("Оси координат"),
+    CUBE("Куб", true),
+    BOX("Параллелепипед", true),
+    PRISM("Треугольная призма", true),
+    PYRAMID("Пирамида", true),
+    CYLINDER("Цилиндр", true),
+    CONE("Конус", true),
+    SPHERE("Сфера", true),
+    TETRAHEDRON("Тетраэдр", true),
+    OCTAHEDRON("Октаэдр", true),
 }
 
 /**
@@ -31,6 +41,9 @@ object Shapes {
 
     /** Фигура по углу, где начали тянуть, и углу, где сейчас перо. */
     fun build(kind: ShapeKind, x0: Float, y0: Float, x1: Float, y1: Float, width: Float, color: Int): List<Stroke> {
+        if (!x0.isFinite() || !x1.isFinite() || !y0.isFinite() || !y1.isFinite() || !width.isFinite() || width <= 0f) {
+            return emptyList()
+        }
         fun s(vararg xy: Float) = Stroke(Tool.SHAPE, color, width, densify(xy))
         val l = min(x0, x1); val r = max(x0, x1); val t = min(y0, y1); val b = max(y0, y1)
         return when (kind) {
@@ -39,6 +52,10 @@ object Shapes {
             ShapeKind.RECT -> listOf(s(l, t, r, t, r, b, l, b, l, t))
             ShapeKind.TRIANGLE -> listOf(s((l + r) / 2, t, r, b, l, b, (l + r) / 2, t))
             ShapeKind.ELLIPSE -> listOf(ellipse((l + r) / 2, (t + b) / 2, (r - l) / 2, (b - t) / 2, width, color))
+            ShapeKind.CUBE, ShapeKind.BOX, ShapeKind.PRISM, ShapeKind.PYRAMID,
+            ShapeKind.TETRAHEDRON, ShapeKind.OCTAHEDRON,
+            ShapeKind.CYLINDER, ShapeKind.CONE, ShapeKind.SPHERE ->
+                solid(kind, x0, y0, x1, y1, width, color)
             ShapeKind.AXES -> {
                 // Оси через начало перетаскивания: x — вправо, y — вверх, со стрелками.
                 val len = max(abs(x1 - x0), abs(y1 - y0)).coerceAtLeast(20f)
@@ -49,6 +66,116 @@ object Shapes {
                 )
             }
         }
+    }
+
+    /** Учебные проекции. Скрытые рёбра — отдельные отрезки, поэтому пунктир одинаков на листе и в PDF. */
+    private fun solid(kind: ShapeKind, x0: Float, y0: Float, x1: Float, y1: Float, width: Float, color: Int): List<Stroke> {
+        val dx = abs(x1 - x0)
+        val dy = abs(y1 - y0)
+        val side = min(dx, dy)
+        if (side < max(3f, 1.5f * width)) return emptyList()
+        val square = kind == ShapeKind.CUBE || kind == ShapeKind.SPHERE
+        val w = if (square) side else dx
+        val h = if (square) side else dy
+        val l = if (x1 < x0) x0 - w else x0
+        val t = if (y1 < y0) y0 - h else y0
+        val r = l + w
+        val b = t + h
+        val cx = l + w * .5f
+        val strokes = ArrayList<Stroke>()
+        fun line(vararg xy: Float) {
+            strokes += Stroke(Tool.SHAPE, color, width, densify(xy))
+        }
+        fun dashCount(distance: Float) = (distance / max(width * 4.5f, side * .075f)).roundToInt().coerceIn(2, 24)
+        fun hidden(ax: Float, ay: Float, bx: Float, by: Float) {
+            val n = dashCount(hypot(bx - ax, by - ay))
+            for (i in 0 until n) {
+                val u = (i + .2f) / n
+                val v = (i + .8f) / n
+                line(ax + (bx - ax) * u, ay + (by - ay) * u, ax + (bx - ax) * v, ay + (by - ay) * v)
+            }
+        }
+        when (kind) {
+            ShapeKind.CUBE, ShapeKind.BOX -> {
+                val d = side * .26f
+                line(l, t + d, r - d, t + d, r - d, b, l, b, l, t + d, l + d, t, r, t, r, b - d, r - d, b)
+                line(r - d, t + d, r, t)
+                hidden(l + d, b - d, l + d, t)
+                hidden(l + d, b - d, r, b - d)
+                hidden(l + d, b - d, l, b)
+            }
+            ShapeKind.PRISM -> {
+                val d = .28f * w
+                val e = .28f * h
+                val apex = (l + r - d) / 2f
+                line(l, b, r - d, b, apex, t + e, l, b)
+                line(apex, t + e, apex + d, t, r, b - e, r - d, b)
+                hidden(l + d, b - e, l, b)
+                hidden(l + d, b - e, r, b - e)
+                hidden(l + d, b - e, apex + d, t)
+            }
+            ShapeKind.PYRAMID -> {
+                val d = .27f * w
+                val far = b - .24f * h
+                line(l, b, r - d, b, r, far, cx, t, l, b)
+                line(cx, t, r - d, b)
+                hidden(l + d, far, l, b)
+                hidden(l + d, far, r, far)
+                hidden(l + d, far, cx, t)
+            }
+            ShapeKind.TETRAHEDRON -> {
+                val near = l + .61f * w
+                val left = t + .79f * h
+                val right = t + .69f * h
+                line(cx, t, l, left, near, b, r, right, cx, t, near, b)
+                hidden(l, left, r, right)
+            }
+            ShapeKind.OCTAHEDRON -> {
+                val cy = (t + b) * .5f
+                val near = l + .65f * w
+                val far = l + .35f * w
+                val d = .13f * h
+                line(cx, t, l, cy, cx, b, r, cy, cx, t, near, cy + d, cx, b)
+                line(l, cy, near, cy + d, r, cy)
+                hidden(l, cy, far, cy - d)
+                hidden(r, cy, far, cy - d)
+                hidden(cx, t, far, cy - d)
+                hidden(cx, b, far, cy - d)
+            }
+            ShapeKind.CYLINDER, ShapeKind.CONE, ShapeKind.SPHERE -> {
+                val rx = w / 2
+                val ry = min(w * .14f, h * .2f)
+                val cy = if (kind == ShapeKind.SPHERE) t + h / 2 else b - ry
+                // Образующие конуса касаются эллипса основания.
+                val angle = if (kind == ShapeKind.CONE) asin(ry / (cy - t)).toDouble() else 0.0
+                fun x(a: Double) = cx + rx * cos(a).toFloat()
+                fun y(a: Double) = cy + ry * sin(a).toFloat()
+                fun arc(start: Double, end: Double, steps: Int) {
+                    val xy = FloatArray(2 * (steps + 1))
+                    for (i in 0..steps) {
+                        val a = start + (end - start) * i / steps
+                        xy[2 * i] = x(a)
+                        xy[2 * i + 1] = y(a)
+                    }
+                    strokes += Stroke(Tool.SHAPE, color, width, densify(xy))
+                }
+                arc(-angle, PI + angle, 40)
+                val n = dashCount(w)
+                val step = (PI - 2 * angle) / n
+                for (i in 0 until n) arc(PI + angle + step * (i + .2), PI + angle + step * (i + .8), 4)
+                when (kind) {
+                    ShapeKind.CYLINDER -> {
+                        strokes += ellipse(cx, t + ry, rx, ry, width, color)
+                        line(l, t + ry, l, cy)
+                        line(r, t + ry, r, cy)
+                    }
+                    ShapeKind.CONE -> line(x(PI + angle), y(PI + angle), cx, t, x(-angle), y(-angle))
+                    else -> strokes += ellipse(cx, cy, rx, rx, width, color)
+                }
+            }
+            else -> error("Ожидалась объёмная фигура")
+        }
+        return strokes
     }
 
     private fun arrowHead(x0: Float, y0: Float, x1: Float, y1: Float, width: Float, color: Int): Stroke {
@@ -295,12 +422,13 @@ object Selection {
         val b = s.bounds()
         if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return null
         val reach = r + s.width / 2
+        if (s.tool == Tool.SHAPE && s.size > 1) return splitShape(s, x, y, reach)
         val hit = BooleanArray(s.size) { i -> hypot(s.x(i) - x, s.y(i) - y) <= reach }
         if (hit.none { it }) {
-            // Ластик мог пройти между редкими точками (у фигур) — тогда штрих целиком.
+            // Ластик мог пройти между редкими точками.
             val crosses = (0 until s.size - 1).any { i -> StrokeGeometry.segmentDistance(x, y, s.x(i), s.y(i), s.x(i + 1), s.y(i + 1)) <= reach }
             if (!crosses) return null
-            return if (s.tool == Tool.SHAPE) splitShape(s, x, y, reach) else emptyList()
+            return splitShape(s, x, y, reach)
         }
         val out = ArrayList<Stroke>()
         var start = -1
@@ -315,18 +443,52 @@ object Selection {
         return out
     }
 
-    /** У фигуры точки редкие: разрезаем отрезок, который задел ластик, сгущая его. */
-    private fun splitShape(s: Stroke, x: Float, y: Float, reach: Float): List<Stroke> {
-        val dense = ArrayList<Float>()
+    /** Точные пересечения отрезков с окружностью. Касание не дробит штрих, даже у короткого пунктира. */
+    private fun splitShape(s: Stroke, x: Float, y: Float, reach: Float): List<Stroke>? {
+        val pieces = ArrayList<Stroke>()
+        val path = ArrayList<Float>()
+        var touched = false
+        fun finish() {
+            if (path.size >= 6) pieces += Stroke(s.tool, s.color, s.width, path.toFloatArray())
+            path.clear()
+        }
+        fun add(px: Float, py: Float, pressure: Float) {
+            if (path.size >= 3 && path[path.size - 3] == px && path[path.size - 2] == py) return
+            path += px
+            path += py
+            path += pressure
+        }
         for (i in 0 until s.size - 1) {
-            val x0 = s.x(i); val y0 = s.y(i); val x1 = s.x(i + 1); val y1 = s.y(i + 1)
-            val k = (hypot(x1 - x0, y1 - y0) / 2f).toInt().coerceIn(1, 400)
-            for (j in 0 until k) {
-                val f = j / k.toFloat()
-                dense += x0 + (x1 - x0) * f; dense += y0 + (y1 - y0) * f; dense += s.p(i)
+            val ax = s.x(i)
+            val ay = s.y(i)
+            val dx = s.x(i + 1).toDouble() - ax
+            val dy = s.y(i + 1).toDouble() - ay
+            val length2 = dx * dx + dy * dy
+            if (length2 < 1e-10) continue
+            val projection = ((x - ax) * dx + (y - ay) * dy) / length2
+            val cross = (x - ax) * dy - (y - ay) * dx
+            val inside = reach.toDouble() * reach - cross * cross / length2
+            val half = sqrt(max(inside, 0.0) / length2)
+            val enter = max(0.0, projection - half)
+            val exit = min(1.0, projection + half)
+            if (exit <= enter) {
+                add(ax, ay, s.p(i))
+                add(s.x(i + 1), s.y(i + 1), s.p(i + 1))
+                continue
+            }
+            touched = true
+            if (enter > 0) {
+                add(ax, ay, s.p(i))
+                add((ax + dx * enter).toFloat(), (ay + dy * enter).toFloat(), s.p(i))
+            }
+            finish()
+            if (exit < 1) {
+                add((ax + dx * exit).toFloat(), (ay + dy * exit).toFloat(), s.p(i + 1))
+                add(s.x(i + 1), s.y(i + 1), s.p(i + 1))
             }
         }
-        dense += s.x(s.size - 1); dense += s.y(s.size - 1); dense += s.p(s.size - 1)
-        return cut(Stroke(s.tool, s.color, s.width, dense.toFloatArray()), x, y, reach - s.width / 2) ?: listOf(s)
+        if (!touched) return null
+        finish()
+        return pieces
     }
 }

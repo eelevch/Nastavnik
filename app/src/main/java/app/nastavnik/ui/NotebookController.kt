@@ -49,7 +49,7 @@ import app.nastavnik.session.ShotResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -252,6 +252,16 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
 
     private val undos = HashMap<Long, UndoStack>()
     private var saveJob: Job? = null
+    private var backgroundJob: Job? = null
+    private val unsaved = mutableSetOf<Long>()
+    private var lastSave: Job? = null
+    private var generation = 0L
+    var saveFailed by mutableStateOf(false)
+        private set
+    var loadError by mutableStateOf<String?>(null)
+        private set
+    var importing by mutableStateOf(false)
+        private set
     private var autoJob: Job? = null
     private var lastAutoAt = 0L
     private var lastAutoCheckedPageKey: Pair<Long, Long>? = null
@@ -290,7 +300,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         ink.marks = emptyList()
         rejectedMarks.clear()
         app.getSharedPreferences("notebook_chats", 0).edit().remove(notebookId.toString()).apply()
-        app.appScope.launch(Dispatchers.IO) {
+        app.appScope.launch(nbs.disk) {
             nbs.store.deleteChat(notebookId)
         }
     }
@@ -298,7 +308,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     fun saveChatToDisk() {
         val msgs = chatMessages.toList()
         val states = actionStates.toMap()
-        app.appScope.launch(Dispatchers.IO) {
+        app.appScope.launch(nbs.disk) {
             if (msgs.isEmpty()) {
                 nbs.store.deleteChat(notebookId)
             } else {
@@ -341,24 +351,38 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     val page: InkPage? get() = pages.getOrNull(index)
 
     suspend fun load() {
-        val m = withContext(Dispatchers.IO) { nbs.store.meta(notebookId) } ?: return
-        var ps = withContext(Dispatchers.IO) { nbs.store.loadPages(m) }
-        var effectiveMeta = m
-        if (ps.isEmpty()) {
-            // Защита от повреждённой тетради без страниц: создаём чистую страницу, чтобы не упасть.
-            val fallbackPaper = runCatching { Paper.valueOf(m.paper) }.getOrDefault(Paper.GRID)
-            val fallbackPage = InkPage(nbs.store.newId(), fallbackPaper)
-            effectiveMeta = withContext(Dispatchers.IO) { nbs.store.addPage(m, fallbackPage, -1) }
-            ps = listOf(fallbackPage)
+        loadError = null
+        try {
+            readNotebook()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            loadError = "Не удалось открыть тетрадь. Проверьте свободное место и повторите попытку."
+        } catch (_: OutOfMemoryError) {
+            loadError = "Для этой тетради не хватает памяти. Закройте другие приложения и попробуйте ещё раз."
         }
-        meta = effectiveMeta
+    }
+
+    private suspend fun readNotebook() {
+        val m = withContext(nbs.disk) { nbs.store.meta(notebookId) }
+        if (m == null) {
+            loadError = "Тетрадь удалена или недоступна на этом устройстве."
+            return
+        }
+        val ps = withContext(nbs.disk) { nbs.store.loadPages(m) }
+        if (ps.size != m.pages.size || ps.isEmpty()) {
+            // Не подменяем повреждённые страницы пустыми и не удаляем их при выходе.
+            loadError = "Часть страниц не удалось прочитать. Исходные файлы сохранены."
+            return
+        }
+        meta = m
         pages = ps
         val convId = app.getSharedPreferences("notebook_chats", 0).getLong(notebookId.toString(), m.conversationId)
         if (convId > 0) mentor.useConversation(convId)
         answerPageId = 0L
         ink.marks = emptyList()
         rejectedMarks.clear()
-        val savedRaw = withContext(Dispatchers.IO) { nbs.store.loadChat(notebookId) }
+        val savedRaw = withContext(nbs.disk) { nbs.store.loadChat(notebookId) }
         chatMessages.clear()
         actionStates.clear()
         if (!savedRaw.isNullOrBlank()) {
@@ -416,77 +440,86 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     fun showPage(i: Int) {
         val p = pages.getOrNull(i) ?: return
         flushSave()
-        // Листаем с анимацией: вперёд — новая страница въезжает справа.
         val direction = if (!loaded || i == index) 0 else if (i > index) 1 else -1
         index = i
-        val stack = undos.getOrPut(p.id) { UndoStack() }
-        scope.launch {
-            val bg = nbs.background(notebookId, p)
-            if (pages.getOrNull(index)?.id == p.id) {
-                ink.setPage(p, bg, stack, direction)
-                detectedPageLines = extractPageLineRects(p)
-                refreshMarks()
+        autoJob?.cancel()
+        autoCheckProgress = 0f
+        backgroundJob?.cancel()
+        val bg = nbs.cachedBackground(notebookId, p)
+        // Индекс и редактируемый лист меняются за один кадр, даже если фото ещё загружается.
+        ink.setPage(p, bg, undos.getOrPut(p.id) { UndoStack() }, direction)
+        detectedPageLines = emptyList()
+        refreshMarks()
+        if (p.background != null && bg == null) {
+            backgroundJob = scope.launch {
+                val bitmap = nbs.background(notebookId, p)
+                if (page !== p) return@launch
+                if (bitmap == null) showHint("Подложка страницы недоступна")
+                else ink.setBackgroundForPage(p, bitmap)
             }
         }
     }
 
     // ---------------- страницы ----------------
 
-    fun addPage(paper: Paper) {
+    private fun insertPages(at: Int, added: List<InkPage>) {
         val m = meta ?: return
-        val p = InkPage(nbs.store.newId(), paper)
-        scope.launch {
-            runCatching {
-                val nm = withContext(Dispatchers.IO) { nbs.store.addPage(m, p, index) }
-                meta = nm
-                val insertAt = (index + 1).coerceIn(0, pages.size)
-                pages = pages.toMutableList().apply { add(insertAt, p) }
-                showPage(insertAt)
-            }
-        }
+        if (added.isEmpty() || closed) return
+        flushSave()
+        val insertAt = at.coerceIn(0, pages.size)
+        pages = pages.toMutableList().apply { addAll(insertAt, added) }
+        meta = m.copy(pages = pages.map { it.id }, lastEditedPageId = added.first().id)
+        added.mapTo(unsaved) { it.id }
+        showPage(insertAt)
+        enqueueSave()
     }
 
-    fun addImages(uris: List<Uri>) = append { m -> nbs.appendImages(m, uris) }
+    fun addPage(paper: Paper) {
+        insertPages(index + 1, listOf(InkPage(nbs.store.newId(), paper)))
+    }
 
-    fun addPdf(uri: Uri) = append { m -> nbs.appendPdf(m, uri) }
+    fun addImages(uris: List<Uri>) = append { nbs.prepareImages(notebookId, uris) }
 
-    private fun append(block: suspend (NotebookMeta) -> NotebookMeta) {
-        val m = meta ?: return
+    fun addPdf(uri: Uri) = append { nbs.preparePdf(notebookId, uri) }
+
+    private fun append(block: suspend () -> List<InkPage>) {
+        if (!loaded || importing) return
+        importing = true
         scope.launch {
-            flushSaveNow()
-            val nm = block(m)
-            val added = nm.pages.size - m.pages.size
-            if (added <= 0) return@launch
-            meta = nm
-            pages = withContext(Dispatchers.IO) { nbs.store.loadPages(nm) }
-            showPage(pages.size - added)
+            try {
+                val added = block()
+                if (added.isEmpty()) showHint("Не удалось добавить страницы. Проверьте файл и свободное место.")
+                else insertPages(pages.size, added)
+            } finally {
+                importing = false
+            }
         }
     }
 
     /** Копия текущей страницы сразу после неё (вместе с подложкой). */
     fun duplicatePage() {
-        val m = meta ?: return
-        val p = page ?: return
-        val snap = p.snapshot()
+        val snap = page?.snapshot() ?: return
         scope.launch {
-            runCatching {
-                flushSaveNow()
-                val copy = withContext(Dispatchers.IO) {
-                    val id = nbs.store.newId()
-                    val bg = snap.background?.let { name ->
-                        val newName = NotebookStore.backgroundName(id)
-                        runCatching { nbs.store.background(m.id, name).copyTo(nbs.store.background(m.id, newName), overwrite = true) }
-                            .map { newName }.getOrNull()
+            val id = nbs.store.newId()
+            val bg = snap.background?.let { name ->
+                val newName = NotebookStore.backgroundName(id)
+                try {
+                    withContext(nbs.disk) {
+                        nbs.store.background(notebookId, name).copyTo(nbs.store.background(notebookId, newName))
                     }
-                    InkPage(id, snap.paper, bg, snap.height, snap.strokes.toMutableList(), snap.texts.toMutableList())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    showHint("Не удалось скопировать подложку страницы")
+                    return@launch
                 }
-                val nm = withContext(Dispatchers.IO) { nbs.store.addPage(m, copy, index) }
-                meta = nm
-                val insertAt = (index + 1).coerceIn(0, pages.size)
-                pages = pages.toMutableList().apply { add(insertAt, copy) }
-                showPage(insertAt)
-                showHint("Страница скопирована")
+                newName
             }
+            val at = pages.indexOfFirst { it.id == snap.id }
+            if (at < 0) return@launch
+            val copy = InkPage(id, snap.paper, bg, snap.height, snap.strokes, snap.texts)
+            insertPages(at + 1, listOf(copy))
+            showHint("Страница скопирована")
         }
     }
 
@@ -500,7 +533,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         index = list.indexOfFirst { it.id == current }.coerceAtLeast(0)
         val nm = m.copy(pages = list.map { it.id }, updatedAt = System.currentTimeMillis())
         meta = nm
-        scope.launch(Dispatchers.IO) { nbs.store.saveMeta(nm) }
+        enqueueSave()
     }
 
     /** Миниатюра страницы для обзора тетради. */
@@ -514,25 +547,18 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         }
     }
 
-    private var deletingPage = false
-
     fun deletePage() {
         val m = meta ?: return
         val p = page ?: return
-        if (pages.size <= 1 || deletingPage) return
-        deletingPage = true
-        scope.launch {
-            try {
-                val nm = withContext(Dispatchers.IO) { nbs.store.removePage(m, p.id) }
-                val remaining = pages.filter { it.id != p.id }
-                if (remaining.isEmpty()) return@launch
-                meta = nm
-                pages = remaining
-                showPage(index.coerceIn(0, remaining.lastIndex))
-            } finally {
-                deletingPage = false
-            }
-        }
+        if (pages.size <= 1) return
+        saveJob?.cancel()
+        unsaved.remove(p.id)
+        undos.remove(p.id)
+        pages = pages.filterNot { it.id == p.id }
+        val next = index.coerceIn(0, pages.lastIndex)
+        meta = m.copy(pages = pages.map { it.id }, lastEditedPageId = pages[next].id)
+        showPage(next)
+        enqueueSave(removedId = p.id)
     }
 
     fun setPaper(paper: Paper) {
@@ -548,15 +574,9 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         val m = meta ?: return
         pages.filter { it.background == null }.forEach { it.paper = paper; it.touch() }
         ink.pageChanged()
-        val snapshots = pages.map { it.snapshot() }
-        val nm = m.copy(paper = paper.name, updatedAt = System.currentTimeMillis())
-        meta = nm
-        scope.launch {
-            withContext(NonCancellable + Dispatchers.IO) {
-                snapshots.forEach { nbs.store.savePage(m.id, it) }
-                nbs.store.saveMeta(nm)
-            }
-        }
+        pages.filter { it.background == null }.mapTo(unsaved) { it.id }
+        meta = m.copy(paper = paper.name)
+        enqueueSave()
     }
 
     /** Масштаб листа: 1 — по ширине экрана. */
@@ -571,12 +591,14 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
 
     fun rename(title: String) {
         val m = meta ?: return
-        scope.launch { meta = withContext(Dispatchers.IO) { nbs.store.rename(m, title) } }
+        meta = m.copy(title = title.trim().ifEmpty { m.title })
+        enqueueSave()
     }
 
     fun setSubject(subject: String) {
         val m = meta ?: return
-        scope.launch { meta = withContext(Dispatchers.IO) { nbs.store.setSubject(m, subject) } }
+        meta = m.copy(subject = subject.trim())
+        enqueueSave()
     }
 
     fun clearPage() = ink.clearPage()
@@ -763,16 +785,8 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         this.canRedo = canRedo
     }
 
-    /** Пишут прямо сейчас — палитра становится прозрачнее, а зрение наставника следит за пером. */
+    /** Во время письма приглушаем палитру и приостанавливаем отсчёт автопроверки. */
     var writing by mutableStateOf(false)
-        private set
-    var penViewX by mutableFloatStateOf(0f)
-        private set
-    var penViewY by mutableFloatStateOf(0f)
-        private set
-    var penNormX by mutableFloatStateOf(0.5f)
-        private set
-    var penNormY by mutableFloatStateOf(0.35f)
         private set
     var autoCheckProgress by mutableFloatStateOf(0f)
         private set
@@ -811,15 +825,6 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         debugVisionFocusIdx = null
 
         val lines = detectedPageLines
-        val targetLine = lines.getOrNull(2) ?: lines.lastOrNull()
-        val viewPt = FloatArray(2)
-        if (targetLine != null && ink.mapPagePointToView(targetLine.right - 20f, targetLine.centerY(), viewPt)) {
-            penViewX = viewPt[0]
-            penViewY = viewPt[1]
-            penNormX = ((targetLine.right - 20f) / PAGE_W).coerceIn(0f, 1f)
-            penNormY = (targetLine.centerY() / p.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
-        }
-
         when (mode.lowercase()) {
             "writing" -> {
                 debugForcePanel = false
@@ -867,14 +872,6 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         refreshWritingDecay()
     }
 
-    override fun onPenMotion(viewX: Float, viewY: Float, pageNormX: Float, pageNormY: Float) {
-        penViewX = viewX
-        penViewY = viewY
-        penNormX = pageNormX
-        penNormY = pageNormY
-        refreshWritingDecay()
-    }
-
     private fun refreshWritingDecay() {
         writing = true
         writingJob?.cancel()
@@ -885,38 +882,58 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     override fun onPageEdited() {
-        page?.let { detectedPageLines = extractPageLineRects(it) }
+        val p = page ?: return
+        unsaved.add(p.id)
+        meta = meta?.copy(lastEditedPageId = p.id)
         saveJob?.cancel()
         saveJob = scope.launch {
             delay(SAVE_DELAY_MS)
-            flushSaveNow()
+            enqueueSave()
         }
         scheduleAutoCheck()
     }
 
-    private fun flushSave() {
-        if (saveJob?.isActive == true) {
-            saveJob?.cancel()
-            scope.launch { flushSaveNow() }
+    /** Снимаем копии на UI-потоке до смены индекса, запуская запись вне жизненного цикла экрана. */
+    private fun enqueueSave(removedId: Long? = null) {
+        val m = meta?.copy(updatedAt = System.currentTimeMillis()) ?: return
+        meta = m
+        val snapshots = pages.filter { it.id in unsaved }.map { it.snapshot() }
+        val seq = ++generation
+        lastSave = app.appScope.launch(nbs.disk) {
+            val ok = try {
+                snapshots.forEach { nbs.store.savePage(m.id, it) }
+                nbs.store.saveMeta(m)
+                if (removedId != null) nbs.store.deletePageFiles(m.id, removedId)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            withContext(Dispatchers.Main.immediate) {
+                if (ok) {
+                    snapshots.forEach { saved ->
+                        if (pages.any { it.id == saved.id && it.version == saved.version }) unsaved.remove(saved.id)
+                    }
+                }
+                if (generation == seq) saveFailed = !ok
+            }
         }
     }
 
+    fun flushSave() {
+        val pending = saveJob?.isActive == true
+        saveJob?.cancel()
+        saveJob = null
+        if (pending || saveFailed) enqueueSave()
+    }
+
     private suspend fun flushSaveNow() {
-        val m = meta ?: return
-        val p = page ?: return
-        val pageSnap = p.snapshot()
-        val nm = m.copy(updatedAt = System.currentTimeMillis(), lastEditedPageId = p.id)
-        meta = nm
-        withContext(NonCancellable + Dispatchers.IO) {
-            nbs.store.savePage(m.id, pageSnap)
-            nbs.store.saveMeta(nm)
-        }
+        flushSave()
+        lastSave?.join()
     }
 
     /** Сбросить активное выделение и несохранённые штрихи, затем вернуть снимок страниц для экспорта в PDF. */
     suspend fun preparePdfExport(): Pair<NotebookMeta, List<InkPage>>? {
         clearSelection()
-        saveJob?.cancel()
         flushSaveNow()
         val m = meta ?: return null
         if (pages.isEmpty()) return null
@@ -924,9 +941,11 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     /** Уходим из тетради: сохранить страницу и обновить превью. Если конспект пустой — удаляем его. */
-    fun close() {
+    fun close(discardUnused: Boolean = false) {
         if (closed) return
         closed = true
+        saveJob?.cancel()
+        backgroundJob?.cancel()
         autoJob?.cancel()
         autoCheckProgress = 0f
         examJob?.cancel()
@@ -942,16 +961,18 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         val m = meta ?: return
         // Пользовательское требование: если в тетради ничего не было сделано — удаляем её, не захламляя список
         val isEmpty = pages.all { it.strokes.isEmpty() && it.texts.isEmpty() && it.background == null }
-        if (isEmpty && m.tasks.isEmpty() && chatMessages.isEmpty() && mentor.state.value.conversationId == 0L) {
-            app.appScope.launch(Dispatchers.IO) {
+        if (discardUnused && isEmpty && pages.size == 1 && !importing &&
+            app.references.pinned(notebookId) == null && m.tasks.isEmpty() && chatMessages.isEmpty() && mentor.state.value.conversationId == 0L) {
+            app.appScope.launch(nbs.disk) {
                 runCatching { nbs.store.delete(notebookId) }
             }
             return
         }
         val firstSnap = pages.firstOrNull()?.snapshot() ?: return
+        if (unsaved.isNotEmpty() || saveFailed) enqueueSave()
+        saveChatToDisk()
         app.appScope.launch {
-            flushSaveNow()
-            saveChatToDisk()
+            lastSave?.join()
             runCatching { nbs.saveThumb(m, firstSnap) }
         }
     }
@@ -961,9 +982,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         val current = meta ?: return
         val updated = current.copy(conversationId = conv)
         meta = updated
-        app.appScope.launch(Dispatchers.IO) {
-            runCatching { nbs.store.saveMeta(updated) }
-        }
+        enqueueSave()
     }
 
     /** null означает все страницы, включая добавленные позже. */
@@ -1034,19 +1053,6 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         saveChatToDisk()
     }
 
-    private suspend fun addPageAwait(paper: Paper) {
-        val m = meta ?: return
-        val p = InkPage(nbs.store.newId(), paper)
-        val nm = withContext(Dispatchers.IO) { nbs.store.addPage(m, p, index) }
-        meta = nm
-        val nextIdx = index + 1
-        pages = pages.toMutableList().apply { add(nextIdx.coerceIn(0, pages.size), p) }
-        val bg = nbs.background(notebookId, p)
-        index = nextIdx.coerceIn(0, pages.lastIndex)
-        ink.setPage(p, bg, undos.getOrPut(p.id) { UndoStack() }, 1)
-        detectedPageLines = extractPageLineRects(p)
-    }
-
     private fun actionAnchorPageRect(action: MentorPageAction, geometry: ShotGeometry?, p: InkPage): RectF? {
         val g = geometry
         if (g != null && action.box != null) {
@@ -1075,7 +1081,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             MentorActionKind.CLEAR_PAGE -> ink.clearPage()
             MentorActionKind.ADD_PAGE -> {
                 val paper = action.paper?.let { runCatching { Paper.valueOf(it) }.getOrNull() } ?: (p.paper)
-                addPageAwait(paper)
+                addPage(paper)
             }
             MentorActionKind.GOTO_PAGE -> {
                 val targetIdx = ((action.targetPage ?: 1) - 1).coerceIn(0, (pages.size - 1).coerceAtLeast(0))
@@ -1231,6 +1237,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         val p = page ?: return ShotResult.Failed("Страница не открыта")
         flushSaveNow()
         answerPageId = p.id
+        detectedPageLines = extractPageLineRects(p)
         rejectedMarks.clear()
         val main = cachedMainShot
         val (jpeg, geometry) = if (main != null && main.pageId == p.id && main.version == p.version) {

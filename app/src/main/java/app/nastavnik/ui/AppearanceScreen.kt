@@ -429,7 +429,6 @@ private fun AccentDot(c: Color, selected: Boolean, onClick: () -> Unit) {
 
 private enum class MascotDemoMode(val label: String) {
     IDLE("Живой"),
-    TRACKING("Следит за пером"),
     READING("Читает лист"),
     THINKING("Думает"),
     WRITING("Пишет"),
@@ -458,7 +457,6 @@ fun MascotStyleCard(
     var stageTimeSec by remember { mutableFloatStateOf(0f) }
     val needClock = demoMode == MascotDemoMode.LISTENING ||
         demoMode == MascotDemoMode.SPEAKING ||
-        demoMode == MascotDemoMode.TRACKING ||
         demoMode == MascotDemoMode.READING
     LaunchedEffect(needClock) {
         if (!needClock) {
@@ -476,13 +474,8 @@ fun MascotStyleCard(
         0f
     }
 
-    val isSpatialDemo = demoMode == MascotDemoMode.TRACKING || demoMode == MascotDemoMode.READING
-    val demoTrackRow = ((stageTimeSec / 1.4f) % 1f)
+    val isSpatialDemo = demoMode == MascotDemoMode.READING
     val demoGazeTarget: Offset? = when (demoMode) {
-        MascotDemoMode.TRACKING -> Offset(
-            x = (0.72f + 0.22f * sin(stageTimeSec * 3.8f)).coerceIn(0.3f, 0.98f),
-            y = ((demoTrackRow - 0.5f) * 1.4f).coerceIn(-0.85f, 0.85f),
-        )
         MascotDemoMode.READING -> Offset(
             x = 0.84f,
             y = (((((stageTimeSec / 0.85f).toInt()) % 3) - 1) * 0.48f),
@@ -531,7 +524,7 @@ fun MascotStyleCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     MascotIcon(
-                        writing = demoMode == MascotDemoMode.WRITING || demoMode == MascotDemoMode.TRACKING,
+                        writing = demoMode == MascotDemoMode.WRITING,
                         thinking = demoMode == MascotDemoMode.THINKING || demoMode == MascotDemoMode.READING,
                         speaking = demoMode == MascotDemoMode.SPEAKING,
                         listening = demoMode == MascotDemoMode.LISTENING,
@@ -543,7 +536,7 @@ fun MascotStyleCard(
                         gazeTarget = demoGazeTarget,
                     )
                     if (isSpatialDemo) {
-                        // Мини-лист тетради для наглядного предпросмотра слежения за пером и чтения.
+                        // Мини-лист тетради для наглядного предпросмотра чтения страницы.
                         Canvas(
                             Modifier
                                 .width(134.dp)
@@ -565,11 +558,7 @@ fun MascotStyleCard(
                             val rows = listOf(0.26f, 0.50f, 0.74f)
                             rows.forEachIndexed { idx, yf ->
                                 val y = size.height * yf
-                                val endX = if (demoMode == MascotDemoMode.TRACKING && idx == 2) {
-                                    size.width * (0.25f + 0.52f * ((sin(stageTimeSec * 3.8f) + 1f) * 0.5f))
-                                } else {
-                                    size.width * (0.76f - idx * 0.08f)
-                                }
+                                val endX = size.width * (0.76f - idx * 0.08f)
                                 drawLine(
                                     color = Color(0xFF1F4FD1),
                                     start = Offset(14.dp.toPx(), y),
@@ -579,56 +568,36 @@ fun MascotStyleCard(
                                 )
                             }
 
-                            if (demoMode == MascotDemoMode.TRACKING) {
-                                val penY = size.height * (0.24f + 0.52f * demoTrackRow)
-                                val penX = size.width * (0.25f + 0.52f * ((sin(stageTimeSec * 3.8f) + 1f) * 0.5f))
-                                val barH = 34.dp.toPx()
-                                drawRoundRect(
-                                    brush = Brush.verticalGradient(
-                                        0f to Color.Transparent,
-                                        0.5f to sparkColor,
-                                        1f to Color.Transparent,
-                                        startY = penY - barH * 0.5f,
-                                        endY = penY + barH * 0.5f,
-                                    ),
-                                    topLeft = Offset(size.width - 5.dp.toPx(), penY - barH * 0.5f),
-                                    size = Size(3.dp.toPx(), barH),
-                                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-                                )
-                                drawCircle(midColor.copy(alpha = 0.25f), 8.dp.toPx(), Offset(penX, penY))
-                                drawCircle(midColor, 3.dp.toPx(), Offset(penX, penY))
-                            } else {
-                                val sweep = (1f - cos(((stageTimeSec / 1.25f) % 1f) * PI.toFloat())) * 0.5f
-                                val scanY = size.height * (0.08f + 0.84f * sweep)
-                                if (currentVision != MentorVisionStyle.OFF) {
-                                    if (currentVision == MentorVisionStyle.AURORA_SCAN) {
-                                        val bh = 32.dp.toPx()
-                                        drawRect(
-                                            brush = Brush.verticalGradient(
-                                                0f to Color.Transparent,
-                                                1f to sparkColor.copy(alpha = 0.36f),
-                                                startY = scanY - bh,
-                                                endY = scanY,
-                                            ),
-                                            topLeft = Offset(0f, scanY - bh),
-                                            size = Size(size.width, bh),
+                            val sweep = (1f - cos(((stageTimeSec / 1.25f) % 1f) * PI.toFloat())) * 0.5f
+                            val scanY = size.height * (0.08f + 0.84f * sweep)
+                            if (currentVision != MentorVisionStyle.OFF) {
+                                if (currentVision == MentorVisionStyle.AURORA_SCAN) {
+                                    val bh = 32.dp.toPx()
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to Color.Transparent,
+                                            1f to sparkColor.copy(alpha = 0.36f),
+                                            startY = scanY - bh,
+                                            endY = scanY,
+                                        ),
+                                        topLeft = Offset(0f, scanY - bh),
+                                        size = Size(size.width, bh),
+                                    )
+                                    drawLine(midColor, Offset(4.dp.toPx(), scanY), Offset(size.width - 4.dp.toPx(), scanY), 2.dp.toPx())
+                                }
+                                if (currentVision != MentorVisionStyle.SUBTLE) {
+                                    val activeIdx = ((stageTimeSec / 0.85f).toInt()) % rows.size
+                                    rows.forEachIndexed { idx, yf ->
+                                        val ry = size.height * yf
+                                        val dist = (1f - abs(ry - scanY) / (size.height * 0.32f)).coerceIn(0.25f, 1f)
+                                        val focus = idx == activeIdx
+                                        drawRoundRect(
+                                            color = midColor.copy(alpha = if (focus) 0.22f else 0.10f * dist),
+                                            topLeft = Offset(10.dp.toPx(), ry - 7.dp.toPx()),
+                                            size = Size(size.width - 20.dp.toPx(), 14.dp.toPx()),
+                                            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                                            style = Stroke(width = (if (focus) 1.6.dp else 1.dp).toPx()),
                                         )
-                                        drawLine(midColor, Offset(4.dp.toPx(), scanY), Offset(size.width - 4.dp.toPx(), scanY), 2.dp.toPx())
-                                    }
-                                    if (currentVision != MentorVisionStyle.SUBTLE) {
-                                        val activeIdx = ((stageTimeSec / 0.85f).toInt()) % rows.size
-                                        rows.forEachIndexed { idx, yf ->
-                                            val ry = size.height * yf
-                                            val dist = (1f - abs(ry - scanY) / (size.height * 0.32f)).coerceIn(0.25f, 1f)
-                                            val focus = idx == activeIdx
-                                            drawRoundRect(
-                                                color = midColor.copy(alpha = if (focus) 0.22f else 0.10f * dist),
-                                                topLeft = Offset(10.dp.toPx(), ry - 7.dp.toPx()),
-                                                size = Size(size.width - 20.dp.toPx(), 14.dp.toPx()),
-                                                cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
-                                                style = Stroke(width = (if (focus) 1.6.dp else 1.dp).toPx()),
-                                            )
-                                        }
                                     }
                                 }
                             }
