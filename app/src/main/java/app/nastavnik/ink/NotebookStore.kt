@@ -72,9 +72,15 @@ class NotebookStore(private val root: File) {
         it.write(json.encodeToString(NotebookMeta.serializer(), m).toByteArray())
     }
 
-    /** Новая тетрадь с одной чистой страницей. */
-    fun create(title: String, paper: Paper, subject: String = "", now: Long = System.currentTimeMillis()): Pair<NotebookMeta, InkPage> {
-        val page = InkPage(newId(now), paper)
+    /** Новая тетрадь с одной чистой страницей (лист A4 или бесконечное полотно). */
+    fun create(
+        title: String,
+        paper: Paper,
+        subject: String = "",
+        now: Long = System.currentTimeMillis(),
+        infinite: Boolean = false,
+    ): Pair<NotebookMeta, InkPage> {
+        val page = InkPage(newId(now), paper, infinite = infinite)
         val m = NotebookMeta(newId(now), title, now, now, listOf(page.id), paper.name, subject = subject, lastEditedPageId = page.id)
         savePage(m.id, page)
         saveMeta(m)

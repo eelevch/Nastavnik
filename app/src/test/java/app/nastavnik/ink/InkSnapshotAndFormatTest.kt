@@ -62,4 +62,44 @@ class InkSnapshotAndFormatTest {
         }
         assertTrue("Expected IllegalArgumentException on negative stroke count", threw)
     }
+
+    @Test
+    fun `magic3 round-trips infinite flag, bookmarks, and stroke group ids`() {
+        val g1 = 777L
+        val s1 = Stroke(Tool.PEN, 0xFF111111.toInt(), 3f, floatArrayOf(0f, 0f, 0.5f, 100f, 0f, 0.5f), groupId = g1)
+        val s2 = Stroke(Tool.PEN, 0xFF111111.toInt(), 3f, floatArrayOf(100f, 0f, 0.5f, 100f, 100f, 0.5f), groupId = g1)
+        val s3 = Stroke(Tool.PEN, 0xFF222222.toInt(), 3f, floatArrayOf(-300f, -200f, 0.5f, -250f, -150f, 0.5f))
+        val page = InkPage(
+            id = 99L,
+            paper = Paper.DOTS,
+            strokes = mutableListOf(s1, s2, s3),
+            infinite = true,
+            bookmarks = mutableListOf(CanvasBookmark(101L, "Теорема", -275f, -175f, 1.5f)),
+        )
+
+        val baos = ByteArrayOutputStream()
+        InkFormat.write(page, baos)
+        val parsed = InkFormat.read(ByteArrayInputStream(baos.toByteArray()))
+
+        assertTrue(parsed.infinite)
+        assertEquals(1, parsed.bookmarks.size)
+        assertEquals("Теорема", parsed.bookmarks[0].title)
+        assertEquals(-275f, parsed.bookmarks[0].x, 0.01f)
+        assertEquals(1.5f, parsed.bookmarks[0].zoom, 0.01f)
+        assertEquals(g1, parsed.strokes[0].groupId)
+        assertEquals(g1, parsed.strokes[1].groupId)
+        assertEquals(0L, parsed.strokes[2].groupId)
+
+        // expandGroups selects the whole grouped shape when only one edge is picked
+        val expanded = parsed.expandGroups(listOf(parsed.strokes[0]))
+        assertEquals(2, expanded.size)
+        assertTrue(expanded.contains(parsed.strokes[0]) && expanded.contains(parsed.strokes[1]))
+
+        // contentBounds covers negative coordinates on infinite canvas (padded by stroke width = 3f)
+        val bounds = parsed.contentBounds()!!
+        assertEquals(-303f, bounds[0], 0.01f)
+        assertEquals(-203f, bounds[1], 0.01f)
+        assertEquals(103f, bounds[2], 0.01f)
+        assertEquals(103f, bounds[3], 0.01f)
+    }
 }

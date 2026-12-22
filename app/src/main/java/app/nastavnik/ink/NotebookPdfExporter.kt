@@ -50,16 +50,7 @@ object NotebookPdfExporter {
 
     /** Потокобезопасный снимок страниц перед фоновой генерацией PDF. */
     fun snapshotPages(pages: List<InkPage>): List<InkPage> =
-        pages.map { p ->
-            InkPage(
-                id = p.id,
-                paper = p.paper,
-                background = p.background,
-                height = p.height,
-                strokes = ArrayList(p.strokes),
-                texts = ArrayList(p.texts),
-            )
-        }
+        pages.map { it.snapshot() }
 
     /** Размер страницы PDF в типографских пунктах (ширина A4 = 595 pt, высота пропорциональна листу тетради). */
     fun pageSizePt(
@@ -130,22 +121,31 @@ object NotebookPdfExporter {
                 val writer = StreamingJpegPdfWriter(bos)
                 for (page in pages) {
                     currentCoroutineContext().ensureActive()
-                    val (wPt, hPt) = pageSizePt(PAGE_W, page.height, A4_W_PT)
-                    val (wPx, hPx) = renderDimensionsPx(PAGE_W, page.height)
-                    val bg = decodePrintBackground(notebooks.store, meta.id, page.background)
+                    val cb = if (page.infinite) page.contentBounds() else null
+                    val pad = 72f
+                    val originX = if (page.infinite) (cb?.get(0)?.minus(pad) ?: 0f) else 0f
+                    val originY = if (page.infinite) (cb?.get(1)?.minus(pad) ?: 0f) else 0f
+                    val pageW = if (page.infinite) ((cb?.let { it[2] - it[0] + pad * 2f } ?: PAGE_W).coerceAtLeast(PAGE_W * 0.6f)) else PAGE_W
+                    val pageH = if (page.infinite) ((cb?.let { it[3] - it[1] + pad * 2f } ?: A4_H).coerceAtLeast(PAGE_W * 0.6f)) else page.height
+                    val (wPt, hPt) = pageSizePt(pageW, pageH, A4_W_PT)
+                    val (wPx, hPx) = renderDimensionsPx(pageW, pageH)
+                    val bg = if (page.infinite) null else decodePrintBackground(notebooks.store, meta.id, page.background)
                     val pageBmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
                     val jpegBytes = try {
                         val canvas = Canvas(pageBmp)
-                        val scale = wPx.toFloat() / PAGE_W
+                        val scale = wPx.toFloat() / pageW
                         canvas.save()
                         canvas.scale(scale, scale)
+                        if (page.infinite) canvas.translate(-originX, -originY)
                         drawer.drawPage(
                             c = canvas,
                             paper = page.paper,
-                            pageHeight = page.height,
+                            pageHeight = pageH,
                             strokes = page.strokes,
                             texts = page.texts,
                             background = bg,
+                            visible = if (page.infinite) android.graphics.RectF(originX, originY, originX + pageW, originY + pageH) else null,
+                            infinite = page.infinite,
                         )
                         canvas.restore()
                         val baos = ByteArrayOutputStream(256 * 1024)

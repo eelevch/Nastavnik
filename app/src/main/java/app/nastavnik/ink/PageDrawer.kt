@@ -105,7 +105,7 @@ class PageDrawer {
      * [visible] — видимая часть страницы в её единицах: разлиновку рисуем только там.
      */
     fun drawPage(c: Canvas, page: InkPage, background: Bitmap?, visible: RectF? = null, exclude: Set<Any> = emptySet()) {
-        drawPage(c, page.paper, page.height, page.strokes, page.texts, background, visible, exclude)
+        drawPage(c, page.paper, page.height, page.strokes, page.texts, background, visible, exclude, page.infinite)
     }
 
     /** Отрисовка снимка страницы из потокобезопасных копий списков (для фонового кэша). */
@@ -118,17 +118,27 @@ class PageDrawer {
         background: Bitmap?,
         visible: RectF? = null,
         exclude: Set<Any> = emptySet(),
+        infinite: Boolean = false,
     ) {
-        c.drawRect(0f, 0f, PAGE_W, pageHeight, paperPaint)
-        if (background != null && !background.isRecycled) {
-            bgRect.set(0f, 0f, PAGE_W, pageHeight)
-            try {
-                c.drawBitmap(background, null, bgRect, bitmapPaint)
-            } catch (_: Throwable) {
-                // Подложка могла освободиться при смене страницы или нехватке памяти.
+        if (infinite) {
+            val l = visible?.left ?: 0f
+            val t = visible?.top ?: 0f
+            val r = visible?.right ?: PAGE_W
+            val b = visible?.bottom ?: pageHeight
+            c.drawRect(l, t, r, b, paperPaint)
+            drawInfinitePaper(c, paper, l, t, r, b)
+        } else {
+            c.drawRect(0f, 0f, PAGE_W, pageHeight, paperPaint)
+            if (background != null && !background.isRecycled) {
+                bgRect.set(0f, 0f, PAGE_W, pageHeight)
+                try {
+                    c.drawBitmap(background, null, bgRect, bitmapPaint)
+                } catch (_: Throwable) {
+                    // Подложка могла освободиться при смене страницы или нехватке памяти.
+                }
             }
+            drawPaper(c, paper, pageHeight, visible)
         }
-        drawPaper(c, paper, pageHeight, visible)
         val hasExclude = exclude.isNotEmpty()
         for (s in strokes) if (s.tool == Tool.HIGHLIGHTER && (!hasExclude || s !in exclude) && visibleStroke(s, visible)) drawStroke(c, s)
         for (t in texts) if (!hasExclude || t !in exclude) drawText(c, t)
@@ -343,6 +353,74 @@ class PageDrawer {
         }
     }
 
+    /** Бесконечная разлиновка по видимой области полотна без жёстких границ A4. */
+    private fun drawInfinitePaper(c: Canvas, paper: Paper, left: Float, top: Float, right: Float, bottom: Float) {
+        if (paper == Paper.BLANK || top >= bottom || left >= right) return
+        val w = right - left
+        val h = bottom - top
+        // При сильном отдалении укрупняем шаг сетки в 2/4 раза, чтобы не превращать холст в сплошную заливку.
+        val step = when (paper) {
+            Paper.LINED -> if (h > 4500f) LINE_STEP * 2f else LINE_STEP
+            else -> when {
+                maxOf(w, h) > 6000f -> CELL * 4f
+                maxOf(w, h) > 3000f -> CELL * 2f
+                else -> CELL
+            }
+        }
+        when (paper) {
+            Paper.GRID -> {
+                val startY = kotlin.math.floor((top / step).toDouble()).toFloat() * step
+                val startX = kotlin.math.floor((left / step).toDouble()).toFloat() * step
+                val hCount = ((bottom - startY) / step).toInt().coerceIn(0, 400) + 2
+                val vCount = ((right - startX) / step).toInt().coerceIn(0, 400) + 2
+                val buf = ensurePaperBuf((hCount + vCount) * 4)
+                var idx = 0
+                var y = startY
+                while (y <= bottom && idx + 4 <= buf.size) {
+                    buf[idx++] = left; buf[idx++] = y; buf[idx++] = right; buf[idx++] = y
+                    y += step
+                }
+                var x = startX
+                while (x <= right && idx + 4 <= buf.size) {
+                    buf[idx++] = x; buf[idx++] = top; buf[idx++] = x; buf[idx++] = bottom
+                    x += step
+                }
+                if (idx > 0) c.drawLines(buf, 0, idx, linePaint)
+            }
+            Paper.LINED -> {
+                val startY = kotlin.math.floor((top / step).toDouble()).toFloat() * step
+                val hCount = ((bottom - startY) / step).toInt().coerceIn(0, 400) + 2
+                val buf = ensurePaperBuf(hCount * 4)
+                var idx = 0
+                var y = startY
+                while (y <= bottom && idx + 4 <= buf.size) {
+                    buf[idx++] = left; buf[idx++] = y; buf[idx++] = right; buf[idx++] = y
+                    y += step
+                }
+                if (idx > 0) c.drawLines(buf, 0, idx, linePaint)
+            }
+            Paper.DOTS -> {
+                val startY = kotlin.math.floor((top / step).toDouble()).toFloat() * step
+                val startX = kotlin.math.floor((left / step).toDouble()).toFloat() * step
+                val rows = ((bottom - startY) / step).toInt().coerceIn(0, 200) + 2
+                val cols = ((right - startX) / step).toInt().coerceIn(0, 200) + 2
+                val buf = ensurePaperBuf(rows * cols * 2)
+                var idx = 0
+                var y = startY
+                while (y <= bottom) {
+                    var x = startX
+                    while (x <= right && idx + 2 <= buf.size) {
+                        buf[idx++] = x; buf[idx++] = y
+                        x += step
+                    }
+                    y += step
+                }
+                if (idx > 0) c.drawPoints(buf, 0, idx, dotPaint)
+            }
+            Paper.BLANK -> Unit
+        }
+    }
+
     // ---------------- отметки наставника ----------------
 
     private val markFill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -473,6 +551,22 @@ object PageRenderer {
         config: Bitmap.Config = Bitmap.Config.ARGB_8888,
     ): Bitmap {
         val safeW = widthPx.coerceIn(1, 4096)
+        if (page.infinite) {
+            val cb = page.contentBounds()
+            val pad = 72f
+            val left = if (cb != null) cb[0] - pad else 0f
+            val top = if (cb != null) cb[1] - pad else 0f
+            val bw = if (cb != null) (cb[2] - cb[0] + pad * 2f).coerceAtLeast(PAGE_W * 0.6f) else PAGE_W
+            val bh = if (cb != null) (cb[3] - cb[1] + pad * 2f).coerceAtLeast(PAGE_W * 0.6f) else A4_H
+            val k = safeW / bw
+            val h = (bh * k).toInt().coerceIn(1, 6000)
+            val bmp = Bitmap.createBitmap(safeW, h, config)
+            val c = Canvas(bmp)
+            c.scale(k, k)
+            c.translate(-left, -top)
+            drawer.drawPage(c, page, null, RectF(left, top, left + bw, top + bh))
+            return bmp
+        }
         val safePageH = page.height.takeIf { it.isFinite() && it > 1f } ?: A4_H
         val k = safeW / PAGE_W
         val h = (safePageH * k).toInt().coerceIn(1, 6000)
@@ -485,6 +579,12 @@ object PageRenderer {
 
     /** Ширина, при которой страница занимает не больше [maxPixels]. */
     fun widthFor(page: InkPage, maxPixels: Int): Int {
+        if (page.infinite) {
+            val cb = page.contentBounds()
+            val bw = if (cb != null) (cb[2] - cb[0] + 144f).coerceAtLeast(PAGE_W * 0.6f) else PAGE_W
+            val bh = if (cb != null) (cb[3] - cb[1] + 144f).coerceAtLeast(PAGE_W * 0.6f) else A4_H
+            return kotlin.math.sqrt(maxPixels * bw / bh).toInt().coerceIn(200, 2000)
+        }
         val safePageH = page.height.takeIf { it.isFinite() && it > 1f } ?: A4_H
         return kotlin.math.sqrt(maxPixels * PAGE_W / safePageH).toInt().coerceIn(200, 2000)
     }

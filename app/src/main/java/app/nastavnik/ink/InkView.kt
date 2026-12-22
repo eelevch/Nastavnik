@@ -65,6 +65,9 @@ class InkView(context: Context) : View(context) {
         /** Масштаб изменился (1 — лист по ширине экрана). */
         fun onZoomChanged(zoom: Float) {}
 
+        /** Камера сместилась или сменила масштаб (для ориентировки и мини-карты бесконечного полотна). */
+        fun onViewportChanged(viewport: RectF, zoom: Float) {}
+
         /** Выделение лассо: рамка на экране (в пикселях вида) или null — выделения нет. */
         fun onSelectionChanged(screen: RectF?, count: Int) {}
 
@@ -177,6 +180,11 @@ class InkView(context: Context) : View(context) {
         shapePreview = emptyList()
         morph = null
         snapped = null
+        if (tempEraser) {
+            tempEraser = false
+            debugTempEraser = false
+            listener?.onTemporaryEraser(false)
+        }
         mode = Mode.NONE
         clearSelection()
         page = p
@@ -416,11 +424,22 @@ class InkView(context: Context) : View(context) {
         replace(p, strokes, texts)
     }
 
+    private var nextGroupSeed = System.nanoTime()
+    private fun freshGroupId(): Long = (++nextGroupSeed).let { if (it == 0L) ++nextGroupSeed else it }
+
+    private fun cloneGrouped(strokes: List<Stroke>, dx: Float, dy: Float): List<Stroke> {
+        val remapped = HashMap<Long, Long>()
+        return strokes.map { s ->
+            val gid = if (s.groupId == 0L) 0L else remapped.getOrPut(s.groupId) { freshGroupId() }
+            s.moved(dx, dy, gid)
+        }
+    }
+
     /** Копия выделенного рядом — и выделение переходит на копию. */
     fun duplicateSelection() {
         val p = page ?: return
         if (!hasSelection) return
-        val ns = selStrokes.map { it.moved(24f, 24f) }
+        val ns = cloneGrouped(selStrokes, 24f, 24f)
         val nt = selTexts.map { it.moved(24f, 24f) }
         replace(p, p.strokes + ns, p.texts + nt)
         select(ns, nt)
@@ -443,7 +462,7 @@ class InkView(context: Context) : View(context) {
         val p = page ?: return
         if (strokes.isEmpty() && texts.isEmpty()) return
         editTool = EditTool.LASSO
-        val ns = strokes.map { it.moved(16f, 16f) }
+        val ns = cloneGrouped(strokes, 16f, 16f)
         val nt = texts.map { it.moved(16f, 16f) }
         replace(p, p.strokes + ns, p.texts + nt)
         select(ns, nt)
@@ -512,12 +531,68 @@ class InkView(context: Context) : View(context) {
     // ---------------- масштаб ----------------
 
     private val values = FloatArray(9)
+    private val clampValues = FloatArray(9)
+    private val flingValues = FloatArray(9)
+    private val viewportOut = RectF()
     private val scale: Float
         get() {
             pageMatrix.getValues(values)
             val s = values[Matrix.MSCALE_X]
             return if (s.isFinite() && s > 0.01f) s else 0.01f
         }
+
+    /** Текущая видимая область в координатах полотна (для мини-карты, закладок и ориентировки). */
+    fun viewportInPage(out: RectF): Boolean {
+        if (page == null || width <= 0 || height <= 0) return false
+        pageMatrix.invert(inverse)
+        out.set(0f, 0f, viewW, height.toFloat())
+        inverse.mapRect(out)
+        return true
+    }
+
+    /** Плавно перелететь к точке (cx, cy) на полотне с опциональным относительным масштабом [relativeZoom]. */
+    fun panTo(cx: Float, cy: Float, relativeZoom: Float? = null) {
+        if (page == null || width <= 0 || height <= 0) return
+        val k = if (relativeZoom != null) {
+            (fitScale() * relativeZoom).coerceIn(fitScale() * minZoomForPage(), fitScale() * MAX_ZOOM)
+        } else {
+            scale
+        }
+        val target = Matrix().apply {
+            setScale(k, k)
+            postTranslate(viewW * 0.5f - cx * k, height * 0.5f - cy * k)
+        }
+        clamp(target)
+        animateMatrix(target)
+    }
+
+    /** Плавно показать всё содержимое бесконечного полотна (или обычный лист по ширине). */
+    fun fitAllContent() {
+        val p = page ?: return
+        if (!p.infinite) {
+            animateFitWidth()
+            return
+        }
+        val cb = p.contentBounds()
+        if (cb == null) {
+            panTo(PAGE_W * 0.5f, PAGE_W * 0.35f, 1f)
+            return
+        }
+        val pad = 90f
+        val cw = (cb[2] - cb[0] + pad * 2f).coerceAtLeast(320f)
+        val ch = (cb[3] - cb[1] + pad * 2f).coerceAtLeast(320f)
+        val k = minOf(viewW / cw, height / ch).coerceIn(fitScale() * MIN_ZOOM_INFINITE, fitScale() * 2.2f)
+        val cx = (cb[0] + cb[2]) * 0.5f
+        val cy = (cb[1] + cb[3]) * 0.5f
+        val target = Matrix().apply {
+            setScale(k, k)
+            postTranslate(viewW * 0.5f - cx * k, height * 0.5f - cy * k)
+        }
+        clamp(target)
+        animateMatrix(target)
+    }
+
+    private fun minZoomForPage(): Float = if (page?.infinite == true) MIN_ZOOM_INFINITE else MIN_ZOOM
 
     /**
      * Справа лист закрыт панелью (наставник) на столько пикселей: лист вписывается в оставшуюся часть
@@ -549,11 +624,21 @@ class InkView(context: Context) : View(context) {
 
     private fun fitScale(): Float = ((viewW - 2 * MARGIN * density) / PAGE_W).coerceAtLeast(0.01f)
 
-    /** Лист по ширине экрана, сверху небольшой отступ. */
+    /** Лист по ширине экрана, сверху небольшой отступ (на бесконечном полотне — к началу записей). */
     fun fitWidth() {
         val k = fitScale()
         pageMatrix.setScale(k, k)
-        pageMatrix.postTranslate(MARGIN * density, MARGIN * density)
+        val p = page
+        if (p != null && p.infinite) {
+            val cb = p.contentBounds()
+            if (cb != null) {
+                pageMatrix.postTranslate(viewW * 0.5f - (cb[0] + cb[2]) * 0.5f * k, maxOf(MARGIN * density, height * 0.14f - cb[1] * k))
+            } else {
+                pageMatrix.postTranslate(MARGIN * density, MARGIN * density)
+            }
+        } else {
+            pageMatrix.postTranslate(MARGIN * density, MARGIN * density)
+        }
         fitted = true
         zoomChanged()
         invalidate()
@@ -598,8 +683,19 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun zoomChanged() {
-        listener?.onZoomChanged(scale / fitScale())
+        val rel = scale / fitScale()
+        listener?.onZoomChanged(rel)
+        if (viewportInPage(viewportOut)) listener?.onViewportChanged(RectF(viewportOut), rel)
         if (hasSelection) reportSelection()
+    }
+
+    private var lastViewportNotifyAt = 0L
+
+    private fun notifyViewportThrottled() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastViewportNotifyAt < 48L) return
+        lastViewportNotifyAt = now
+        if (viewportInPage(viewportOut)) listener?.onViewportChanged(RectF(viewportOut), scale / fitScale())
     }
 
     /** Плавно показать место на странице (например, отметку из заметки) в середине экрана. */
@@ -648,16 +744,29 @@ class InkView(context: Context) : View(context) {
 
     private fun clamp(m: Matrix) {
         val p = page ?: return
-        val v = FloatArray(9).also { m.getValues(it) }
-        val k = v[Matrix.MSCALE_X]
-        val pw = PAGE_W * k
-        val ph = p.height * k
-        val mg = MARGIN * density
-        var tx = v[Matrix.MTRANS_X]
-        var ty = v[Matrix.MTRANS_Y]
-        tx = if (pw + 2 * mg <= viewW) (viewW - pw) / 2 else tx.coerceIn(viewW - pw - mg, mg)
-        ty = if (ph + 2 * mg <= height) ty.coerceIn(mg, height - ph - mg) else ty.coerceIn(height - ph - mg * 4, mg)
-        m.postTranslate(tx - v[Matrix.MTRANS_X], ty - v[Matrix.MTRANS_Y])
+        m.getValues(clampValues)
+        val k = clampValues[Matrix.MSCALE_X].coerceAtLeast(0.01f)
+        var tx = clampValues[Matrix.MTRANS_X]
+        var ty = clampValues[Matrix.MTRANS_Y]
+        if (p.infinite) {
+            val limit = INFINITE_LIMIT * k
+            tx = tx.coerceIn(-limit, limit)
+            ty = ty.coerceIn(-limit, limit)
+        } else {
+            val pw = PAGE_W * k
+            val ph = p.height * k
+            val mg = MARGIN * density
+            // Щедрое пространство стола вокруг обычного листа: любой край листа можно подтянуть почти к центру экрана.
+            val padX = maxOf(mg, viewW * 0.45f)
+            val padY = maxOf(mg, height * 0.45f)
+            val minX = minOf(viewW - pw - padX, padX)
+            val maxX = maxOf(viewW - pw - padX, padX)
+            val minY = minOf(height - ph - padY, padY)
+            val maxY = maxOf(height - ph - padY, padY)
+            tx = tx.coerceIn(minX, maxX)
+            ty = ty.coerceIn(minY, maxY)
+        }
+        m.postTranslate(tx - clampValues[Matrix.MTRANS_X], ty - clampValues[Matrix.MTRANS_Y])
     }
 
     private fun clampMatrix() = clamp(pageMatrix)
@@ -676,6 +785,7 @@ class InkView(context: Context) : View(context) {
     private val bgDrawer = PageDrawer()
     @Volatile private var detached = false
     private val renderGen = AtomicLong(0L)
+    private var activeRenderTaskId = 0L
     private var renderInFlight = false
     private var renderPending = false
     private val inFlightStrokes = ArrayList<Stroke>()
@@ -727,10 +837,12 @@ class InkView(context: Context) : View(context) {
         pageMatrix.invert(inverse)
         out.set(0f, 0f, width.toFloat(), height.toFloat())
         inverse.mapRect(out)
-        out.left = out.left.coerceIn(0f, PAGE_W)
-        out.top = out.top.coerceIn(0f, p.height)
-        out.right = out.right.coerceIn(0f, PAGE_W)
-        out.bottom = out.bottom.coerceIn(0f, p.height)
+        if (!p.infinite) {
+            out.left = out.left.coerceIn(0f, PAGE_W)
+            out.top = out.top.coerceIn(0f, p.height)
+            out.right = out.right.coerceIn(0f, PAGE_W)
+            out.bottom = out.bottom.coerceIn(0f, p.height)
+        }
         if (out.width() < 1f || out.height() < 1f) {
             out.set(0f, 0f, PAGE_W, min(p.height, PAGE_W * 1.5f))
         }
@@ -742,12 +854,21 @@ class InkView(context: Context) : View(context) {
         val visH = tmpVisibleRect.height().coerceAtLeast(1f)
         val padX = max(visW * 0.55f, PAGE_W * 0.25f)
         val padY = max(visH * 0.65f, PAGE_W * 0.5f)
-        outRect.set(
-            (tmpVisibleRect.left - padX).coerceAtLeast(0f),
-            (tmpVisibleRect.top - padY).coerceAtLeast(0f),
-            (tmpVisibleRect.right + padX).coerceAtMost(PAGE_W),
-            (tmpVisibleRect.bottom + padY).coerceAtMost(p.height),
-        )
+        if (p.infinite) {
+            outRect.set(
+                tmpVisibleRect.left - padX,
+                tmpVisibleRect.top - padY,
+                tmpVisibleRect.right + padX,
+                tmpVisibleRect.bottom + padY,
+            )
+        } else {
+            outRect.set(
+                (tmpVisibleRect.left - padX).coerceAtLeast(0f),
+                (tmpVisibleRect.top - padY).coerceAtLeast(0f),
+                (tmpVisibleRect.right + padX).coerceAtMost(PAGE_W),
+                (tmpVisibleRect.bottom + padY).coerceAtMost(p.height),
+            )
+        }
 
         val maxSide = when {
             isEmulator -> 1280
@@ -760,7 +881,7 @@ class InkView(context: Context) : View(context) {
             else -> 2880L * 3200L
         }
 
-        var targetScale = scale.coerceAtLeast(fitScale() * 0.5f)
+        var targetScale = scale.coerceAtLeast(fitScale() * 0.25f)
         targetScale = minOf(targetScale, maxSide / visW, maxSide / visH)
 
         // Ограничиваем стороны буфера без обрезания видимой области.
@@ -770,8 +891,10 @@ class InkView(context: Context) : View(context) {
             val cx = tmpVisibleRect.centerX()
             var l = cx - halfW
             var r = cx + halfW
-            if (l < 0f) { r = min(PAGE_W, r - l); l = 0f }
-            if (r > PAGE_W) { l = max(0f, l - (r - PAGE_W)); r = PAGE_W }
+            if (!p.infinite) {
+                if (l < 0f) { r = min(PAGE_W, r - l); l = 0f }
+                if (r > PAGE_W) { l = max(0f, l - (r - PAGE_W)); r = PAGE_W }
+            }
             outRect.left = min(l, tmpVisibleRect.left)
             outRect.right = max(r, tmpVisibleRect.right)
         }
@@ -781,8 +904,10 @@ class InkView(context: Context) : View(context) {
             val cy = tmpVisibleRect.centerY()
             var t = cy - halfH
             var b = cy + halfH
-            if (t < 0f) { b = min(p.height, b - t); t = 0f }
-            if (b > p.height) { t = max(0f, t - (b - p.height)); b = p.height }
+            if (!p.infinite) {
+                if (t < 0f) { b = min(p.height, b - t); t = 0f }
+                if (b > p.height) { t = max(0f, t - (b - p.height)); b = p.height }
+            }
             outRect.top = min(t, tmpVisibleRect.top)
             outRect.bottom = max(b, tmpVisibleRect.bottom)
         }
@@ -797,8 +922,10 @@ class InkView(context: Context) : View(context) {
                 val cy = tmpVisibleRect.centerY()
                 var t = cy - halfH
                 var b = cy + halfH
-                if (t < 0f) { b = min(p.height, b - t); t = 0f }
-                if (b > p.height) { t = max(0f, t - (b - p.height)); b = p.height }
+                if (!p.infinite) {
+                    if (t < 0f) { b = min(p.height, b - t); t = 0f }
+                    if (b > p.height) { t = max(0f, t - (b - p.height)); b = p.height }
+                }
                 outRect.top = min(t, tmpVisibleRect.top)
                 outRect.bottom = max(b, tmpVisibleRect.bottom)
             } else {
@@ -813,8 +940,10 @@ class InkView(context: Context) : View(context) {
                     val cx = tmpVisibleRect.centerX()
                     var l = cx - halfW
                     var r = cx + halfW
-                    if (l < 0f) { r = min(PAGE_W, r - l); l = 0f }
-                    if (r > PAGE_W) { l = max(0f, l - (r - PAGE_W)); r = PAGE_W }
+                    if (!p.infinite) {
+                        if (l < 0f) { r = min(PAGE_W, r - l); l = 0f }
+                        if (r > PAGE_W) { l = max(0f, l - (r - PAGE_W)); r = PAGE_W }
+                    }
                     outRect.left = min(l, tmpVisibleRect.left)
                     outRect.right = max(r, tmpVisibleRect.right)
                 } else {
@@ -850,6 +979,7 @@ class InkView(context: Context) : View(context) {
         rect: RectF,
         bw: Int,
         bh: Int,
+        infinite: Boolean = false,
     ): Bitmap? {
         val cfg = if (isWeakDevice && !isEmulator) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         val bmp = if (
@@ -877,7 +1007,7 @@ class InkView(context: Context) : View(context) {
         val sy = bh / rect.height().coerceAtLeast(1f)
         c.scale(sx, sy)
         c.translate(-rect.left, -rect.top)
-        targetDrawer.drawPage(c, paper, pageHeight, strokes, texts, bg, rect, exclude)
+        targetDrawer.drawPage(c, paper, pageHeight, strokes, texts, bg, rect, exclude, infinite)
         c.restore()
         return bmp
     }
@@ -889,7 +1019,15 @@ class InkView(context: Context) : View(context) {
         val availY = (frontRect.height() - tmpVisibleRect.height()).coerceAtLeast(0f)
         val mx = min(tmpVisibleRect.width() * 0.15f, availX * 0.35f)
         val my = min(tmpVisibleRect.height() * 0.15f, availY * 0.35f)
-        if ((frontRect.left > 0.5f && tmpVisibleRect.left < frontRect.left + mx) ||
+        if (p.infinite) {
+            if (tmpVisibleRect.left < frontRect.left + mx ||
+                tmpVisibleRect.right > frontRect.right - mx ||
+                tmpVisibleRect.top < frontRect.top + my ||
+                tmpVisibleRect.bottom > frontRect.bottom - my
+            ) {
+                return true
+            }
+        } else if ((frontRect.left > 0.5f && tmpVisibleRect.left < frontRect.left + mx) ||
             (frontRect.right < PAGE_W - 0.5f && tmpVisibleRect.right > frontRect.right - mx) ||
             (frontRect.top > 0.5f && tmpVisibleRect.top < frontRect.top + my) ||
             (frontRect.bottom < p.height - 0.5f && tmpVisibleRect.bottom > frontRect.bottom - my)
@@ -919,12 +1057,14 @@ class InkView(context: Context) : View(context) {
         val excludeSnap = if (selExclude.isEmpty()) emptySet() else selExclude.toSet()
         val paperSnap = p.paper
         val heightSnap = p.height
-        val bgSnap = bgBitmap
+        val infiniteSnap = p.infinite
+        val bgSnap = if (infiniteSnap) null else bgBitmap
 
         // Не переиспользуем прежний frontBmp сразу в том же кадре (защита от HWUI RenderThread race).
         val workBmp = spareBmp
         spareBmp = null
         if (renderExecutor.isShutdown) renderExecutor = newRenderExecutor()
+        val taskId = ++activeRenderTaskId
         renderInFlight = true
         renderPending = false
         inFlightStrokes.clear()
@@ -946,9 +1086,11 @@ class InkView(context: Context) : View(context) {
                         rect = targetRect,
                         bw = bw,
                         bh = bh,
+                        infinite = infiniteSnap,
                     )
                 }
                 post {
+                    if (taskId != activeRenderTaskId) return@post
                     renderInFlight = false
                     if (detached || page !== p || resultBmp == null) {
                         return@post
@@ -960,6 +1102,7 @@ class InkView(context: Context) : View(context) {
                         scheduleAsyncRender(p)
                         return@post
                     }
+                    val oldFront = frontBmp
                     frontBmp = resultBmp
                     frontCanvas = Canvas(resultBmp)
                     frontRect.set(targetRect)
@@ -969,6 +1112,13 @@ class InkView(context: Context) : View(context) {
                     frontScale = targetScale
                     frontPage = p
                     frontValid = true
+                    if (oldFront != null && oldFront !== resultBmp && !oldFront.isRecycled) {
+                        postOnAnimation {
+                            if (!detached && spareBmp == null && oldFront !== frontBmp && !oldFront.isRecycled) {
+                                spareBmp = oldFront
+                            }
+                        }
+                    }
                     if (inFlightStrokes.isNotEmpty()) {
                         val fc = frontCanvas
                         if (fc != null) {
@@ -996,15 +1146,17 @@ class InkView(context: Context) : View(context) {
     }
 
     /** Стол, тень, лист (1:1 кэш-буфер без потери чёткости), рамка листа — в текущем положении листа. */
-    private fun drawScene(c: Canvas) {
+    private fun drawScene(c: Canvas, clearBackground: Boolean = true) {
         val p = page ?: return
-        c.drawColor(desk)
+        if (clearBackground) c.drawColor(if (p.infinite) PageDrawer.PAPER else desk)
         c.save()
         c.concat(pageMatrix)
         val k = scale
-        shadow.color = if (dark) 0x40000000 else 0x1416161A
-        c.drawRect(-2f / k, 2f / k, PAGE_W + 2f / k, p.height + 5f / k, shadow)
-        c.drawRect(0f, 0f, PAGE_W, p.height, fallbackPaperPaint)
+        if (!p.infinite) {
+            shadow.color = if (dark) 0x40000000 else 0x1416161A
+            c.drawRect(-2f / k, 2f / k, PAGE_W + 2f / k, p.height + 5f / k, shadow)
+            c.drawRect(0f, 0f, PAGE_W, p.height, fallbackPaperPaint)
+        }
 
         if ((frontBmp == null || frontBmp!!.isRecycled || frontPage !== p) && width > 0 && height > 0) {
             val (bw, bh, targetScale) = computeTargetCache(p, tmpTargetRect)
@@ -1018,10 +1170,11 @@ class InkView(context: Context) : View(context) {
                 strokes = p.strokes,
                 texts = p.texts,
                 exclude = selExclude,
-                bg = bgBitmap,
+                bg = if (p.infinite) null else bgBitmap,
                 rect = tmpTargetRect,
                 bw = bw,
                 bh = bh,
+                infinite = p.infinite,
             )
             if (initBmp != null) {
                 val oldFront = frontBmp
@@ -1044,9 +1197,11 @@ class InkView(context: Context) : View(context) {
             c.drawBitmap(bmp, frontSrc, frontRect, cachePaint)
         }
 
-        edge.strokeWidth = 1f / k
-        edge.color = if (dark) 0x26FFFFFF else 0x1F16161A
-        c.drawRect(0f, 0f, PAGE_W, p.height, edge)
+        if (!p.infinite) {
+            edge.strokeWidth = 1f / k
+            edge.color = if (dark) 0x26FFFFFF else 0x1F16161A
+            c.drawRect(0f, 0f, PAGE_W, p.height, edge)
+        }
         c.restore()
 
         if (!renderInFlight && needsViewportRefresh(p)) {
@@ -1318,7 +1473,7 @@ class InkView(context: Context) : View(context) {
 
         canvas.save()
         canvas.translate(turn.direction * shift * (1 - turn.t), 0f)
-        drawScene(canvas)
+        drawScene(canvas, clearBackground = false)
         canvas.restore()
     }
 
@@ -1716,12 +1871,15 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun addPoints(l: Live, e: MotionEvent, i: Int, pen: Boolean) {
+        pageMatrix.invert(inverse)
         for (h in 0 until e.historySize) {
-            val q = toPage(e.getHistoricalX(i, h), e.getHistoricalY(i, h))
-            l.add(q[0], q[1], if (pen) e.getHistoricalPressure(i, h) else FINGER_PRESSURE)
+            pt[0] = e.getHistoricalX(i, h); pt[1] = e.getHistoricalY(i, h)
+            inverse.mapPoints(pt)
+            l.add(pt[0], pt[1], if (pen) e.getHistoricalPressure(i, h) else FINGER_PRESSURE)
         }
-        val q = toPage(e.getX(i), e.getY(i))
-        l.add(q[0], q[1], pressure(e, i, pen))
+        pt[0] = e.getX(i); pt[1] = e.getY(i)
+        inverse.mapPoints(pt)
+        l.add(pt[0], pt[1], pressure(e, i, pen))
     }
 
     /** Что делает перо (или палец, если им можно писать) при касании. */
@@ -1814,7 +1972,6 @@ class InkView(context: Context) : View(context) {
                 if (snapped != null) return // фигура уже выровнена — ждём, когда поднимут перо
                 val l = current ?: return
                 addPoints(l, e, i, pen)
-                val q = toPage(x, y)
                 // Сдвинул перо от места касания — это письмо, а не «подержать для ластика».
                 if (!holdCancelled && hypot(x - penDownX, y - penDownY) > HOLD_SLOP * density) {
                     holdCancelled = true
@@ -1832,7 +1989,6 @@ class InkView(context: Context) : View(context) {
             Mode.ERASE -> {
                 for (h in 0 until e.historySize) eraseAt(p, e.getHistoricalX(i, h), e.getHistoricalY(i, h))
                 eraseAt(p, x, y)
-                val q = toPage(x, y)
                 touchX = x; touchY = y
                 invalidate()
             }
@@ -1892,7 +2048,7 @@ class InkView(context: Context) : View(context) {
                 if (poly.size <= 4) {
                     val tx = if (poly.isNotEmpty()) poly[0] else touchX
                     val ty = if (poly.size > 1) poly[1] else touchY
-                    val hitStrokes = StrokeGeometry.hit(p.strokes, tx, ty, reach)
+                    val hitStrokes = p.expandGroups(StrokeGeometry.hit(p.strokes, tx, ty, reach))
                     val hitText = textAt(tx, ty)
                     if (hitStrokes.isNotEmpty() || hitText != null) {
                         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
@@ -1901,11 +2057,14 @@ class InkView(context: Context) : View(context) {
                         invalidate()
                     }
                 } else {
-                    var strokes = Selection.strokesIn(poly, p.strokes)
+                    // Фигуры выделяются целиком даже при касании одного ребра/угла (не нужно обводить всю фигуру целиком).
+                    val shapeStrokes = p.strokes.filter { it.tool == Tool.SHAPE || it.groupId != 0L }
+                    val touchedShapes = if (shapeStrokes.isNotEmpty()) Selection.strokesTouching(poly, shapeStrokes, reach) else emptyList()
+                    var strokes = p.expandGroups((Selection.strokesIn(poly, p.strokes) + touchedShapes).distinct())
                     var texts = Selection.textsIn(poly, p.texts)
                     // Если строго внутри ничего не нашлось — проверяем любое касание или пересечение лассо
                     if (strokes.isEmpty() && texts.isEmpty()) {
-                        strokes = Selection.strokesTouching(poly, p.strokes, reach)
+                        strokes = p.expandGroups(Selection.strokesTouching(poly, p.strokes, reach))
                         texts = p.texts.filter { t ->
                             val b = t.bounds()
                             Selection.inside(poly, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2) ||
@@ -1930,8 +2089,12 @@ class InkView(context: Context) : View(context) {
                 shapePreview = emptyList()
                 if (hypot(touchX - e.getX(i), touchY - e.getY(i)) > 4 * density) {
                     val q = toPage(e.getX(i), e.getY(i))
-                    val shapes = Shapes.build(shapeKind, startPX, startPY, q[0], q[1], penWidth, color)
-                    if (shapes.isNotEmpty()) replace(p, p.strokes + shapes, p.texts.toList())
+                    val rawShapes = Shapes.build(shapeKind, startPX, startPY, q[0], q[1], penWidth, color)
+                    if (rawShapes.isNotEmpty()) {
+                        val gid = if (rawShapes.size > 1) freshGroupId() else 0L
+                        val grouped = if (gid != 0L) rawShapes.map { it.withGroup(gid) } else rawShapes
+                        replace(p, p.strokes + grouped, p.texts.toList())
+                    }
                 }
                 invalidate()
             }
@@ -1991,7 +2154,10 @@ class InkView(context: Context) : View(context) {
                             startPX = q[0]; startPY = q[1]; moveDx = 0f; moveDy = 0f
                             Mode.MOVE
                         }
-                        lockMode -> Mode.NONE
+                        lockMode -> {
+                            if (hasSelection) clearSelection()
+                            Mode.NONE
+                        }
                         else -> Mode.PAN
                     }
                     velocity?.recycle()
@@ -2053,6 +2219,7 @@ class InkView(context: Context) : View(context) {
                             pageMatrix.postTranslate(e.x - lastX, e.y - lastY)
                             lastX = e.x; lastY = e.y
                             clampMatrix()
+                            notifyViewportThrottled()
                             if (hasSelection) reportSelection()
                         }
                         invalidate()
@@ -2076,7 +2243,7 @@ class InkView(context: Context) : View(context) {
                         lastX = e.getX(rest); lastY = e.getY(rest)
                         downX = lastX; downY = lastY
                     }
-                    if (e.pointerCount - 1 >= 2) startTwoFinger(e)
+                    if (e.pointerCount - 1 >= 2) startTwoFinger(e, ignoreIndex = ai)
                     velocity?.clear()
                 }
             }
@@ -2084,7 +2251,18 @@ class InkView(context: Context) : View(context) {
                 when (mode) {
                     Mode.PAN -> {
                         velocity?.addMovement(e)
-                        if (moving) fling() else tapped(e)
+                        val isTwoFingerTap = maxPointers == 2 && !twoFingerMoved && (SystemClock.uptimeMillis() - twoFingerAt) < TAP_MS
+                        if (isTwoFingerTap) {
+                            endMoving()
+                            if (undo.canUndo) {
+                                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                undo()
+                            }
+                        } else if (moving) {
+                            fling()
+                        } else {
+                            tapped(e)
+                        }
                         mode = Mode.NONE
                     }
                     Mode.NONE -> Unit
@@ -2107,6 +2285,11 @@ class InkView(context: Context) : View(context) {
                 if (mode == Mode.ERASE) finishErase(p)
                 if (mode == Mode.MOVE) { moveDx = 0f; moveDy = 0f }
                 if (mode == Mode.RESIZE) { resizeScale = 1f }
+                if (tempEraser) {
+                    tempEraser = false
+                    debugTempEraser = false
+                    listener?.onTemporaryEraser(false)
+                }
                 mode = Mode.NONE
                 endMoving()
                 cancelTurn()
@@ -2150,21 +2333,29 @@ class InkView(context: Context) : View(context) {
         val vy = vt.yVelocity
 
         if (hypot(vx, vy) < MIN_FLING * density) return endMoving()
-        val v = FloatArray(9).also { pageMatrix.getValues(it) }
+        pageMatrix.getValues(flingValues)
         val p = page ?: return endMoving()
-        val k = v[Matrix.MSCALE_X]
-        val mg = MARGIN * density
-        val pw = PAGE_W * k
-        val ph = p.height * k
-        if (pw + 2 * mg <= viewW && ph + 2 * mg <= height) {
-            return endMoving()
+        val k = flingValues[Matrix.MSCALE_X].coerceAtLeast(0.01f)
+        val minX: Float
+        val maxX: Float
+        val minY: Float
+        val maxY: Float
+        if (p.infinite) {
+            val limit = INFINITE_LIMIT * k
+            minX = -limit; maxX = limit; minY = -limit; maxY = limit
+        } else {
+            val mg = MARGIN * density
+            val pw = PAGE_W * k
+            val ph = p.height * k
+            val padX = maxOf(mg, viewW * 0.45f)
+            val padY = maxOf(mg, height * 0.45f)
+            minX = minOf(viewW - pw - padX, padX)
+            maxX = maxOf(viewW - pw - padX, padX)
+            minY = minOf(height - ph - padY, padY)
+            maxY = maxOf(height - ph - padY, padY)
         }
-        val minX = if (pw + 2 * mg <= viewW) (viewW - pw) / 2f else viewW - pw - mg
-        val maxX = if (pw + 2 * mg <= viewW) (viewW - pw) / 2f else mg
-        val minY = if (ph + 2 * mg <= height) (height - ph) / 2f else height - ph - mg * 4
-        val maxY = if (ph + 2 * mg <= height) (height - ph) / 2f else mg
         scroller.fling(
-            v[Matrix.MTRANS_X].toInt(), v[Matrix.MTRANS_Y].toInt(), vx.toInt(), vy.toInt(),
+            flingValues[Matrix.MTRANS_X].toInt(), flingValues[Matrix.MTRANS_Y].toInt(), vx.toInt(), vy.toInt(),
             minX.toInt(), maxX.toInt(), minY.toInt(), maxY.toInt(),
         )
         postOnAnimation(flingStep)
@@ -2176,9 +2367,10 @@ class InkView(context: Context) : View(context) {
                 endMoving()
                 return
             }
-            val v = FloatArray(9).also { pageMatrix.getValues(it) }
-            pageMatrix.postTranslate(scroller.currX - v[Matrix.MTRANS_X], scroller.currY - v[Matrix.MTRANS_Y])
+            pageMatrix.getValues(flingValues)
+            pageMatrix.postTranslate(scroller.currX - flingValues[Matrix.MTRANS_X], scroller.currY - flingValues[Matrix.MTRANS_Y])
             clampMatrix()
+            notifyViewportThrottled()
             if (hasSelection) reportSelection()
             invalidate()
             postOnAnimation(this)
@@ -2216,7 +2408,18 @@ class InkView(context: Context) : View(context) {
             var changed = false
             val out = ArrayList<Stroke>(p.strokes.size)
             val gone = ArrayList<Stroke>()
+            val hitGroups = HashSet<Long>()
             for (s in p.strokes) {
+                if (s.groupId != 0L && StrokeGeometry.hit(listOf(s), q[0], q[1], r).isNotEmpty()) {
+                    hitGroups += s.groupId
+                }
+            }
+            for (s in p.strokes) {
+                if (s.groupId != 0L && s.groupId in hitGroups) {
+                    gone += s
+                    changed = true
+                    continue
+                }
                 val pieces = Selection.cut(s, q[0], q[1], r)
                 if (pieces == null) out += s else { out += pieces; changed = true; if (pieces.isEmpty()) gone += s }
             }
@@ -2224,7 +2427,7 @@ class InkView(context: Context) : View(context) {
             p.strokes.clear(); p.strokes.addAll(out)
             fadeOut(gone)
         } else {
-            val hit = StrokeGeometry.hit(p.strokes, q[0], q[1], r)
+            val hit = p.expandGroups(StrokeGeometry.hit(p.strokes, q[0], q[1], r))
             if (hit.isEmpty()) return
             p.strokes.removeAll(hit.toSet())
             fadeOut(hit)
@@ -2241,14 +2444,19 @@ class InkView(context: Context) : View(context) {
         erasedAny = false
         undo.push(InkEdit.Replace(before.first, before.second, p.strokes.toList(), p.texts.toList()))
         edited(full = true)
-        invalidateCache()
     }
 
-    private fun startTwoFinger(e: MotionEvent) {
-        if (e.pointerCount < 2) return
-        lastFocusX = (e.getX(0) + e.getX(1)) / 2
-        lastFocusY = (e.getY(0) + e.getY(1)) / 2
-        lastSpan = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+    private fun startTwoFinger(e: MotionEvent, ignoreIndex: Int = -1) {
+        var i0 = -1
+        var i1 = -1
+        for (idx in 0 until e.pointerCount) {
+            if (idx == ignoreIndex) continue
+            if (i0 < 0) i0 = idx else { i1 = idx; break }
+        }
+        if (i0 < 0 || i1 < 0) return
+        lastFocusX = (e.getX(i0) + e.getX(i1)) / 2
+        lastFocusY = (e.getY(i0) + e.getY(i1)) / 2
+        lastSpan = hypot(e.getX(i0) - e.getX(i1), e.getY(i0) - e.getY(i1))
     }
 
     private fun twoFinger(e: MotionEvent) {
@@ -2258,12 +2466,13 @@ class InkView(context: Context) : View(context) {
         if (!lockMode && lastSpan > 10f) {
             val k = scale
             val f = (span / lastSpan).coerceIn(0.5f, 2f)
-            val nk = (k * f).coerceIn(fitScale() * MIN_ZOOM, fitScale() * MAX_ZOOM)
+            val nk = (k * f).coerceIn(fitScale() * minZoomForPage(), fitScale() * MAX_ZOOM)
             pageMatrix.postScale(nk / k, nk / k, fx, fy)
         }
         pageMatrix.postTranslate(fx - lastFocusX, fy - lastFocusY)
         lastFocusX = fx; lastFocusY = fy; lastSpan = span
         clampMatrix()
+        notifyViewportThrottled()
         if (hasSelection) reportSelection()
     }
 
@@ -2324,7 +2533,9 @@ class InkView(context: Context) : View(context) {
         const val DESK = 0xFFEDEAE4.toInt()
         const val DESK_DARK = 0xFF141417.toInt()
         private const val MARGIN = 16f
-        private const val MIN_ZOOM = 0.6f
+        private const val MIN_ZOOM = 0.30f
+        private const val MIN_ZOOM_INFINITE = 0.15f
+        private const val INFINITE_LIMIT = 50_000f
         private const val MAX_ZOOM = 6f
         private const val FINGER_PRESSURE = 0.55f
         private const val ERASER_RADIUS = 14f
