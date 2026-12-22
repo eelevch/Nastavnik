@@ -56,18 +56,6 @@
 -keep @androidx.room.Database class * { *; }
 -keep class * extends androidx.room.RoomDatabase { *; }
 
-# Domain models, sync, schedule, grades, session, ink, notes, study, security, ai
--keep class app.nastavnik.data.** { *; }
--keep class app.nastavnik.grades.** { *; }
--keep class app.nastavnik.schedule.** { *; }
--keep class app.nastavnik.sync.** { *; }
--keep class app.nastavnik.study.** { *; }
--keep class app.nastavnik.ink.** { *; }
--keep class app.nastavnik.notes.** { *; }
--keep class app.nastavnik.security.** { *; }
--keep class app.nastavnik.session.** { *; }
--keep class app.nastavnik.ai.** { *; }
-
 # Entry points, activities, services, receivers, application
 -keep public class * extends android.app.Activity
 -keep public class * extends android.app.Service
@@ -75,13 +63,11 @@
 -keep public class * extends android.content.BroadcastReceiver
 -keep public class * extends android.content.ContentProvider
 
-# UI entry points and theme tokens for Compose
--keep class app.nastavnik.ui.theme.** { *; }
--keep class app.nastavnik.ui.Brand { *; }
--keep class app.nastavnik.ui.MainActivity { *; }
--keep class app.nastavnik.ui.StudentShellKt { *; }
--keep class app.nastavnik.overlay.BubbleService { *; }
--keep class app.nastavnik.overlay.AnswerOverlay { *; }
+# Keep custom View constructors used by XML / AndroidView if any
+-keepclasseswithmembers class * extends android.view.View {
+    public <init>(android.content.Context);
+    public <init>(android.content.Context, android.util.AttributeSet);
+}
 
 # Strip verbose debug logs in release builds (v and d only, keep i, w, e)
 -assumenosideeffects class android.util.Log {

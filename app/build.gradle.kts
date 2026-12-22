@@ -118,6 +118,18 @@ android {
     androidResources {
         // Шрифты KaTeX уже сжаты (woff2), а WebView читает assets напрямую.
         noCompress += listOf("woff2")
+        localeFilters += listOf("ru", "en")
+    }
+
+    packaging {
+        resources {
+            excludes += listOf(
+                "DebugProbesKt.bin",
+                "META-INF/*.kotlin_module",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+            )
+        }
     }
 
     testOptions {
