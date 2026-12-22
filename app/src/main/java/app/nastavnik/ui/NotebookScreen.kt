@@ -117,7 +117,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -389,7 +388,12 @@ fun NotebookScreen(
                 dock = dock,
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 obstructed = panel,
+                lassoFromEditor = ctl.editTool == app.nastavnik.ink.EditTool.LASSO,
                 onExpand = { panel = false },
+                onExplainSnippet = { crop, title, pg ->
+                    ctl.askReferenceSnippet(crop, title, pg)
+                    if (!dockOn) panel = true
+                },
             ) {
                 BoxWithConstraints(
                     Modifier
@@ -415,7 +419,7 @@ fun NotebookScreen(
                         style = Brand.visionStyle,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    SelectionMenu(ctl)
+                    SelectionMenu(ctl, maxWidth, maxHeight)
                     EditorHint(ctl, Modifier.align(Alignment.TopCenter).padding(top = 14.dp))
 
                     val busyNow = state.busy || (ctl.debugVisionAnswer?.streaming == true)
@@ -444,9 +448,18 @@ fun NotebookScreen(
                             gazeTarget = mentorGaze,
                         )
                     }
-                    // Лист увеличен — маленькая плашка с масштабом; нажатие возвращает по ширине.
+                    // Скрытая навигация и закладки для бесконечного полотна (нижний левый угол)
+                    if (ctl.isInfinite && ctl.loaded) {
+                        InfiniteCanvasHud(
+                            ctl = ctl,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 14.dp, bottom = 14.dp),
+                        )
+                    }
+                    // На обычном листе A4 при изменении зума — компактная пилюля возврата к 100%.
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = abs(ctl.zoom - 1f) > 0.04f,
+                        visible = !ctl.isInfinite && abs(ctl.zoom - 1f) > 0.04f,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 16.dp)
@@ -1297,11 +1310,20 @@ private fun BarIcon(icon: Int, description: String, enabled: Boolean = true, onC
 private fun PaperDialog(ctl: NotebookController, onDismiss: () -> Unit) {
     var all by remember { mutableStateOf(false) }
     val current = ctl.page?.paper
+    val hasBg = ctl.page?.background != null
+    val infinite = ctl.isInfinite
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Бумага") },
+        title = { Text("Лист и бумага") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (!hasBg) {
+                    Segmented(
+                        options = listOf(false to "Лист A4", true to "Бесконечное"),
+                        selected = infinite,
+                        onSelect = { on -> ctl.setInfiniteCanvas(on, allPages = all) },
+                    )
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Paper.entries.forEach { p ->
                         val on = p == current
@@ -1345,11 +1367,6 @@ private fun PaperDialog(ctl: NotebookController, onDismiss: () -> Unit) {
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(28.dp),
     )
-}
-
-@Composable
-private fun Divider() {
-    Box(Modifier.width(1.dp).height(22.dp).background(Brand.Ink.copy(alpha = 0.12f)))
 }
 
 // ---------------- наставник ----------------
@@ -1493,7 +1510,7 @@ private fun MentorPanel(
                             .then(if (!BuildConfig.MASS) Modifier.clickable { selectPages = true } else Modifier)
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
-                        val count = if (BuildConfig.MASS) 1 else (ctl.selectedContextPages?.size ?: 1)
+                        val count = if (BuildConfig.MASS) 1 else (ctl.selectedContextPages?.size ?: ctl.pages.size)
                         Text(
                             if (count <= 1) "Стр. ${ctl.index + 1}" else "$count стр.",
                             style = MaterialTheme.typography.labelSmall,
@@ -1502,7 +1519,7 @@ private fun MentorPanel(
                         )
                     }
                 }
-                if (ctl.ink.marks.isNotEmpty()) {
+                if (ctl.ink.marks.isNotEmpty() || !ctl.marksVisible) {
                     Box(
                         Modifier
                             .size(30.dp)
@@ -1557,7 +1574,7 @@ private fun MentorPanel(
                 Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
                     Column {
                         StatusLine(p, Tone.ERROR)
-                        if (p.contains("настройки")) LinkText("Открыть настройки", onClick = onSettings)
+                        if (p.contains("настройки", ignoreCase = true)) LinkText("Открыть настройки", onClick = onSettings)
                     }
                 }
             }
@@ -2222,7 +2239,7 @@ internal fun CompactInputField(
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = Brand.Ink),
             cursorBrush = SolidColor(Brand.Accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { onSend() }),
+            keyboardActions = KeyboardActions(onSend = { if (enabled) onSend() }),
             decorationBox = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty()) {

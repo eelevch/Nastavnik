@@ -272,7 +272,7 @@ private fun EmptyShelf(editing: Boolean) {
     }
     Text("Добавьте первый учебник", color = Brand.Ink, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     Text(
-        if (editing) "Листайте страницы рядом с конспектом. Сверните учебник в островок, когда нужен весь лист."
+        if (editing) "Листайте страницы рядом с конспектом. Сверните учебник в значок в углу, когда нужен весь лист."
         else "Выберите файл или фотографию. Материал можно открыть рядом с записями в любой тетради.",
         color = Brand.InkSoft, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
         modifier = Modifier.widthIn(max = 400.dp).padding(horizontal = 24.dp, vertical = 10.dp),

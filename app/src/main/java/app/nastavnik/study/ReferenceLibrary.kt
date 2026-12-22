@@ -8,6 +8,7 @@ import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.util.LruCache
 import app.nastavnik.NastavnikApp
 import app.nastavnik.data.DeviceProfile
 import java.io.File
@@ -34,6 +35,7 @@ class ReferenceLibrary(private val app: NastavnikApp) {
     private val revision = MutableStateFlow(0)
     val version = revision.asStateFlow()
     private val maxPixels = if (DeviceProfile.isWeakDevice(app)) 1_700_000 else 3_600_000
+    private val pageCache = object : LruCache<String, Bitmap>(3) {}
 
     fun currentPage(book: ReferenceBook): Int = book.page(prefs.getInt("page.${book.id}", 0))
     fun rememberPage(book: ReferenceBook, page: Int) {
@@ -117,6 +119,7 @@ class ReferenceLibrary(private val app: NastavnikApp) {
             }
         }
         edit.apply()
+        pageCache.evictAll()
         revision.value++
         true
     }
@@ -245,8 +248,12 @@ class ReferenceLibrary(private val app: NastavnikApp) {
     }
 
     suspend fun render(book: ReferenceBook, page: Int, longSide: Int): Bitmap? = withContext(renderer) {
+        val p = book.page(page)
+        val side = longSide.coerceIn(480, 3200)
+        val key = "${book.id}:$p:$side"
+        pageCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
         runCatching {
-            decode(source(book), book.kind, book.page(page), longSide.coerceIn(480, 3200))
+            decode(source(book), book.kind, p, side).also { pageCache.put(key, it) }
         }.getOrNull()
     }
 

@@ -22,6 +22,7 @@ import app.nastavnik.ai.Prompts
 import app.nastavnik.capture.ImageUtils
 import app.nastavnik.data.DeviceProfile
 import app.nastavnik.geom.IRect
+import app.nastavnik.ink.CanvasBookmark
 import app.nastavnik.ink.InkPage
 import app.nastavnik.ink.InkView
 import app.nastavnik.ink.NotebookMeta
@@ -475,7 +476,8 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     fun addPage(paper: Paper) {
-        insertPages(index + 1, listOf(InkPage(nbs.store.newId(), paper)))
+        val inf = page?.infinite ?: app.settings.defaultInfiniteCanvas()
+        insertPages(index + 1, listOf(InkPage(nbs.store.newId(), paper, infinite = inf)))
     }
 
     fun addImages(uris: List<Uri>) = append { nbs.prepareImages(notebookId, uris) }
@@ -517,7 +519,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             }
             val at = pages.indexOfFirst { it.id == snap.id }
             if (at < 0) return@launch
-            val copy = InkPage(id, snap.paper, bg, snap.height, snap.strokes, snap.texts)
+            val copy = InkPage(id, snap.paper, bg, snap.height, snap.strokes, snap.texts, snap.infinite, ArrayList(snap.bookmarks))
             insertPages(at + 1, listOf(copy))
             showHint("Страница скопирована")
         }
@@ -583,11 +585,89 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     var zoom by mutableStateOf(1f)
         private set
 
+    /** Текущее окно камеры в координатах страницы (для мини-карты и ориентировки бесконечного полотна). */
+    var viewport by mutableStateOf<RectF?>(null)
+        private set
+
+    /** Счётчик изменений закладок/формата полотна для мгновенного обновления HUD. */
+    var canvasRevision by mutableIntStateOf(0)
+        private set
+
+    val isInfinite: Boolean get() = page?.infinite == true
+    val bookmarks: List<app.nastavnik.ink.CanvasBookmark> get() = page?.bookmarks?.toList().orEmpty()
+
     override fun onZoomChanged(zoom: Float) {
         this.zoom = zoom
     }
 
+    override fun onViewportChanged(viewport: RectF, zoom: Float) {
+        this.viewport = viewport
+        this.zoom = zoom
+    }
+
     fun fitWidth() = ink.animateFitWidth()
+    fun fitAllCanvas() = ink.fitAllContent()
+    fun panCanvasTo(x: Float, y: Float, targetZoom: Float? = null) = ink.panTo(x, y, targetZoom)
+
+    /** Переключить формат текущей страницы (или всей тетради без подложек) между A4 и бесконечным полотном. */
+    fun setInfiniteCanvas(on: Boolean, allPages: Boolean = false) {
+        val p = page ?: return
+        if (p.background != null && on) {
+            showHint("На странице с фото или PDF доступно только A4")
+            return
+        }
+        if (allPages) {
+            pages.filter { it.background == null }.forEach {
+                it.infinite = on
+                it.touch()
+                unsaved.add(it.id)
+            }
+        } else {
+            p.infinite = on
+            p.touch()
+            unsaved.add(p.id)
+        }
+        app.settings.setDefaultInfiniteCanvas(on)
+        canvasRevision++
+        ink.fitWidth()
+        ink.pageChanged()
+        enqueueSave()
+        showHint(if (on) "Бесконечное полотно включено" else "Формат листа A4")
+    }
+
+    /** Поставить закладку в центре текущего вида на бесконечном полотне. */
+    fun addBookmark(rawTitle: String = "") {
+        val p = page ?: return
+        val vp = RectF()
+        val hasVp = ink.viewportInPage(vp)
+        val cx = if (hasVp) vp.centerX() else 500f
+        val cy = if (hasVp) vp.centerY() else 400f
+        val title = rawTitle.trim().ifEmpty { "Закладка ${p.bookmarks.size + 1}" }.take(40)
+        p.bookmarks += CanvasBookmark(
+            id = nbs.store.newId(),
+            title = title,
+            x = cx,
+            y = cy,
+            zoom = zoom.coerceIn(0.2f, 5f),
+        )
+        p.touch()
+        canvasRevision++
+        onPageEdited()
+        showHint("Закладка «$title» сохранена")
+    }
+
+    fun removeBookmark(id: Long) {
+        val p = page ?: return
+        if (p.bookmarks.removeAll { it.id == id }) {
+            p.touch()
+            canvasRevision++
+            onPageEdited()
+        }
+    }
+
+    fun goToBookmark(bm: app.nastavnik.ink.CanvasBookmark) {
+        ink.panTo(bm.x, bm.y, bm.zoom)
+    }
 
     fun rename(title: String) {
         val m = meta ?: return
@@ -678,13 +758,6 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         val bmp = ink.selectionSnapshot() ?: return
         val w = bmp.width
         val h = bmp.height
-        val jpeg = try {
-            val stream = java.io.ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.JPEG, 85, stream)
-            stream.toByteArray()
-        } finally {
-            if (!bmp.isRecycled) bmp.recycle()
-        }
         val question = customQuestion ?: "На первом изображении — выделенный лассо фрагмент, на остальных — страницы всего конспекта. Объясни выделенный фрагмент относительно всего конспекта: как он связан с общим решением, всё ли верно и что делать дальше?"
         autoJob?.cancel()
         val now = System.currentTimeMillis()
@@ -708,6 +781,15 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         val allPages = pages.map { it.snapshot() }
         val sel = selectedContextPages
         mentor.ask(question, AskKind.USER) {
+            val jpeg = withContext(Dispatchers.Default) {
+                try {
+                    val stream = java.io.ByteArrayOutputStream()
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 85, stream)
+                    stream.toByteArray()
+                } finally {
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+            }
             val geom = ShotGeometry(IRect(0, 0, w, h), w, h, 0, null, null)
             ShotGeometry.last = geom
             // Отправляем полную текущую страницу и остальные выбранные страницы конспекта для полного контекста
@@ -716,6 +798,48 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
                 .take(5)
                 .map { contextImage(it) }
             ShotResult.Ok(jpeg, geom, null, ctxPages)
+        }
+    }
+
+    /** Объяснить выделенный лассо фрагмент из открытого учебника — в контекст уходит ТОЛЬКО этот фрагмент. */
+    fun askReferenceSnippet(bitmap: Bitmap, bookTitle: String, pageNumber: Int, customQuestion: String? = null) {
+        if (app.settings.notReadyReason() != null) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            showHint("Подключите нейросеть в настройках")
+            return
+        }
+        val w = bitmap.width
+        val h = bitmap.height
+        val jpeg = try {
+            val stream = java.io.ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, stream)
+            stream.toByteArray()
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+        val label = if (bookTitle.isNotBlank()) "«$bookTitle», стр. $pageNumber" else "учебника"
+        val question = customQuestion ?: "На изображении — выделенный фрагмент из $label. Объясни понятно и по сути только то, что показано на этом фрагменте (без контекста остального конспекта)."
+        autoJob?.cancel()
+        val now = System.currentTimeMillis()
+        val userMsgId = nextChatId()
+        val botMsgId = nextChatId()
+        chatMessages.add(MentorChatMessage(id = userMsgId, isUser = true, text = customQuestion ?: "Объясни фрагмент ($label)", kind = AskKind.USER, timestamp = now))
+        chatMessages.add(
+            MentorChatMessage(
+                id = botMsgId,
+                isUser = false,
+                text = "",
+                kind = AskKind.USER,
+                answer = AnswerUi(seq = botMsgId, kind = AskKind.USER, question = question, streaming = true, status = "Разбираю выделенный фрагмент…"),
+                timestamp = now,
+            )
+        )
+        saveChatToDisk()
+        showHint("Фрагмент учебника отправлен наставнику")
+        mentor.ask(question, AskKind.USER) {
+            val geom = ShotGeometry(IRect(0, 0, w, h), w, h, 0, null, null)
+            ShotGeometry.last = geom
+            ShotResult.Ok(jpeg, geom, null, emptyList())
         }
     }
 

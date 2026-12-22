@@ -109,159 +109,6 @@ private val TOOLS = listOf(
     ToolSpec(EditTool.SHAPE, R.drawable.ic_shapes, "Фигуры"),
 )
 
-private val TOOL_SIZE = 44.dp
-private val TOOL_GAP = 4.dp
-private val RAIL_W = 56.dp
-
-/**
- * Инструменты — узкая плашка у края листа: сами инструменты, под ними кружок с цветом (или настройкой)
- * выбранного инструмента и «писать пальцем». Цвета и толщина открываются по касанию кружка
- * (или выбранного инструмента ещё раз) и закрываются касанием мимо. Плашку можно перетащить за ручку
- * вверх-вниз и к другому краю; пока пишешь, она становится почти прозрачной.
- */
-@Composable
-fun EditorRail(ctl: NotebookController, maxHeight: Dp) {
-    if (ctl.toolBarTop) return
-    val density = LocalDensity.current
-    var open by remember { mutableStateOf(false) }
-    val alpha by animateFloatAsState(if (ctl.writing && !open) 0.28f else 1f, tween(if (ctl.writing) 160 else 420), label = "railAlpha")
-    val shown = if (ctl.tempEraser) EditTool.ERASER else ctl.editTool
-    val index = TOOLS.indexOfFirst { it.tool == shown }.coerceAtLeast(0)
-    val indicator by animateDpAsState((TOOL_SIZE + TOOL_GAP) * index, spring(dampingRatio = 0.72f, stiffness = 520f), label = "toolIndicator")
-    val railHeight = (TOOL_SIZE + TOOL_GAP) * TOOLS.size + 150.dp
-    val freeY = (maxHeight - railHeight - 24.dp).coerceAtLeast(0.dp)
-    // Перетаскивание: пока тянут — за пальцем, отпустили — прилипает к ближайшему краю.
-    var dragY by remember { mutableStateOf(0f) }
-    var dragging by remember { mutableStateOf(false) }
-    val y by animateDpAsState(
-        if (dragging) with(density) { dragY.toDp() } else freeY * ctl.railY,
-        if (dragging) snap() else spring(dampingRatio = 0.8f, stiffness = 380f),
-        label = "railY",
-    )
-    val right = ctl.railRight
-
-    Box(Modifier.fillMaxSize()) {
-        // Касание мимо закрывает окно настроек.
-        if (open) Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { open = false })
-        Row(
-            Modifier
-                .align(if (right) Alignment.TopEnd else Alignment.TopStart)
-                .padding(horizontal = 12.dp)
-                .offset(y = 12.dp + y),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (right) ToolPopover(ctl, open, fromRight = true) { open = false }
-            Column(
-                Modifier
-                    .graphicsLayer { this.alpha = alpha }
-                    .width(RAIL_W)
-                    .glass(RoundedCornerShape(28.dp), 14.dp, strong = true)
-                    .border(1.dp, Brand.Line.copy(alpha = 0.65f), RoundedCornerShape(28.dp))
-                    .padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // Ручка: потянуть — переставить плашку.
-                Box(
-                    Modifier
-                        .size(width = 40.dp, height = 18.dp)
-                        .pointerInput(freeY) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    dragging = true
-                                    dragY = with(density) { (freeY * ctl.railY).toPx() }
-                                    open = false
-                                },
-                                onDragEnd = {
-                                    dragging = false
-                                    val free = with(density) { freeY.toPx() }.coerceAtLeast(1f)
-                                    ctl.moveRail(ctl.railRight, (dragY / free).coerceIn(0f, 1f))
-                                },
-                                onDragCancel = { dragging = false },
-                            ) { change, d ->
-                                change.consume()
-                                dragY = (dragY + d.y).coerceIn(0f, with(density) { freeY.toPx() })
-                                // Утащили к другому краю — плашка переезжает туда.
-                                if (abs(d.x) > 0f) {
-                                    val px = change.position.x
-                                    if (!ctl.railRight && px > with(density) { 260.dp.toPx() }) ctl.moveRail(true, ctl.railY)
-                                    if (ctl.railRight && px < -with(density) { 220.dp.toPx() }) ctl.moveRail(false, ctl.railY)
-                                }
-                            }
-                        }
-                        .semantics { contentDescription = "Переставить панель" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(width = 22.dp, height = 4.dp).clip(CircleShape).background(Brand.Ink.copy(alpha = 0.25f)))
-                }
-                Box {
-                    Box(
-                        Modifier
-                            .offset(y = indicator)
-                            .size(TOOL_SIZE)
-                            .clip(CircleShape)
-                            .background(Brand.Accent),
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(TOOL_GAP)) {
-                        TOOLS.forEach { t ->
-                            val active = t.tool == shown
-                            val tint by animateColorAsState(if (active) Brand.OnAccent else Brand.Ink, tween(220), label = "tint")
-                            val bounce by animateFloatAsState(if (active) 1f else 0.88f, spring(dampingRatio = 0.45f, stiffness = 700f), label = "bounce")
-                            Box(
-                                Modifier
-                                    .size(TOOL_SIZE)
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        // Второе касание выбранного инструмента — его настройки.
-                                        if (ctl.editTool == t.tool) open = !open else { ctl.pickTool(t.tool); open = false }
-                                    }
-                                    .semantics { contentDescription = t.label },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    painterResource(t.icon), contentDescription = null, tint = tint,
-                                    modifier = Modifier.size(21.dp).graphicsLayer { scaleX = bounce; scaleY = bounce },
-                                )
-                            }
-                        }
-                    }
-                }
-                Box(Modifier.padding(vertical = 8.dp).width(26.dp).height(1.dp).background(Brand.Line))
-                OptionsButton(ctl, open) { open = !open }
-                Spacer(Modifier.height(4.dp))
-                ToggleIcon(R.drawable.ic_hand, if (ctl.fingerDraws) "Пальцем пишу" else "Пальцем двигаю лист", ctl.fingerDraws) { ctl.toggleFinger() }
-            }
-            if (!right) ToolPopover(ctl, open, fromRight = false) { open = false }
-        }
-    }
-}
-
-/** Кружок настроек: цвет и толщина ручки или маркера, вид фигуры, размер текста, режим ластика. */
-@Composable
-private fun OptionsButton(ctl: NotebookController, open: Boolean, onClick: () -> Unit) {
-    val ring by animateFloatAsState(if (open) 1f else 0f, tween(200), label = "optRing")
-    Box(
-        Modifier
-            .size(TOOL_SIZE)
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = "Настройки инструмента" },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (ring > 0f) Box(Modifier.size(TOOL_SIZE).graphicsLayer { alpha = ring }.border(2.dp, Brand.Accent, CircleShape))
-        when (ctl.editTool) {
-            EditTool.PEN, EditTool.TEXT -> {
-                val d = if (ctl.editTool == EditTool.TEXT) 22.dp else (10 + (ctl.penWidth - 1.2f) / 6.8f * 16).dp
-                AnimatedSwatch(Color(ctl.penColor), d, CircleShape)
-            }
-            EditTool.HIGHLIGHTER -> AnimatedSwatch(Color(ctl.markerColor), 22.dp, RoundedCornerShape(6.dp))
-            EditTool.SHAPE -> Icon(painterResource((SHAPES + SOLIDS).firstOrNull { it.first == ctl.shapeKind }?.second ?: R.drawable.ic_line), contentDescription = null, tint = Color(ctl.penColor), modifier = Modifier.size(22.dp))
-            EditTool.ERASER -> Text(if (ctl.partialEraser) "½" else "1", style = MaterialTheme.typography.titleMedium)
-            EditTool.LASSO -> Icon(painterResource(R.drawable.ic_paste), contentDescription = null, tint = if (ctl.canPaste) Brand.Ink else Brand.Ink.copy(alpha = 0.3f), modifier = Modifier.size(20.dp))
-        }
-    }
-}
-
 /**
  * Тонкая одноуровневая панель кистей и инструментов (высота ровно 34.dp, как у кнопок верхней панели).
  * Растягивается на всё свободное пространство верхней строки: без захода в подменю сразу видны
@@ -797,76 +644,6 @@ private fun InlineSegmentChip(label: String, selected: Boolean, onClick: () -> U
 }
 
 @Composable
-private fun AnimatedSwatch(color: Color, size: Dp, shape: androidx.compose.ui.graphics.Shape) {
-    val c by animateColorAsState(color, tween(220), label = "swatchColor")
-    val d by animateDpAsState(size, spring(dampingRatio = 0.55f, stiffness = 600f), label = "swatchSize")
-    Box(Modifier.size(d).clip(shape).background(c).border(1.dp, Brand.Line, shape))
-}
-
-/** Окно настроек выбранного инструмента — раскрывается от плашки с пружинкой. */
-@Composable
-private fun ToolPopover(ctl: NotebookController, open: Boolean, fromRight: Boolean, onClose: () -> Unit) {
-    AnimatedVisibility(
-        visible = open,
-        enter = fadeIn(tween(160)) + scaleIn(spring(dampingRatio = 0.7f, stiffness = 520f), initialScale = 0.85f, transformOrigin = TransformOrigin(if (fromRight) 1f else 0f, 0.6f)),
-        exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.9f, transformOrigin = TransformOrigin(if (fromRight) 1f else 0f, 0.6f)),
-    ) {
-        Column(
-            Modifier
-                .padding(top = 120.dp)
-                .width(244.dp)
-                .softCard(RoundedCornerShape(24.dp), 18.dp, MaterialTheme.colorScheme.surface)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            when (ctl.editTool) {
-                EditTool.PEN -> {
-                    PopTitle("Ручка")
-                    ColorGrid(NotebookController.PENS, ctl.penColor) { ctl.pickPen(it); onClose() }
-                    PopTitle("Толщина")
-                    WidthSlider(ctl.penWidth, 1.2f..8f, Color(ctl.penColor)) { ctl.changePenWidth(it) }
-                }
-                EditTool.HIGHLIGHTER -> {
-                    PopTitle("Маркер")
-                    ColorGrid(NotebookController.MARKERS, ctl.markerColor, marker = true) { ctl.pickMarker(it); onClose() }
-                    PopTitle("Толщина")
-                    WidthSlider(ctl.markerWidth, 10f..36f, Color(ctl.markerColor).copy(alpha = 0.6f)) { ctl.changeMarkerWidth(it) }
-                }
-                EditTool.ERASER -> {
-                    PopTitle("Ластик стирает")
-                    RadioRow(!ctl.partialEraser, "Линию целиком") { ctl.choosePartialEraser(false); onClose() }
-                    RadioRow(ctl.partialEraser, "Часть линии") { ctl.choosePartialEraser(true); onClose() }
-                    SoftButton("Очистить страницу", Modifier.fillMaxWidth(), icon = R.drawable.ic_trash) { ctl.clearPage(); onClose() }
-                }
-                EditTool.LASSO -> {
-                    PopTitle("Лассо")
-                    Text("Обведи записи пером — их можно двигать, копировать, перекрашивать.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (ctl.canPaste) InkButton("Вставить", Modifier.fillMaxWidth(), icon = R.drawable.ic_paste) { ctl.paste(); onClose() }
-                }
-                EditTool.SHAPE -> {
-                    ShapePicker(ctl) { onClose() }
-                    PopTitle("Толщина (${formatWidthPt(ctl.penWidth)})")
-                    WidthSlider(ctl.penWidth, 1.2f..8f, Color(ctl.penColor)) { ctl.changePenWidth(it) }
-                    PopTitle("Цвет")
-                    ColorGrid(NotebookController.PENS, ctl.penColor) { ctl.pickPen(it) }
-                }
-                EditTool.TEXT -> {
-                    PopTitle("Размер")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        NotebookController.TEXT_SIZES.forEachIndexed { i, size ->
-                            Pill(listOf("Мелкий", "Обычный", "Крупный")[i], ctl.textSize == size) { ctl.pickTextSize(size) }
-                        }
-                    }
-                    PopTitle("Цвет")
-                    ColorGrid(NotebookController.PENS, ctl.penColor) { ctl.pickPen(it); onClose() }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun PopTitle(text: String) {
     Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
@@ -879,23 +656,6 @@ private fun ColorGrid(colors: List<Int>, selected: Int, marker: Boolean = false,
                 row.forEach { c -> Swatch(Color(c), c == selected, if (marker) "Маркер" else colorName(c), marker = marker) { onPick(c) } }
             }
         }
-    }
-}
-
-@Composable
-private fun ToggleIcon(icon: Int, description: String, active: Boolean, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (active) Brand.Accent else Color.Transparent, tween(220), label = "toggleBg")
-    val tint by animateColorAsState(if (active) Brand.OnAccent else Brand.Ink, tween(220), label = "toggleTint")
-    Box(
-        Modifier
-            .size(TOOL_SIZE)
-            .clip(CircleShape)
-            .background(bg)
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -926,30 +686,6 @@ fun colorName(c: Int) = when (c) {
     NotebookController.PENS[3] -> "Зелёный"
     NotebookController.PENS[4] -> "Оранжевый"
     else -> "Фиолетовый"
-}
-
-@Composable
-private fun OptionDivider() {
-    Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(22.dp).background(Brand.Line))
-}
-
-@Composable
-private fun Pill(text: String, selected: Boolean, icon: Int? = null, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) Brand.Accent else Color.Transparent, tween(200), label = "pillBg")
-    val fg by animateColorAsState(if (selected) Brand.OnInk else Brand.Ink, tween(200), label = "pillFg")
-    Row(
-        Modifier
-            .height(36.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (icon != null) Icon(painterResource(icon), contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
-        Text(text, style = MaterialTheme.typography.labelMedium, color = fg)
-    }
 }
 
 /** Цвет: выбранный «вырастает» с пружинкой и получает кольцо. */
@@ -997,11 +733,12 @@ private fun WidthSlider(value: Float, range: ClosedFloatingPointRange<Float>, co
 
 // ---------------- выделение ----------------
 
-/** Действия с выделенным — пузырь над выделением, появляется с пружинкой. */
+/** Действия с выделенным — пузырь над выделением, появляется с пружинкой и не вылезает за края листа. */
 @Composable
-fun SelectionMenu(ctl: NotebookController) {
+fun SelectionMenu(ctl: NotebookController, containerW: Dp = 800.dp, containerH: Dp = 600.dp) {
     val rect = ctl.selection
     var colors by remember { mutableStateOf(false) }
+    LaunchedEffect(rect == null) { if (rect == null) colors = false }
     AnimatedVisibility(
         visible = rect != null,
         enter = fadeIn(tween(160)) + scaleIn(spring(dampingRatio = 0.6f, stiffness = 500f), initialScale = 0.85f),
@@ -1009,8 +746,10 @@ fun SelectionMenu(ctl: NotebookController) {
     ) {
         val r = rect ?: return@AnimatedVisibility
         val density = LocalDensity.current
-        val y = with(density) { (r.top - 64.dp.toPx()).coerceAtLeast(8.dp.toPx()) }
-        val x = with(density) { (r.centerX() - 110.dp.toPx()).coerceAtLeast(8.dp.toPx()) }
+        val maxX = with(density) { (containerW - 430.dp).coerceAtLeast(8.dp).toPx() }
+        val maxY = with(density) { (containerH - 110.dp).coerceAtLeast(8.dp).toPx() }
+        val y = with(density) { (r.top - 64.dp.toPx()).coerceIn(8.dp.toPx(), maxY) }
+        val x = with(density) { (r.centerX() - 210.dp.toPx()).coerceIn(8.dp.toPx(), maxX) }
         Column(Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 Modifier
@@ -1275,7 +1014,7 @@ fun EditorTips(onDone: () -> Unit) {
             Tip(R.drawable.ic_pen, "Пиши пером", "Пальцем листаешь и увеличиваешь. Ладонь на экране не мешает.")
             Tip(R.drawable.ic_eraser, "Задержи перо на секунду", "Включится ластик — сотри, что нужно. Отпустишь — снова ручка.")
             Tip(R.drawable.ic_shapes, "Фигуры и объёмные тела", "Выбери 2D или 3D и протяни по листу. Повторное нажатие на инструмент открывает настройки.")
-            Tip(R.drawable.ic_book, "Учебник рядом", "Открой книгу в верхней панели. Потяни разделитель или сверни учебник в островок.")
+            Tip(R.drawable.ic_book, "Учебник рядом", "Открой книгу в верхней панели. Потяни разделитель или сверни учебник в значок в углу.")
             Tip(R.drawable.ic_undo, "Коснись двумя пальцами", "Отменить последнее. Двойное касание одним — увеличить.")
             Tip(R.drawable.ic_lasso, "Лассо", "Обведи записи — двигай, копируй, перекрашивай, удаляй.")
             InkButton("Понятно", Modifier.fillMaxWidth(), onClick = onDone)

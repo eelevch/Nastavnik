@@ -72,7 +72,15 @@ fun MentorVisionLayer(
     val streaming = mentorAnswer?.streaming == true
     val marks = mentorAnswer?.marks.orEmpty()
     val isCountingDown = !ctl.writing && ctl.autoCheckProgress > 0.01f
-    val isOkFlashing = silentOkAt > 0L && (System.currentTimeMillis() - silentOkAt) < 2200L
+    var isOkFlashing by remember { mutableStateOf(false) }
+    LaunchedEffect(silentOkAt) {
+        val remain = if (silentOkAt > 0L) 2200L - (System.currentTimeMillis() - silentOkAt) else 0L
+        if (remain > 0L) {
+            isOkFlashing = true
+            delay(remain)
+        }
+        isOkFlashing = false
+    }
 
     val stops = Brand.mascotColor.resolveStops(Brand.Accent.toArgb())
     val midColor by animateColorAsState(Color(stops.midArgb), tween(320), label = "visMid")
@@ -127,11 +135,15 @@ fun MentorVisionLayer(
 
     val detectedLines = ctl.detectedPageLines
     val lineCount = detectedLines.size
-    val activeFocusIdx = if (analyzeMix > 0.01f && lineCount > 0) {
-        ctl.debugVisionFocusIdx?.coerceIn(0, lineCount - 1)
-            ?: (((timeSec / 0.95f).toInt()) % lineCount)
-    } else {
-        0
+    val activeFocusIdx by remember(analyzeMix > 0.01f, lineCount, ctl.debugVisionFocusIdx) {
+        androidx.compose.runtime.derivedStateOf {
+            if (analyzeMix > 0.01f && lineCount > 0) {
+                ctl.debugVisionFocusIdx?.coerceIn(0, lineCount - 1)
+                    ?: (((timeSec / 0.95f).toInt()) % lineCount)
+            } else {
+                0
+            }
+        }
     }
 
     val sheetRect = remember { RectF() }

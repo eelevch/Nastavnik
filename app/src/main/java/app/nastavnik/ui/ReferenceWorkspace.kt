@@ -1,24 +1,26 @@
 package app.nastavnik.ui
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -32,16 +34,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.nastavnik.R
 import app.nastavnik.app
 import app.nastavnik.study.Homeworks
 import app.nastavnik.study.ReferenceBook
 import app.nastavnik.study.ReferenceLibrary
-import kotlin.math.roundToInt
 
 @Stable
 internal class ReferenceDock(val notebookId: Long, val library: ReferenceLibrary) {
@@ -60,6 +58,7 @@ internal class ReferenceDock(val notebookId: Long, val library: ReferenceLibrary
     }
 
     fun collapse() = show(reading?.book, false)
+    fun closeCompletely() = show(null, false)
 }
 
 @Composable
@@ -95,7 +94,9 @@ internal fun ReferenceWorkspace(
     dock: ReferenceDock,
     modifier: Modifier,
     obstructed: Boolean = false,
+    lassoFromEditor: Boolean = false,
     onExpand: () -> Unit = {},
+    onExplainSnippet: ((Bitmap, String, Int) -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val reading = dock.reading
@@ -103,9 +104,21 @@ internal fun ReferenceWorkspace(
     var full by rememberSaveable(dock.notebookId) { mutableStateOf(false) }
     var horizontalFraction by rememberSaveable(dock.notebookId) { mutableFloatStateOf(.39f) }
     var verticalFraction by rememberSaveable(dock.notebookId) { mutableFloatStateOf(.42f) }
-    val progress by animateFloatAsState(if (opened) 1f else 0f, tween(225), label = "referenceSplit")
+    val progress by animateFloatAsState(
+        targetValue = if (opened) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+        label = "referenceSplit",
+    )
     BackHandler(enabled = opened && !full) { dock.collapse() }
-    if (reading != null && full) FullReferenceReader(reading.book, reading) { full = false }
+    if (reading != null && full) {
+        FullReferenceReader(
+            book = reading.book,
+            shared = reading,
+            lassoFromEditor = lassoFromEditor,
+            onExplainSnippet = onExplainSnippet,
+            onClose = { full = false },
+        )
+    }
     BoxWithConstraints(modifier.clipToBounds()) {
         val side = maxWidth >= 700.dp || (maxWidth >= 540.dp && maxHeight < 380.dp)
         val fraction = if (side) horizontalFraction else verticalFraction
@@ -119,20 +132,23 @@ internal fun ReferenceWorkspace(
             Modifier.fillMaxSize().padding(start = paneWidth, top = paneHeight),
             content = content,
         )
-        if (reading != null && progress > 0f) {
+        if (reading != null && progress > 0.005f && !full) {
             val size = if (side) Modifier.width(span).fillMaxHeight() else Modifier.fillMaxWidth().height(span)
             ReferenceReader(
-                reading,
+                reading = reading,
                 modifier = size.padding(
                     start = 10.dp, top = 2.dp, end = if (side) 4.dp else 10.dp, bottom = if (side) 12.dp else 7.dp,
                 ).graphicsLayer {
-                    alpha = progress
+                    alpha = progress.coerceIn(0f, 1f)
                     translationX = if (side) -this.size.width * (1f - progress) else 0f
                     translationY = if (side) 0f else -this.size.height * (1f - progress)
                 },
+                lassoFromEditor = lassoFromEditor,
                 onLibrary = { dock.choosing = true },
                 onMaximize = { full = true },
-                onClose = dock::collapse,
+                onMinimize = dock::collapse,
+                onClose = dock::closeCompletely,
+                onExplainSnippet = onExplainSnippet,
             )
             val divider = if (side) {
                 Modifier.align(Alignment.CenterStart).offset(x = shown - 10.dp).size(28.dp, 88.dp)
@@ -153,45 +169,45 @@ internal fun ReferenceWorkspace(
                 Box(handle.background(Brand.InkSoft.copy(alpha = .46f), CircleShape))
             }
         }
-        var position by rememberSaveable(dock.notebookId) { mutableFloatStateOf(.5f) }
-        val travel = with(LocalDensity.current) { (maxWidth - 250.dp).toPx().coerceAtLeast(0f) }
+        // Свёрнутый учебник: аккуратный небольшой кружок в верхнем левом углу — тап снова раскрывает учебник.
         AnimatedVisibility(
             visible = reading != null && !dock.expanded && !obstructed,
-            modifier = Modifier.align(Alignment.TopCenter)
-                .offset { IntOffset(((position - .5f) * travel).roundToInt(), 0) }.padding(top = 8.dp),
-            enter = fadeIn(tween(190)) + scaleIn(tween(235), initialScale = .82f),
-            exit = fadeOut(tween(130)) + scaleOut(tween(150), targetScale = .86f),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 18.dp, top = 12.dp),
+            enter = fadeIn(tween(180)) + scaleIn(spring(dampingRatio = 0.78f, stiffness = 520f), initialScale = .72f),
+            exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = .78f),
         ) {
             if (reading != null) {
-                Row(
-                    Modifier.widthIn(max = 234.dp).shadow(8.dp, CircleShape)
-                        .background(Brand.Ink).draggable(rememberDraggableState {
-                            if (travel > 0) position = (position + it / travel).coerceIn(0f, 1f)
-                        }, Orientation.Horizontal),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        Modifier.weight(1f, fill = false).clickable { onExpand(); dock.show(reading.book, true) }
-                            .semantics { contentDescription = "Развернуть учебник" }
-                            .padding(start = 9.dp, end = 5.dp, top = 7.dp, bottom = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(
-                                progress = { (reading.page + 1f) / reading.book.pages },
-                                modifier = Modifier.fillMaxSize(), strokeWidth = 2.dp,
-                                color = Brand.Paper, trackColor = Brand.Paper.copy(alpha = .23f),
-                            )
-                            Icon(painterResource(R.drawable.ic_book), null, Modifier.size(14.dp), tint = Brand.Paper)
+                val src = remember { MutableInteractionSource() }
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .pressable(src)
+                        .shadow(6.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Brand.Glass.copy(alpha = 0.94f))
+                        .border(0.9.dp, Brand.Accent.copy(alpha = 0.35f), CircleShape)
+                        .clickable(src, indication = null) {
+                            onExpand()
+                            dock.show(reading.book, true)
                         }
-                        Text(reading.book.title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold, color = Brand.Paper, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (reading.book.pages > 1) Text("${reading.page + 1}", style = MaterialTheme.typography.labelMedium,
-                            color = Brand.Paper.copy(alpha = .8f))
-                    }
-                    Box(Modifier.size(38.dp).clip(CircleShape).clickable { dock.show(null, false) }, contentAlignment = Alignment.Center) {
-                        Icon(painterResource(R.drawable.ic_close), "Открепить учебник", Modifier.size(15.dp), tint = Brand.Paper)
-                    }
+                        .semantics { contentDescription = "Развернуть учебник" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        progress = { ((reading.page + 1f) / reading.book.pages.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxSize().padding(3.dp),
+                        strokeWidth = 2.dp,
+                        color = Brand.Accent,
+                        trackColor = Brand.Accent.copy(alpha = 0.14f),
+                    )
+                    Icon(
+                        painterResource(R.drawable.ic_book),
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                        tint = Brand.Accent,
+                    )
                 }
             }
         }

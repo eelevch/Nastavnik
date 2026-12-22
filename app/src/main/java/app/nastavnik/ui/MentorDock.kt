@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -185,24 +186,27 @@ fun BoxScope.MentorDock(
     )
 
     val pulse = rememberInfiniteTransition(label = "orbPulse")
-    val breatheScale by pulse.animateFloat(
+    val breatheScaleState = pulse.animateFloat(
         initialValue = 1f,
         targetValue = 1.035f,
         animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "orbBreathe",
     )
-    val badgeAlpha by pulse.animateFloat(
+    val badgeAlphaState = pulse.animateFloat(
         initialValue = 0.6f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "badgePulse",
     )
 
+    val latestToggleVoice by rememberUpdatedState(onToggleVoice)
+    val latestOpenChat by rememberUpdatedState(onOpenChat)
+
     var orbPressed by remember { mutableStateOf(false) }
     var draggingOrb by remember { mutableStateOf(false) }
     var dragPosX by remember { mutableFloatStateOf(0f) }
     var dragPosY by remember { mutableFloatStateOf(0f) }
-    val pressScale by animateFloatAsState(
+    val pressScaleState = animateFloatAsState(
         targetValue = when {
             draggingOrb -> 1.08f
             orbPressed -> 0.90f
@@ -211,7 +215,7 @@ fun BoxScope.MentorDock(
         animationSpec = spring(dampingRatio = 0.52f, stiffness = 560f),
         label = "orbPress",
     )
-    val effectiveBreathe = if (mode == DockMode.IDLE && !busy && !draggingOrb) breatheScale else 1f
+    val shouldBreathe = mode == DockMode.IDLE && !busy && !draggingOrb
     val showBadge = !showReply && ((unreadSeq != 0L && answer?.seq == unreadSeq) || pending)
     val colAlign = if (alignEnd) Alignment.End else Alignment.Start
 
@@ -318,7 +322,7 @@ fun BoxScope.MentorDock(
                 ) {
                     problem?.let { p ->
                         StatusLine(p, Tone.ERROR)
-                        if (p.contains("настройки")) LinkText("Открыть настройки", onClick = onOpenSettings)
+                        if (p.contains("настройки", ignoreCase = true)) LinkText("Открыть настройки", onClick = onOpenSettings)
                     }
                     Row(
                         Modifier.fillMaxWidth(),
@@ -587,7 +591,8 @@ fun BoxScope.MentorDock(
                 modifier = Modifier
                     .size(56.dp * scale)
                     .graphicsLayer {
-                        val s = effectiveBreathe * pressScale
+                        val b = if (shouldBreathe) breatheScaleState.value else 1f
+                        val s = b * pressScaleState.value
                         scaleX = s
                         scaleY = s
                     }
@@ -635,7 +640,7 @@ fun BoxScope.MentorDock(
                             onTap = {
                                 if (draggingOrb) return@detectTapGestures
                                 if (listening) {
-                                    onToggleVoice()
+                                    latestToggleVoice()
                                 } else if (unreadSeq != 0L && answer != null && unreadSeq == answer.seq && dismissedSeq == answer.seq) {
                                     dismissedSeq = 0L
                                     unreadSeq = 0L
@@ -644,12 +649,12 @@ fun BoxScope.MentorDock(
                                 }
                             },
                             onLongPress = {
-                                if (!draggingOrb) onToggleVoice()
+                                if (!draggingOrb) latestToggleVoice()
                             },
                             onDoubleTap = {
                                 if (!draggingOrb) {
                                     mode = DockMode.IDLE
-                                    onOpenChat()
+                                    latestOpenChat()
                                 }
                             },
                         )
@@ -660,15 +665,18 @@ fun BoxScope.MentorDock(
                 contentAlignment = Alignment.Center,
             ) {
                 val writingNow = ctl.writing
-                if (ctl.autoCheckProgress > 0.02f && !busy && !writingNow) {
+                if (!busy && !writingNow) {
                     Canvas(Modifier.fillMaxSize().padding(2.dp)) {
-                        drawArc(
-                            color = glowColor,
-                            startAngle = -90f,
-                            sweepAngle = ctl.autoCheckProgress * 360f,
-                            useCenter = false,
-                            style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round),
-                        )
+                        val progress = ctl.autoCheckProgress
+                        if (progress > 0.02f) {
+                            drawArc(
+                                color = glowColor,
+                                startAngle = -90f,
+                                sweepAngle = progress * 360f,
+                                useCenter = false,
+                                style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                        }
                     }
                 }
                 val hasError = answer?.errorText != null || answer?.marks?.any { it.kind == app.nastavnik.ai.MarkKind.ERROR } == true
@@ -691,8 +699,9 @@ fun BoxScope.MentorDock(
                         .align(Alignment.TopEnd)
                         .padding(3.dp)
                         .size(9.dp)
+                        .graphicsLayer { alpha = badgeAlphaState.value }
                         .clip(CircleShape)
-                        .background(Brand.Accent.copy(alpha = badgeAlpha)),
+                        .background(Brand.Accent),
                 )
             }
         }
