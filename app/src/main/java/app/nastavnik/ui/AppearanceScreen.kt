@@ -103,7 +103,7 @@ fun AppearanceScreen(onBack: () -> Unit, initialMascotDemoMode: String? = null) 
             }
             Text(
                 if (designStyle == UiDesignStyle.EXPERIMENTAL) {
-                    "Экспериментальный — современный студийный стиль с чёткими контурами, мягкой глубиной, скользящими индикаторами и свежей типографикой."
+                    "Экспериментальный «Spatial Atelier» — архитектура с направленными световыми кромками, чертёжной сеткой, аврора-глубиной, плавающим доком и выверенной типографикой."
                 } else {
                     "Стандартный — привычный мягкий интерфейс с улучшенной плавностью всех переходов."
                 },
@@ -279,34 +279,103 @@ private fun SheetPreview() {
     ) {
         val desk = Brand.Desk
         val accent = Brand.Accent
+        val exp = Brand.experimental
+        val isDark = Brand.dark
         Canvas(
             Modifier
                 .fillMaxWidth()
                 .height(170.dp)
-                .clip(RoundedCornerShape(20.dp)),
+                .clip(RoundedCornerShape(if (exp) 16.dp else 20.dp)),
         ) {
             drawRect(desk)
+            if (exp) {
+                val r = (size.maxDimension * 0.65f).coerceAtLeast(1f)
+                drawCircle(
+                    Brush.radialGradient(
+                        0f to accent.copy(alpha = if (isDark) 0.24f else 0.14f),
+                        1f to Color.Transparent,
+                        center = Offset(size.width * 0.85f, size.height * 0.12f),
+                        radius = r,
+                    ),
+                    radius = r,
+                    center = Offset(size.width * 0.85f, size.height * 0.12f),
+                )
+                val pitch = 18.dp.toPx()
+                val dotCol = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF0F172A).copy(alpha = 0.08f)
+                var gy = pitch * 0.5f
+                while (gy < size.height) {
+                    var gx = pitch * 0.5f
+                    while (gx < size.width) {
+                        drawCircle(dotCol, 1.dp.toPx(), Offset(gx, gy))
+                        gx += pitch
+                    }
+                    gy += pitch
+                }
+            }
             val sheet = Size(size.width * 0.62f, size.height * 0.86f)
             val o = Offset((size.width - sheet.width) / 2, size.height * 0.07f)
-            drawRoundRect(Color.Black.copy(alpha = 0.10f), o + Offset(0f, 4f), sheet, CornerRadius(10f))
-            drawRoundRect(Color.White, o, sheet, CornerRadius(10f))
+            drawRoundRect(Color.Black.copy(alpha = if (exp) 0.18f else 0.10f), o + Offset(0f, if (exp) 6f else 4f), sheet, CornerRadius(if (exp) 12f else 10f))
+            drawRoundRect(Color.White, o, sheet, CornerRadius(if (exp) 12f else 10f))
             // Клетка.
             val cell = sheet.width / 18
             var y = o.y + cell
             while (y < o.y + sheet.height) { drawLine(Color(0xFFD9E2EC), Offset(o.x, y), Offset(o.x + sheet.width, y), 1f); y += cell }
             var x = o.x + cell
             while (x < o.x + sheet.width) { drawLine(Color(0xFFD9E2EC), Offset(x, o.y), Offset(x, o.y + sheet.height), 1f); x += cell }
-            // Рукописная строчка и подсветка маркером.
-            drawRoundRect(Color(0x66FFE15A), o + Offset(cell * 1.5f, cell * 2.3f), Size(sheet.width * 0.55f, cell * 1.2f), CornerRadius(6f))
-            squiggle(o + Offset(cell * 1.8f, cell * 3f), sheet.width * 0.5f, Color(0xFF1F4FD1))
-            squiggle(o + Offset(cell * 1.8f, cell * 5f), sheet.width * 0.36f, Color(0xFF16161A))
-            squiggle(o + Offset(cell * 1.8f, cell * 7f), sheet.width * 0.6f, Color(0xFF1F4FD1))
+            // Рукописная строчка и подсветка маркером (+ аудио-чернила в экспериментальном стиле).
+            if (exp) {
+                drawRoundRect(Color(0x66FFE15A), o + Offset(cell * 1.5f, cell * 1.5f), Size(sheet.width * 0.50f, cell * 1.0f), CornerRadius(6f))
+                drawRoundRect(accent.copy(alpha = 0.18f), o + Offset(cell * 1.4f, cell * 4.4f), Size(sheet.width * 0.62f, cell * 1.1f), CornerRadius(8f))
+                squiggle(o + Offset(cell * 1.8f, cell * 2.0f), sheet.width * 0.46f, Color(0xFF1F4FD1))
+                squiggle(o + Offset(cell * 1.8f, cell * 3.5f), sheet.width * 0.34f, Color(0xFF16161A))
+                squiggle(o + Offset(cell * 1.8f, cell * 5.0f), sheet.width * 0.56f, Color(0xFF1F4FD1))
+            } else {
+                drawRoundRect(Color(0x66FFE15A), o + Offset(cell * 1.5f, cell * 2.3f), Size(sheet.width * 0.55f, cell * 1.2f), CornerRadius(6f))
+                squiggle(o + Offset(cell * 1.8f, cell * 3f), sheet.width * 0.5f, Color(0xFF1F4FD1))
+                squiggle(o + Offset(cell * 1.8f, cell * 5f), sheet.width * 0.36f, Color(0xFF16161A))
+                squiggle(o + Offset(cell * 1.8f, cell * 7f), sheet.width * 0.6f, Color(0xFF1F4FD1))
+            }
             // Панель инструментов в акценте.
-            val bar = Size(sheet.width * 0.5f, 26f)
-            val bo = Offset((size.width - bar.width) / 2, o.y + sheet.height - 40f)
-            drawRoundRect(Color.White.copy(alpha = 0.92f), bo, bar, CornerRadius(13f))
-            drawCircle(accent, 10f, bo + Offset(18f, 13f))
-            for (i in 1..4) drawCircle(Color(0xFF9A99A3), 4f, bo + Offset(18f + i * 30f, 13f))
+            val bar = Size(sheet.width * (if (exp) 0.54f else 0.5f), if (exp) 28f else 26f)
+            val bo = Offset((size.width - bar.width) / 2, o.y + sheet.height - 38f)
+            val barBg = if (exp && isDark) Color(0xEE101521) else Color.White.copy(alpha = 0.94f)
+            val barRadius = CornerRadius(if (exp) 10f else 13f)
+            drawRoundRect(barBg, bo, bar, barRadius)
+            if (exp) {
+                drawRoundRect(
+                    color = if (isDark) Color.White.copy(alpha = 0.22f) else Color(0x220F172A),
+                    topLeft = bo,
+                    size = bar,
+                    cornerRadius = barRadius,
+                    style = Stroke(width = 1.2f),
+                )
+            }
+            if (exp) {
+                val stepX = (bar.width - 40f) / 4f
+                drawCircle(accent, 8.5f, bo + Offset(20f, bar.height / 2f))
+                for (i in 1..4) {
+                    drawCircle(
+                        if (isDark) Color(0xFF8E9BB5) else Color(0xFF7B879E),
+                        4f,
+                        bo + Offset(20f + i * stepX, bar.height / 2f),
+                    )
+                }
+            } else {
+                drawCircle(accent, 10f, bo + Offset(18f, 13f))
+                for (i in 1..4) drawCircle(Color(0xFF9A99A3), 4f, bo + Offset(18f + i * 30f, 13f))
+            }
+            if (exp) {
+                // Мини-пилюля аудио-чернил в правом верхнем углу превью
+                val pillW = 48f
+                val pillH = 18f
+                val po = Offset(o.x + sheet.width - pillW - 10f, o.y + 10f)
+                drawRoundRect(Color(0xE60D1321), po, Size(pillW, pillH), CornerRadius(9f))
+                drawCircle(Color(0xFFE5484D), 3.5f, po + Offset(9f, pillH / 2f))
+                for (i in 0..3) {
+                    val bh = if (i % 2 == 0) 8f else 5f
+                    drawLine(Color.White, po + Offset(18f + i * 5f, pillH / 2f - bh / 2f), po + Offset(18f + i * 5f, pillH / 2f + bh / 2f), 2f, StrokeCap.Round)
+                }
+            }
         }
         Text(
             "Лист тетради всегда белый, как бумага, — в любой теме. Меняется всё вокруг.",

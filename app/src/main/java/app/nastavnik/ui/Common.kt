@@ -78,25 +78,42 @@ fun Modifier.softCard(shape: Shape = RoundedCornerShape(24.dp), elevation: Dp = 
         .then(if (color != null) Modifier.background(color) else Modifier)
 
 /**
- * Карточка: в стандартном стиле — ровная белая поверхность; в экспериментальном — чёткая студийная
- * поверхность с тонким контуром и деликатной мягкой глубиной.
+ * Карточка: в стандартном стиле — ровная белая поверхность; в экспериментальном («Spatial Atelier») —
+ * студийная поверхность с направленной верхней specular-кромкой, тонким бликом и калиброванной глубиной.
  */
 @Suppress("UNUSED_PARAMETER")
 fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), elevation: Dp = 10.dp, strong: Boolean = false): Modifier {
     val exp = Brand.experimental
-    val actualShape = if (exp && shape is RoundedCornerShape && shape != CircleShape) RoundedCornerShape(18.dp) else shape
+    val actualShape = if (exp && (shape == RoundedCornerShape(24.dp) || shape == RoundedCornerShape(28.dp) || shape == RoundedCornerShape(26.dp))) {
+        RoundedCornerShape(18.dp)
+    } else {
+        shape
+    }
     return if (exp) {
-        val borderColor = if (Brand.dark) Color.White.copy(alpha = 0.09f) else Brand.Line
+        val topRim = if (Brand.dark) Color.White.copy(alpha = if (strong) 0.22f else 0.16f) else Color.White.copy(alpha = 0.96f)
+        val bottomRim = if (Brand.dark) Color.White.copy(alpha = 0.04f) else Color(0x1E0F172A)
+        val surfaceBrush = if (Brand.dark) {
+            Brush.verticalGradient(
+                0f to lerp(Brand.Glass, Color.White, if (strong) 0.055f else 0.032f),
+                0.32f to Brand.Glass,
+                1f to lerp(Brand.Glass, Color.Black, 0.08f),
+            )
+        } else {
+            Brush.verticalGradient(
+                0f to Brand.Glass,
+                1f to lerp(Brand.Glass, Brand.Paper, if (strong) 0.14f else 0.24f),
+            )
+        }
         this
             .shadow(
-                elevation = if (Brand.dark) 0.dp else if (strong) 4.dp else 2.dp,
+                elevation = if (Brand.dark) 0.dp else if (strong) 6.dp else 3.dp,
                 shape = actualShape,
-                ambientColor = Brand.Ink.copy(alpha = 0.08f),
-                spotColor = Brand.Accent.copy(alpha = 0.06f),
+                ambientColor = Color(0x140D1321),
+                spotColor = Brand.Accent.copy(alpha = 0.10f),
             )
             .clip(actualShape)
-            .background(Brand.Glass)
-            .border(0.8.dp, borderColor, actualShape)
+            .background(surfaceBrush)
+            .border(0.85.dp, Brush.verticalGradient(listOf(topRim, bottomRim)), actualShape)
     } else {
         this
             .clip(shape)
@@ -106,7 +123,8 @@ fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), elevation: Dp = 10.
 
 /**
  * Фон всех экранов под стеклом — по настройке «Фон»: мягкие пятна, «живые» (медленно плывут),
- * градиент или ровный цвет темы. В экспериментальном стиле добавляет тонкое верхнее атмосферное свечение акцента.
+ * градиент или ровный цвет темы. В экспериментальном стиле «Spatial Atelier» рисует тонкую
+ * чертёжную сетку точек (26 dp) и двойное асимметричное свечение авроры.
  */
 fun Modifier.paperBackdrop(): Modifier = drawBehind {
     drawRect(Brand.Paper)
@@ -114,13 +132,47 @@ fun Modifier.paperBackdrop(): Modifier = drawBehind {
     val h = size.height
     val m = maxOf(w, h)
     if (Brand.experimental && Brand.backdrop == Backdrop.PLAIN) {
-        val glowAlpha = if (Brand.dark) 0.11f else 0.065f
-        drawRect(
-            Brush.verticalGradient(
-                0.0f to Brand.Accent.copy(alpha = glowAlpha),
-                0.38f to Color.Transparent,
+        val primaryAlpha = if (Brand.dark) 0.16f else 0.085f
+        val secondaryAlpha = if (Brand.dark) 0.10f else 0.055f
+        val r1 = (m * 0.62f).coerceAtLeast(1f)
+        val c1 = Offset(w * 0.86f, h * 0.06f)
+        drawCircle(
+            Brush.radialGradient(
+                0.0f to Brand.Accent.copy(alpha = primaryAlpha),
+                0.55f to Brand.Accent.copy(alpha = primaryAlpha * 0.28f),
+                1.0f to Color.Transparent,
+                center = c1,
+                radius = r1,
             ),
+            radius = r1,
+            center = c1,
         )
+        val r2 = (m * 0.54f).coerceAtLeast(1f)
+        val c2 = Offset(w * 0.08f, h * 0.88f)
+        val coolTint = lerp(Brand.Accent, Color(0xFF38BDF8), 0.45f)
+        drawCircle(
+            Brush.radialGradient(
+                0.0f to coolTint.copy(alpha = secondaryAlpha),
+                1.0f to Color.Transparent,
+                center = c2,
+                radius = r2,
+            ),
+            radius = r2,
+            center = c2,
+        )
+        // Архитектурная чертёжная сетка точек с шагом 26 dp
+        val pitch = 26.dp.toPx().coerceAtLeast(12f)
+        val dotColor = if (Brand.dark) Color.White.copy(alpha = 0.055f) else Color(0xFF0F172A).copy(alpha = 0.065f)
+        val dotR = 1.dp.toPx()
+        var gy = pitch * 0.5f
+        while (gy < h) {
+            var gx = pitch * 0.5f
+            while (gx < w) {
+                drawCircle(dotColor, radius = dotR, center = Offset(gx, gy))
+                gx += pitch
+            }
+            gy += pitch
+        }
     }
     when (Brand.backdrop) {
         Backdrop.PLAIN -> Unit
@@ -291,9 +343,14 @@ fun SectionLabel(text: String) {
         Row(
             modifier = Modifier.padding(start = 4.dp, top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(Modifier.size(width = 3.dp, height = 10.dp).clip(CircleShape).background(Brand.Accent))
+            Box(
+                Modifier
+                    .size(width = 3.dp, height = 12.dp)
+                    .clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(Brand.Accent, Brand.Accent.copy(alpha = 0.45f)))),
+            )
             Text(
                 text.uppercase(),
                 style = MaterialTheme.typography.labelSmall,
@@ -349,14 +406,16 @@ fun InkButton(
             .pressable(source)
             .heightIn(min = if (exp) 48.dp else 50.dp)
             .shadow(
-                if (enabled) (if (exp) 4.dp else 8.dp) else 0.dp,
+                if (enabled) (if (exp) 6.dp else 8.dp) else 0.dp,
                 shape,
                 ambientColor = bg.copy(alpha = 0.28f),
-                spotColor = bg.copy(alpha = 0.36f),
+                spotColor = bg.copy(alpha = 0.40f),
             )
             .clip(shape)
             .then(
-                if (exp) Modifier.background(bg)
+                if (exp) Modifier
+                    .background(Brush.verticalGradient(listOf(lerp(bg, Color.White, 0.16f), bg)))
+                    .border(0.85.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.34f), Color.Transparent)), shape)
                 else Modifier.background(Brush.verticalGradient(listOf(lerp(bg, Color.White, 0.12f), bg)))
             )
             .clickable(interactionSource = source, indication = ripple(), enabled = enabled, onClick = onClick)
@@ -575,14 +634,22 @@ fun ChipButton(text: String, selected: Boolean = false, enabled: Boolean = true,
     )
     val scale by animateFloatAsState(if (selected) 1.04f else 1f, spring(dampingRatio = 0.65f, stiffness = 600f), label = "chipScale")
     val source = remember { MutableInteractionSource() }
+    val exp = Brand.experimental
+    val chipShape = if (exp) RoundedCornerShape(12.dp) else CircleShape
     Box(
         Modifier
             .pressable(source)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .heightIn(min = 40.dp)
-            .clip(CircleShape)
+            .clip(chipShape)
             .background(bg)
-            .border(0.6.dp, Brand.Line, CircleShape)
+            .then(
+                if (exp && selected) Modifier.border(
+                    0.85.dp,
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent)),
+                    chipShape,
+                ) else Modifier.border(0.6.dp, Brand.Line, chipShape),
+            )
             .clickable(interactionSource = source, indication = ripple(), enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,

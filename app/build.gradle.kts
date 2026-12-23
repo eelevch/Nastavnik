@@ -18,9 +18,9 @@ android {
         targetSdk = 36
         // Номер сборки GitHub Actions: каждая новая сборка «новее» предыдущей — по нему приложение
         // находит обновление в GitHub Releases и ставит его поверх.
-        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 20300
-        versionCode = maxOf(build, 20300)
-        versionName = "2.3.0"
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 20400
+        versionCode = maxOf(build, 20400)
+        versionName = "2.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testProguardFiles("proguard-rules.pro")
         buildConfigField("boolean", "STUDENT", "false")
@@ -168,6 +168,7 @@ dependencies {
     implementation(libs.androidx.security.crypto)
     implementation(libs.okhttp)
     implementation(libs.androidx.webkit)
+    implementation(libs.androidx.input.motionprediction)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 

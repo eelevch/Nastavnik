@@ -75,7 +75,10 @@ class AppSyncSource(private val app: NastavnikApp) : SyncSource {
             val dir = store.dir(m.id)
             val entries = dir.listFiles() ?: continue
             // Файлы тетради читаем строго: если что-то не прочиталось, лучше не синхронизировать, чем «удалить» на других.
-            val files = entries.filter { it.isFile && (it.name.endsWith(".ink") || it.name.startsWith("bg_")) }
+            val files = entries.filter {
+                it.isFile && (it.name.endsWith(".ink") || it.name.startsWith("bg_") ||
+                    (it.name.startsWith("audio_") && it.name.endsWith(".m4a")))
+            }
                 .filter { !it.name.endsWith(".tmp") }
                 .associateBy { it.name }
             out += LocalItem("book", m.id.toString(), json.encodeToJsonElement(NotebookMeta.serializer(), m.copy(conversationId = 0)), files)
@@ -142,8 +145,11 @@ class AppSyncSource(private val app: NastavnikApp) : SyncSource {
                     val target = File(dir, name)
                     if (f.canonicalPath != target.canonicalPath) f.copyTo(target, overwrite = true)
                 }
-                // Страницы и подложки, которых в новой версии нет, — удалены там.
-                dir.listFiles()?.filter { (it.name.endsWith(".ink") || it.name.startsWith("bg_")) && it.name !in files }?.forEach { it.delete() }
+                // Страницы, подложки и аудиодорожки, которых в новой версии нет, — удалены там.
+                dir.listFiles()?.filter {
+                    (it.name.endsWith(".ink") || it.name.startsWith("bg_") ||
+                        (it.name.startsWith("audio_") && it.name.endsWith(".m4a"))) && it.name !in files
+                }?.forEach { it.delete() }
                 val local = store.meta(meta.id)
                 store.saveMeta(meta.copy(conversationId = local?.conversationId ?: 0))
                 store.thumb(meta.id).delete()

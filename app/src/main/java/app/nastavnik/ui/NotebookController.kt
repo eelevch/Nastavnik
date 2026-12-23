@@ -25,6 +25,8 @@ import app.nastavnik.geom.IRect
 import app.nastavnik.ink.CanvasBookmark
 import app.nastavnik.ink.InkPage
 import app.nastavnik.ink.InkView
+import app.nastavnik.ink.LectureAudioController
+import app.nastavnik.ink.LectureAudioTrack
 import app.nastavnik.ink.NotebookMeta
 import app.nastavnik.ink.NotebookPdfExporter
 import app.nastavnik.ink.NotebookStore
@@ -269,6 +271,104 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
 
     val mentor = MentorSession(app, scope, bindToSettings = false) { conv -> rememberConversation(conv) }
 
+    /** Диктофон и плеер «Аудио-чернил» лекции (таймкоды привязаны к штрихам). */
+    val audio = LectureAudioController(app, scope) { audioId, posMs ->
+        ink.setAudioPlaybackPosition(audioId, posMs)
+    }
+    var audioHudOpen by mutableStateOf(false)
+        private set
+    val audioTracks: List<LectureAudioTrack> get() = meta?.audioTracks.orEmpty()
+
+    private fun refreshAudioTapState() {
+        ink.tapToReplayAudio = audioHudOpen || audioTracks.isNotEmpty() || audio.isPlaying
+    }
+
+    fun setAudioHudVisible(open: Boolean) {
+        audioHudOpen = open
+        refreshAudioTapState()
+    }
+
+    fun toggleAudioHud() = setAudioHudVisible(!audioHudOpen)
+
+    fun startLectureRecording(): Boolean {
+        val m = meta ?: return false
+        val trackId = nbs.store.newId()
+        val file = nbs.store.audioFile(notebookId, trackId)
+        val ok = audio.startRecording(trackId, file)
+        if (ok) {
+            audioHudOpen = true
+            refreshAudioTapState()
+            showHint("Запись лекции идёт — пиши, штрихи привяжутся к голосу")
+        } else {
+            audio.errorMessage?.let(::showHint)
+        }
+        return ok
+    }
+
+    fun toggleLecturePause() {
+        if (audio.toggleRecordingPause()) {
+            showHint(if (audio.isRecordingPaused) "Запись на паузе" else "Запись продолжена")
+        }
+    }
+
+    fun stopLectureRecording() {
+        val res = audio.stopRecording()
+        if (res == null) {
+            showHint("Запись слишком короткая и не сохранена")
+            refreshAudioTapState()
+            return
+        }
+        val (trackId, durationMs) = res
+        val m = meta ?: return
+        val nextNum = m.audioTracks.size + 1
+        val track = LectureAudioTrack(
+            id = trackId,
+            title = "Лекция $nextNum",
+            durationMs = durationMs,
+            createdAt = System.currentTimeMillis(),
+            pageId = page?.id ?: 0L,
+        )
+        meta = m.copy(audioTracks = m.audioTracks + track, updatedAt = System.currentTimeMillis())
+        refreshAudioTapState()
+        enqueueSave()
+        showHint("Аудио-чернила сохранены (${LectureAudioController.formatTime(durationMs)})")
+    }
+
+    fun playAudioTrack(trackId: Long, seekMs: Int = 0) {
+        val file = nbs.store.audioFile(notebookId, trackId)
+        if (audio.playTrack(trackId, file, seekMs)) {
+            audioHudOpen = true
+            refreshAudioTapState()
+        } else {
+            audio.errorMessage?.let(::showHint)
+        }
+    }
+
+    fun togglePlayAudioTrack(trackId: Long) {
+        val file = nbs.store.audioFile(notebookId, trackId)
+        audio.togglePlayPause(trackId, file)
+        audio.errorMessage?.let(::showHint)
+        refreshAudioTapState()
+    }
+
+    fun deleteAudioTrack(trackId: Long) {
+        val m = meta ?: return
+        if (audio.playingTrackId == trackId) audio.stopPlayback()
+        meta = m.copy(audioTracks = m.audioTracks.filterNot { it.id == trackId }, updatedAt = System.currentTimeMillis())
+        app.appScope.launch(nbs.disk) { nbs.store.deleteAudioFile(notebookId, trackId) }
+        refreshAudioTapState()
+        enqueueSave()
+        showHint("Аудиодорожка удалена")
+    }
+
+    override fun onAudioStrokeTapped(audioId: Long, offsetMs: Int) {
+        if (audio.isRecording) return
+        val track = audioTracks.firstOrNull { it.id == audioId } ?: return
+        val preRoll = (offsetMs - 1500).coerceAtLeast(0)
+        playAudioTrack(track.id, preRoll)
+        showHint("▶ ${track.title} · ${LectureAudioController.formatTime(preRoll.toLong())}")
+    }
+
     data class MentorChatMessage(
         val id: Long = System.currentTimeMillis(),
         val isUser: Boolean,
@@ -320,6 +420,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     init {
+        ink.audioTimestampProvider = { audio.currentRecordingStamp() }
         scope.launch {
             mentor.state.collect { ui ->
                 val ans = ui.answer ?: return@collect
@@ -378,6 +479,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         }
         meta = m
         pages = ps
+        refreshAudioTapState()
         val convId = app.getSharedPreferences("notebook_chats", 0).getLong(notebookId.toString(), m.conversationId)
         if (convId > 0) mentor.useConversation(convId)
         answerPageId = 0L
@@ -1093,6 +1195,8 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     fun close(discardUnused: Boolean = false) {
         if (closed) return
         closed = true
+        if (audio.isRecording) stopLectureRecording()
+        audio.release()
         saveJob?.cancel()
         backgroundJob?.cancel()
         autoJob?.cancel()
@@ -1111,7 +1215,8 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         // Пользовательское требование: если в тетради ничего не было сделано — удаляем её, не захламляя список
         val isEmpty = pages.all { it.strokes.isEmpty() && it.texts.isEmpty() && it.background == null }
         if (discardUnused && isEmpty && pages.size == 1 && !importing &&
-            app.references.pinned(notebookId) == null && m.tasks.isEmpty() && chatMessages.isEmpty() && mentor.state.value.conversationId == 0L) {
+            app.references.pinned(notebookId) == null && m.tasks.isEmpty() && m.audioTracks.isEmpty() &&
+            chatMessages.isEmpty() && mentor.state.value.conversationId == 0L) {
             app.appScope.launch(nbs.disk) {
                 runCatching { nbs.store.delete(notebookId) }
             }

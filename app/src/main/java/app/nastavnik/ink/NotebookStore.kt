@@ -6,6 +6,16 @@ import java.io.File
 import java.io.IOException
 import java.io.FileOutputStream
 
+/** Аудиодорожка лекции, привязанная по таймкодам к штрихам конспекта («Аудио-чернила»). */
+@Serializable
+data class LectureAudioTrack(
+    val id: Long,
+    val title: String,
+    val durationMs: Long,
+    val createdAt: Long,
+    val pageId: Long = 0L,
+)
+
 /** Описание тетради: название, порядок страниц, разговор с наставником по ней. */
 @Serializable
 data class NotebookMeta(
@@ -23,6 +33,8 @@ data class NotebookMeta(
     val subject: String = "",
     /** Последняя страница, на которой были изменения или переключение. */
     val lastEditedPageId: Long = 0,
+    /** Записанные аудиодорожки лекций для режима «Аудио-чернила». */
+    val audioTracks: List<LectureAudioTrack> = emptyList(),
 )
 
 /**
@@ -141,6 +153,13 @@ class NotebookStore(private val root: File) {
 
     fun thumb(notebookId: Long): File = File(dir(notebookId), THUMB)
 
+    /** Файл аудиодорожки лекции в папке тетради (`audio_<audioId>.m4a`). */
+    fun audioFile(notebookId: Long, audioId: Long): File = File(dir(notebookId), audioFileName(audioId))
+
+    fun deleteAudioFile(notebookId: Long, audioId: Long) {
+        runCatching { audioFile(notebookId, audioId).delete() }
+    }
+
     fun saveChat(notebookId: Long, jsonStr: String) = replace(File(dir(notebookId), CHAT)) {
         it.write(jsonStr.toByteArray())
     }
@@ -160,5 +179,6 @@ class NotebookStore(private val root: File) {
         private const val THUMB = "thumb.jpg"
         fun pageFile(id: Long) = "page_$id.ink"
         fun backgroundName(pageId: Long) = "bg_$pageId.jpg"
+        fun audioFileName(audioId: Long) = "audio_$audioId.m4a"
     }
 }

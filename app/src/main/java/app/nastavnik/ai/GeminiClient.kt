@@ -18,7 +18,6 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
 /**
@@ -136,7 +135,7 @@ class GeminiClient(
             .url(url)
             .header("x-goog-api-key", apiKey)
             .header("content-type", "application/json")
-            .post(buildBody(request).toString().toRequestBody(HttpCalls.JSON_MEDIA))
+            .post(streamingBody(request))
             .build()
     } catch (_: IllegalArgumentException) {
         throw AiErrors.badRequest("Некорректное название модели или символы в ключе Gemini.")
@@ -183,6 +182,52 @@ class GeminiClient(
                     if (request.fast) {
                         val m = request.modelId.lowercase()
                         putJsonObject("thinkingConfig") { put("thinkingBudget", if (m.contains("pro")) 128 else 0) }
+                    }
+                }
+            }
+        }
+
+        /** Потоковое тело generateContent без полной буферизации Base64 и JSON в RAM. */
+        fun streamingBody(request: ChatRequest): StreamingJsonRequestBody {
+            val turns = Turns.normalize(request.turns)
+            return StreamingJsonRequestBody { w ->
+                w.obj {
+                    if (request.system.isNotBlank()) {
+                        fieldObj("systemInstruction") {
+                            fieldArr("parts") {
+                                obj { field("text", request.system) }
+                            }
+                        }
+                    }
+                    fieldArr("contents") {
+                        turns.forEachIndexed { i, t ->
+                            obj {
+                                field("role", if (t.role == Role.USER) "user" else "model")
+                                fieldArr("parts") {
+                                    if (i == turns.lastIndex) {
+                                        request.images.forEach { img ->
+                                            obj {
+                                                fieldObj("inlineData") {
+                                                    field("mimeType", img.mediaType)
+                                                    fieldBase64("data", img.bytes)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    obj { field("text", t.text) }
+                                }
+                            }
+                        }
+                    }
+                    fieldObj("generationConfig") {
+                        field("maxOutputTokens", request.maxTokens)
+                        if (request.jsonOutput) field("responseMimeType", "application/json")
+                        if (request.fast) {
+                            val m = request.modelId.lowercase()
+                            fieldObj("thinkingConfig") {
+                                field("thinkingBudget", if (m.contains("pro")) 128 else 0)
+                            }
+                        }
                     }
                 }
             }

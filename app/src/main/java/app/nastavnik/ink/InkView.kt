@@ -25,6 +25,7 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.OverScroller
+import androidx.input.motionprediction.MotionEventPredictor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -79,6 +80,9 @@ class InkView(context: Context) : View(context) {
 
         /** Перо задержали — временно включился ластик (или выключился, когда перо подняли). */
         fun onTemporaryEraser(active: Boolean) {}
+
+        /** Коснулись штриха с привязанным таймкодом лекции («Аудио-чернила»). */
+        fun onAudioStrokeTapped(audioId: Long, offsetMs: Int) {}
     }
 
     var listener: Listener? = null
@@ -130,6 +134,49 @@ class InkView(context: Context) : View(context) {
     /** Перо, задержанное на месте, включает ластик. */
     var holdToErase: Boolean = true
 
+    /** Провайдер активного таймкода записи лекции `(audioId, offsetMs)` для «Аудио-чернил». */
+    var audioTimestampProvider: (() -> Pair<Long, Int>?)? = null
+
+    /** Режим воспроизведения по касанию штриха с аудио-таймкодом. */
+    var tapToReplayAudio: Boolean = false
+
+    private var pendingAudioId = 0L
+    private var pendingAudioOffsetMs = -1
+    private var activeAudioId = 0L
+    private var activeAudioPosMs = -1
+    private var tappedAudioStroke: Stroke? = null
+    private var tappedAudioPulse = 0f
+    private var tappedAudioAnim: ValueAnimator? = null
+
+    /** Подсвечивать штрихи, написанные в текущий момент воспроизведения аудиодорожки. */
+    fun setAudioPlaybackPosition(audioId: Long, positionMs: Int) {
+        if (activeAudioId == audioId && activeAudioPosMs == positionMs) return
+        activeAudioId = audioId
+        activeAudioPosMs = positionMs
+        invalidate()
+    }
+
+    private fun pulseAudioStroke(stroke: Stroke) {
+        tappedAudioStroke = stroke
+        tappedAudioAnim?.cancel()
+        tappedAudioAnim = ValueAnimator.ofFloat(1f, 0f).apply {
+            duration = 550L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                tappedAudioPulse = it.animatedValue as Float
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    tappedAudioStroke = null
+                    tappedAudioPulse = 0f
+                    invalidate()
+                }
+            })
+            start()
+        }
+    }
+
     /** Тёмная тема — только тёмный «стол» вокруг листа. Сам лист всегда белый, чернила — как есть. */
     var dark: Boolean = false
         private set
@@ -178,6 +225,9 @@ class InkView(context: Context) : View(context) {
         removeCallbacks(snapShape)
         removeCallbacks(postResizeRefresh)
         morphAnim?.cancel()
+        tappedAudioAnim?.cancel()
+        tappedAudioStroke = null
+        tappedAudioPulse = 0f
         shapePreview = emptyList()
         morph = null
         snapped = null
@@ -199,6 +249,7 @@ class InkView(context: Context) : View(context) {
         frontValid = false
         inFlightStrokes.clear()
         renderGen.incrementAndGet()
+        infiniteTileCache.invalidateAll(p)
         if (width > 0) fitWidth()
         invalidate()
         notifyUndo()
@@ -662,7 +713,7 @@ class InkView(context: Context) : View(context) {
     private var resizingUntil = 0L
     private val postResizeRefresh = Runnable {
         if (!detached && SystemClock.uptimeMillis() >= resizingUntil) {
-            page?.let { if (!renderInFlight && needsViewportRefresh(it)) scheduleAsyncRender(it) }
+            page?.let { if (!it.infinite && !renderInFlight && needsViewportRefresh(it)) scheduleAsyncRender(it) }
             invalidate()
         }
     }
@@ -814,6 +865,17 @@ class InkView(context: Context) : View(context) {
     private val tmpRenderRect = RectF()
     private val isWeakDevice: Boolean by lazy { app.nastavnik.data.DeviceProfile.isWeakDevice(context) }
     private val isEmulator: Boolean = app.nastavnik.data.DeviceProfile.isEmulator()
+    private val motionPredictor: MotionEventPredictor? =
+        runCatching { MotionEventPredictor.newInstance(this) }.getOrNull()
+    private val infiniteTileCache: InfiniteTileCache by lazy {
+        InfiniteTileCache(
+            isWeakDevice = isWeakDevice,
+            isEmulator = isEmulator,
+            postOnAnimation = { postOnAnimation(it) },
+            postUi = { post(it) },
+            onTileReady = { invalidate() },
+        )
+    }
 
     init {
         if (isEmulator) {
@@ -829,7 +891,8 @@ class InkView(context: Context) : View(context) {
         frontValid = false
         inFlightStrokes.clear()
         val p = page
-        if (p != null && width > 0 && height > 0 && !detached) {
+        infiniteTileCache.invalidateAll(p)
+        if (p != null && !p.infinite && width > 0 && height > 0 && !detached) {
             scheduleAsyncRender(p)
         }
         invalidate()
@@ -1160,11 +1223,16 @@ class InkView(context: Context) : View(context) {
         c.save()
         c.concat(pageMatrix)
         val k = scale
-        if (!p.infinite) {
-            shadow.color = if (dark) 0x40000000 else 0x1416161A
-            c.drawRect(-2f / k, 2f / k, PAGE_W + 2f / k, p.height + 5f / k, shadow)
-            c.drawRect(0f, 0f, PAGE_W, p.height, fallbackPaperPaint)
+        if (p.infinite) {
+            visiblePageRect(p, tmpVisibleRect)
+            infiniteTileCache.draw(c, p, drawer, tmpVisibleRect, k, selExclude)
+            c.restore()
+            return
         }
+
+        shadow.color = if (dark) 0x40000000 else 0x1416161A
+        c.drawRect(-2f / k, 2f / k, PAGE_W + 2f / k, p.height + 5f / k, shadow)
+        c.drawRect(0f, 0f, PAGE_W, p.height, fallbackPaperPaint)
 
         if ((frontBmp == null || frontBmp!!.isRecycled || frontPage !== p) && width > 0 && height > 0) {
             val (bw, bh, targetScale) = computeTargetCache(p, tmpTargetRect)
@@ -1178,11 +1246,11 @@ class InkView(context: Context) : View(context) {
                 strokes = p.strokes,
                 texts = p.texts,
                 exclude = selExclude,
-                bg = if (p.infinite) null else bgBitmap,
+                bg = bgBitmap,
                 rect = tmpTargetRect,
                 bw = bw,
                 bh = bh,
-                infinite = p.infinite,
+                infinite = false,
             )
             if (initBmp != null) {
                 val oldFront = frontBmp
@@ -1209,11 +1277,9 @@ class InkView(context: Context) : View(context) {
             c.drawBitmap(bmp, frontSrc, frontRect, cachePaint)
         }
 
-        if (!p.infinite) {
-            edge.strokeWidth = 1f / k
-            edge.color = if (dark) 0x26FFFFFF else 0x1F16161A
-            c.drawRect(0f, 0f, PAGE_W, p.height, edge)
-        }
+        edge.strokeWidth = 1f / k
+        edge.color = if (dark) 0x26FFFFFF else 0x1F16161A
+        c.drawRect(0f, 0f, PAGE_W, p.height, edge)
         c.restore()
 
         if (!renderInFlight && needsViewportRefresh(p)) {
@@ -1224,6 +1290,10 @@ class InkView(context: Context) : View(context) {
     /** Дорисовать один готовый штрих прямо в активный буфер без перерисовки всей страницы. */
     private fun drawIntoCache(s: Stroke) {
         val p = page
+        if (p != null && p.infinite) {
+            infiniteTileCache.drawStrokeIntoCachedTiles(p, s, drawer)
+            return
+        }
         val bmp = frontBmp
         val fc = frontCanvas
         if (p != null && bmp != null && !bmp.isRecycled && fc != null && frontPage === p && frontW > 0 && frontH > 0) {
@@ -1281,6 +1351,7 @@ class InkView(context: Context) : View(context) {
         canvas.concat(pageMatrix)
         val k = scale
         drawDying(canvas)
+        drawAudioHighlights(canvas, p, k)
         drawSelection(canvas, k)
         current?.let { l ->
             if (l.tool == Tool.HIGHLIGHTER) {
@@ -1291,6 +1362,13 @@ class InkView(context: Context) : View(context) {
                     canvas, l.color, l.dotX, l.dotY, l.dotR, !l.hasMoved,
                     l.frozenBuckets, l.frozenSizes, l.tailBuckets, l.tailSizes, l.quantum,
                 )
+            }
+            if (l.hasPredicted && l.hasMoved && l.rawSize >= 3) {
+                val lx = l.rawPts[l.rawSize - 3]
+                val ly = l.rawPts[l.rawSize - 2]
+                if (l.predX.isFinite() && l.predY.isFinite() && hypot(l.predX - lx, l.predY - ly) < 120f) {
+                    drawer.drawPredictedSegment(canvas, l.tool, l.color, l.predW, lx, ly, l.predX, l.predY)
+                }
             }
         }
         morph?.let { drawer.drawStroke(canvas, it) }
@@ -1311,6 +1389,27 @@ class InkView(context: Context) : View(context) {
 
     /** Для тестов: включён ли сейчас временный ластик. */
     val temporaryEraser: Boolean get() = tempEraser
+
+    private fun drawAudioHighlights(c: Canvas, p: InkPage, k: Float) {
+        val aid = activeAudioId
+        val pos = activeAudioPosMs
+        if (aid != 0L && pos >= 0) {
+            for (s in p.strokes) {
+                if (s.audioId != aid || s.audioOffsetMs < 0) continue
+                val delta = pos - s.audioOffsetMs
+                if (delta in 0..AUDIO_GLOW_WINDOW_MS) {
+                    val fade = (1f - delta.toFloat() / AUDIO_GLOW_WINDOW_MS).coerceIn(0f, 1f)
+                    val glowCol = Color.argb((fade * 145f).toInt().coerceIn(16, 160), 36, 118, 255)
+                    drawer.drawGlow(c, s, glowCol, (6f + fade * 5f) / k)
+                }
+            }
+        }
+        val tapped = tappedAudioStroke
+        if (tapped != null && tappedAudioPulse > 0.01f) {
+            val pulseCol = Color.argb((tappedAudioPulse * 185f).toInt().coerceIn(0, 200), 36, 118, 255)
+            drawer.drawGlow(c, tapped, pulseCol, (11f * tappedAudioPulse) / k)
+        }
+    }
 
     private fun drawSelection(c: Canvas, k: Float) {
         if (!hasSelection) return
@@ -1587,6 +1686,22 @@ class InkView(context: Context) : View(context) {
         var dotX = 0f
         var dotY = 0f
         var dotR = 0f
+        // Эфемерный предсказанный наконечник MotionEventPredictor (никогда не попадает в rawPts)
+        var hasPredicted = false
+        var predX = 0f
+        var predY = 0f
+        var predW = 0f
+
+        fun setPredicted(x: Float, y: Float, p: Float) {
+            predX = x
+            predY = y
+            predW = if (tool == Tool.HIGHLIGHTER) width else StrokeGeometry.widthAt(width, p, tool)
+            hasPredicted = true
+        }
+
+        fun clearPredicted() {
+            hasPredicted = false
+        }
 
         private val tiny = width * 0.02f
         private var frozenInit = false
@@ -1923,14 +2038,42 @@ class InkView(context: Context) : View(context) {
         }
     }
 
+    private fun updatePrediction(l: Live, e: MotionEvent, i: Int, pen: Boolean) {
+        val predictor = motionPredictor ?: return
+        val predicted = runCatching { predictor.predict() }.getOrNull()
+        if (predicted == null) {
+            l.clearPredicted()
+            return
+        }
+        try {
+            val pi = predicted.findPointerIndex(activePointer).takeIf { it in 0 until predicted.pointerCount }
+                ?: if (i in 0 until predicted.pointerCount) i else -1
+            if (pi >= 0) {
+                val q = toPage(predicted.getX(pi), predicted.getY(pi))
+                l.setPredicted(q[0], q[1], if (pen) predicted.getPressure(pi) else FINGER_PRESSURE)
+            } else {
+                l.clearPredicted()
+            }
+        } finally {
+            predicted.recycle()
+        }
+    }
+
     /** Начать действие пером в точке (x, y) экрана. */
     private fun startPen(e: MotionEvent, i: Int, pen: Boolean) {
         mode = penMode(e, i, pen)
+        if (mode == Mode.DRAW || mode == Mode.ERASE) {
+            requestUnbufferedDispatch(e)
+        }
         touchX = e.getX(i); touchY = e.getY(i)
         val q = toPage(touchX, touchY)
         startPX = q[0]; startPY = q[1]
         when (mode) {
             Mode.DRAW -> {
+                runCatching { motionPredictor?.record(e) }
+                val stamp = audioTimestampProvider?.invoke()
+                pendingAudioId = stamp?.first ?: 0L
+                pendingAudioOffsetMs = stamp?.second ?: -1
                 listener?.onWritingStarted()
                 snapped = null
                 morph = null
@@ -1967,6 +2110,9 @@ class InkView(context: Context) : View(context) {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             }
             Mode.SHAPE -> {
+                val stamp = audioTimestampProvider?.invoke()
+                pendingAudioId = stamp?.first ?: 0L
+                pendingAudioOffsetMs = stamp?.second ?: -1
                 listener?.onWritingStarted()
                 shapePreview = emptyList()
             }
@@ -1988,7 +2134,9 @@ class InkView(context: Context) : View(context) {
             Mode.DRAW -> {
                 if (snapped != null) return // фигура уже выровнена — ждём, когда поднимут перо
                 val l = current ?: return
+                runCatching { motionPredictor?.record(e) }
                 addPoints(l, e, i, pen)
+                updatePrediction(l, e, i, pen)
                 // Сдвинул перо от места касания — это письмо, а не «подержать для ластика».
                 if (!holdCancelled && hypot(x - penDownX, y - penDownY) > HOLD_SLOP * density) {
                     holdCancelled = true
@@ -2050,9 +2198,14 @@ class InkView(context: Context) : View(context) {
                     snapped = null
                     morph = null
                     current = null
-                    addStroke(p, s)
+                    val stamped = if (pendingAudioId != 0L && pendingAudioOffsetMs >= 0) s.withAudio(pendingAudioId, pendingAudioOffsetMs) else s
+                    pendingAudioId = 0L; pendingAudioOffsetMs = -1
+                    addStroke(p, stamped)
                 } else {
-                    current?.let { addPoints(it, e, i, pen) }
+                    current?.let {
+                        it.clearPredicted()
+                        addPoints(it, e, i, pen)
+                    }
                     commitStroke(p)
                 }
             }
@@ -2104,12 +2257,19 @@ class InkView(context: Context) : View(context) {
             Mode.RESIZE -> commitResize()
             Mode.SHAPE -> {
                 shapePreview = emptyList()
+                val aid = pendingAudioId
+                val aOff = pendingAudioOffsetMs
+                pendingAudioId = 0L; pendingAudioOffsetMs = -1
                 if (hypot(touchX - e.getX(i), touchY - e.getY(i)) > 4 * density) {
                     val q = toPage(e.getX(i), e.getY(i))
                     val rawShapes = Shapes.build(shapeKind, startPX, startPY, q[0], q[1], penWidth, color)
                     if (rawShapes.isNotEmpty()) {
                         val gid = if (rawShapes.size > 1) freshGroupId() else 0L
-                        val grouped = if (gid != 0L) rawShapes.map { it.withGroup(gid) } else rawShapes
+                        val grouped = rawShapes.map { st ->
+                            var res = if (gid != 0L) st.withGroup(gid) else st
+                            if (aid != 0L && aOff >= 0) res = res.withAudio(aid, aOff)
+                            res
+                        }
                         replace(p, p.strokes + grouped, p.texts.toList())
                     }
                 }
@@ -2329,6 +2489,19 @@ class InkView(context: Context) : View(context) {
             clearSelection()
             return
         }
+        val p = page
+        if (p != null && (tapToReplayAudio || activeAudioId != 0L)) {
+            val reach = 24f * density / scale
+            val audioHit = StrokeGeometry.hit(p.strokes, q[0], q[1], reach)
+                .lastOrNull { it.audioId != 0L && it.audioOffsetMs >= 0 }
+            if (audioHit != null) {
+                lastTapAt = 0
+                performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                pulseAudioStroke(audioHit)
+                listener?.onAudioStrokeTapped(audioHit.audioId, audioHit.audioOffsetMs)
+                return
+            }
+        }
         if (now - lastTapAt < DOUBLE_TAP_MS && hypot(e.x - lastTapX, e.y - lastTapY) < 40 * density) {
             lastTapAt = 0
             if (scale > fitScale() * 1.15f) {
@@ -2408,8 +2581,21 @@ class InkView(context: Context) : View(context) {
     private fun commitStroke(p: InkPage) {
         val l = current ?: return
         current = null
+        val aid = pendingAudioId
+        val aOff = pendingAudioOffsetMs
+        pendingAudioId = 0L; pendingAudioOffsetMs = -1
         if (l.rawSize == 0) return
-        addStroke(p, Stroke(l.tool, l.color, l.width, StrokeGeometry.thin(l.toFloatArray(), 0.4f)))
+        addStroke(
+            p,
+            Stroke(
+                tool = l.tool,
+                color = l.color,
+                width = l.width,
+                points = StrokeGeometry.thin(l.toFloatArray(), 0.4f),
+                audioId = aid,
+                audioOffsetMs = aOff,
+            ),
+        )
     }
 
     private fun addStroke(p: InkPage, s: Stroke) {
@@ -2511,6 +2697,7 @@ class InkView(context: Context) : View(context) {
         super.onAttachedToWindow()
         detached = false
         if (renderExecutor.isShutdown) renderExecutor = newRenderExecutor()
+        infiniteTileCache.attach()
         frontValid = false
     }
 
@@ -2521,6 +2708,7 @@ class InkView(context: Context) : View(context) {
         renderPending = false
         renderGen.incrementAndGet()
         renderExecutor.shutdownNow()
+        infiniteTileCache.shutdown()
         cancelTurn()
         frontBmp = null
         frontCanvas = null
@@ -2538,6 +2726,8 @@ class InkView(context: Context) : View(context) {
         marksAnim?.cancel()
         morphAnim?.cancel()
         ringAnim?.cancel()
+        tappedAudioAnim?.cancel()
+        tappedAudioStroke = null
         dyingAnims.toList().forEach { it.cancel() }
         dyingAnims.clear()
         dying.clear()
@@ -2584,5 +2774,6 @@ class InkView(context: Context) : View(context) {
         /** Сколько задержать перо в конце, чтобы фигура выровнялась. */
         const val SNAP_MS = 550L
         const val HIGHLIGHTER_W = 20f
+        private const val AUDIO_GLOW_WINDOW_MS = 2800
     }
 }

@@ -15,7 +15,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
 /**
@@ -134,7 +133,7 @@ class OpenAiClient(
             .header("content-type", "application/json")
             // OpenRouter показывает эти заголовки в статистике; другим сервисам они не мешают.
             .header("x-title", "Nastavnik")
-            .post(buildBody(request, stream).toString().toRequestBody(HttpCalls.JSON_MEDIA))
+            .post(streamingBody(request, stream))
             .build()
     }
 
@@ -196,6 +195,49 @@ class OpenAiClient(
                 if (stream) put("stream", true)
                 // Быстрый ответ у моделей с рассуждениями (GPT-5, o-серия) — низкое усилие.
                 if (request.fast && reasoningModel(request.modelId)) put("reasoning_effort", "low")
+            }
+        }
+
+        /** Потоковое тело Chat Completions без полной буферизации Base64 и JSON в RAM. */
+        fun streamingBody(request: ChatRequest, stream: Boolean): StreamingJsonRequestBody {
+            val turns = Turns.normalize(request.turns)
+            return StreamingJsonRequestBody { w ->
+                w.obj {
+                    field("model", request.modelId.trim())
+                    fieldArr("messages") {
+                        if (request.system.isNotBlank()) {
+                            obj {
+                                field("role", "system")
+                                field("content", request.system)
+                            }
+                        }
+                        turns.forEachIndexed { i, t ->
+                            obj {
+                                field("role", t.role.wire)
+                                if (i == turns.lastIndex && request.images.isNotEmpty()) {
+                                    fieldArr("content") {
+                                        obj {
+                                            field("type", "text")
+                                            field("text", t.text)
+                                        }
+                                        request.images.forEach { img ->
+                                            obj {
+                                                field("type", "image_url")
+                                                fieldObj("image_url") {
+                                                    fieldBase64("url", img.bytes, prefix = "data:${img.mediaType};base64,")
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    field("content", t.text)
+                                }
+                            }
+                        }
+                    }
+                    if (stream) field("stream", true)
+                    if (request.fast && reasoningModel(request.modelId)) field("reasoning_effort", "low")
+                }
             }
         }
 

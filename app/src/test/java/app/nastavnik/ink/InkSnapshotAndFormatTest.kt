@@ -147,4 +147,44 @@ class InkSnapshotAndFormatTest {
         assertTrue(decoded.reverseX)
         assertTrue(decoded.reverseY)
     }
+
+    @Test
+    fun `magic3 round-trips audio-ink timecodes and preserves them across stroke transforms`() {
+        val trackId = 555_001L
+        val s0 = Stroke(Tool.PEN, 0xFF1F4FD1.toInt(), 3.2f, floatArrayOf(10f, 20f, 0.6f, 60f, 80f, 0.6f), audioId = trackId, audioOffsetMs = 12_450)
+        val s1 = Stroke(Tool.PEN, 0xFF16161A.toInt(), 3.0f, floatArrayOf(100f, 20f, 0.5f, 150f, 40f, 0.5f))
+        val s2 = s0.moved(15f, -5f).scaled(1.2f, 1.2f, 0f, 0f).recolored(0xFFD93A3A.toInt()).withGroup(99L)
+        assertEquals(trackId, s2.audioId)
+        assertEquals(12_450, s2.audioOffsetMs)
+
+        val page = InkPage(id = 777L, paper = Paper.GRID, strokes = mutableListOf(s0, s1, s2))
+        val baos = ByteArrayOutputStream()
+        InkFormat.write(page, baos)
+        val parsed = InkFormat.read(ByteArrayInputStream(baos.toByteArray()))
+
+        assertEquals(3, parsed.strokes.size)
+        assertEquals(trackId, parsed.strokes[0].audioId)
+        assertEquals(12_450, parsed.strokes[0].audioOffsetMs)
+        assertEquals(0L, parsed.strokes[1].audioId)
+        assertEquals(-1, parsed.strokes[1].audioOffsetMs)
+        assertEquals(trackId, parsed.strokes[2].audioId)
+        assertEquals(12_450, parsed.strokes[2].audioOffsetMs)
+        assertEquals(99L, parsed.strokes[2].groupId)
+
+        // NotebookMeta.audioTracks serialization round-trip
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val meta = NotebookMeta(
+            id = 1L,
+            title = "Матанализ",
+            createdAt = 100L,
+            updatedAt = 200L,
+            pages = listOf(777L),
+            audioTracks = listOf(LectureAudioTrack(trackId, "Лекция 1", 95_000L, 150L, 777L)),
+        )
+        val encodedMeta = json.encodeToString(NotebookMeta.serializer(), meta)
+        val decodedMeta = json.decodeFromString(NotebookMeta.serializer(), encodedMeta)
+        assertEquals(1, decodedMeta.audioTracks.size)
+        assertEquals("Лекция 1", decodedMeta.audioTracks[0].title)
+        assertEquals(95_000L, decodedMeta.audioTracks[0].durationMs)
+    }
 }

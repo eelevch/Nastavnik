@@ -346,6 +346,21 @@ private fun NotebookCard(
             } else {
                 Icon(painterResource(R.drawable.ic_notebook), contentDescription = null, tint = Brand.Ink.copy(alpha = 0.3f), modifier = Modifier.size(36.dp))
             }
+            if (m.audioTracks.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xD90D1321))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(painterResource(R.drawable.ic_mic), contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                    Text("${m.audioTracks.size}", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                }
+            }
         }
         if (m.subject.isNotBlank()) {
             Text(

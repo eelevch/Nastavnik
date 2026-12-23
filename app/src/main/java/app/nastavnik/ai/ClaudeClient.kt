@@ -10,7 +10,6 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -167,7 +166,7 @@ class ClaudeClient(
     }
 
     private fun newRequest(apiKey: String, req: MessageRequest): Request {
-        val body = RequestBuilder.build(req).toString().toRequestBody(HttpCalls.JSON_MEDIA)
+        val body = RequestBuilder.streamingBody(req)
         val builder = try {
             Request.Builder().url("$base/v1/messages").post(body).apply {
                 RequestBuilder.headers(apiKey, req, authMode).forEach { (k, v) -> header(k, v) }

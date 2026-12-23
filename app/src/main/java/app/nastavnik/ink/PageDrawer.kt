@@ -266,6 +266,20 @@ class PageDrawer {
         }
     }
 
+    /** Быстрая отрисовка предсказанного наконечника ручки (эфемеральный сегмент, не сохраняется). */
+    fun drawPredictedSegment(c: Canvas, tool: Tool, color: Int, width: Float, x0: Float, y0: Float, x1: Float, y1: Float) {
+        if (tool == Tool.HIGHLIGHTER) {
+            markerPaint.color = displayColor(color)
+            markerPaint.alpha = if (dark) MARKER_ALPHA_DARK else MARKER_ALPHA
+            markerPaint.strokeWidth = width
+            c.drawLine(x0, y0, x1, y1, markerPaint)
+        } else {
+            inkPaint.color = displayColor(color)
+            inkPaint.strokeWidth = width
+            c.drawLine(x0, y0, x1, y1, inkPaint)
+        }
+    }
+
     /** Цвет чернил на экране: в тёмной теме тёмные чернила светлеют, цветные — чуть ярче. */
     fun displayColor(c: Int): Int {
         if (!dark) return c
@@ -353,8 +367,14 @@ class PageDrawer {
         }
     }
 
+    /** Заливка фона и бесконечная разлиновка для тайла или мгновенного фолбэка. */
+    internal fun drawInfinitePaperBg(c: Canvas, paper: Paper, left: Float, top: Float, right: Float, bottom: Float) {
+        c.drawRect(left, top, right, bottom, paperPaint)
+        drawInfinitePaper(c, paper, left, top, right, bottom)
+    }
+
     /** Бесконечная разлиновка по видимой области полотна без жёстких границ A4. */
-    private fun drawInfinitePaper(c: Canvas, paper: Paper, left: Float, top: Float, right: Float, bottom: Float) {
+    internal fun drawInfinitePaper(c: Canvas, paper: Paper, left: Float, top: Float, right: Float, bottom: Float) {
         if (paper == Paper.BLANK || top >= bottom || left >= right) return
         val w = right - left
         val h = bottom - top

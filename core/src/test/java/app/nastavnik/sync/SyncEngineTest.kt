@@ -190,4 +190,37 @@ class SyncEngineTest {
         val plainJson = """{"v": 1, "title": "Конспект"}""".toByteArray()
         assertFalse(SyncCrypto.isEncrypted(plainJson))
     }
+
+    @Test fun encryptedBatchSyncUsesV2EnvelopeAndConvergesFast() {
+        SyncCrypto.clearCachesForTest()
+        val cloud = MemoryStore()
+        val passphrase = "BatchSyncPassphrase!240"
+        val tablet = Device("tablet", cloud, pass = passphrase)
+        val phone = Device("phone", cloud, pass = passphrase)
+
+        for (i in 1..25) {
+            tablet.books["book_$i"] = File(tablet.dir, "p$i.ink").apply { writeText("Страница $i · штрихи ${"x".repeat(i * 10)}") }
+        }
+        val sentReport = tablet.sync()
+        assertEquals(25, sentReport.sent)
+
+        val snapBytes = cloud.files["Nastavnik/devices/tablet.json.gz"]!!
+        assertTrue(SyncCrypto.isEncrypted(snapBytes))
+        assertTrue(snapBytes.decodeToString().contains("\"v\":2"))
+
+        // Имитируем холодный старт второго устройства
+        SyncCrypto.clearCachesForTest()
+        val receivedReport = phone.sync()
+        assertEquals(25, receivedReport.received)
+        for (i in 1..25) {
+            assertEquals("Страница $i · штрихи ${"x".repeat(i * 10)}", phone.books["book_$i"]!!.readText())
+        }
+
+        // CloudReader читает v2 без записи
+        SyncCrypto.clearCachesForTest()
+        val writesBefore = cloud.writes
+        val got = runBlocking { CloudReader(cloud, passphrase = { passphrase }).latest(setOf("book/book_1", "book/book_25")) }
+        assertEquals(2, got.size)
+        assertEquals(writesBefore, cloud.writes)
+    }
 }

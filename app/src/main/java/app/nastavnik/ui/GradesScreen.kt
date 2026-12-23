@@ -212,9 +212,18 @@ private fun Summary(s: GradesSnapshot) {
 private fun CourseRow(c: CourseGrades, shape: RoundedCornerShape) {
     var open by remember { mutableStateOf(false) }
     val turn by animateFloatAsState(if (open) 90f else 0f, Motion.enter(260), label = "courseArrow")
+    val exp = Brand.experimental
     Column(
-        Modifier.fillMaxWidth().enter().clip(shape).background(Brand.Glass.copy(alpha = if (Brand.dark) 1f else 0.85f))
-            .clickable { open = !open }.animateContentSize(Motion.enter(320)).padding(horizontal = 18.dp, vertical = 14.dp),
+        Modifier
+            .fillMaxWidth()
+            .enter()
+            .then(
+                if (exp) Modifier.glass(RoundedCornerShape(18.dp), 4.dp)
+                else Modifier.clip(shape).background(Brand.Glass.copy(alpha = if (Brand.dark) 1f else 0.85f)),
+            )
+            .clickable { open = !open }
+            .animateContentSize(Motion.enter(320))
+            .padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {

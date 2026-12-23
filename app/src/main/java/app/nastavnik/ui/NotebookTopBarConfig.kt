@@ -22,6 +22,7 @@ enum class NotebookBarItem(
     EXPORT_PDF("export_pdf", "Экспорт в PDF", "PDF", "Сохранить и отправить конспект как PDF"),
     AUTO_CHECK("auto_check", "Автопроверка", "Авто", "Тихая проверка листа наставником после паузы"),
     CLEAR("clear", "Очистить лист", "Очистить", "Стереть записи с текущей страницы"),
+    AUDIO_INK("audio_ink", "Аудио-чернила", "Аудио", "Диктофон лекции с привязкой к штрихам"),
     CHAT("chat", "Чат наставника", "Чат", "Открыть или скрыть панель чата"),
     ;
 
@@ -34,6 +35,7 @@ enum class NotebookBarItem(
             LOCK,
             UNDO,
             REDO,
+            AUDIO_INK,
             CHAT,
         )
 

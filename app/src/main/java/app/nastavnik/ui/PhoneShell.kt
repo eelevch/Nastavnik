@@ -344,10 +344,33 @@ fun TabRowBar(
                             .offset { androidx.compose.ui.unit.IntOffset(pillX.roundToPx(), 0) }
                             .width(slotW)
                             .fillMaxHeight()
-                            .padding(horizontal = 4.dp, vertical = 5.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Brand.AccentSoft),
-                    )
+                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Brand.Accent.copy(alpha = if (Brand.dark) 0.24f else 0.14f),
+                                            Brand.Accent.copy(alpha = if (Brand.dark) 0.10f else 0.06f),
+                                        ),
+                                    ),
+                                )
+                                .border(0.75.dp, Brand.Accent.copy(alpha = if (Brand.dark) 0.38f else 0.22f), RoundedCornerShape(14.dp)),
+                        )
+                        // Светящаяся студийная полоска активной вкладки снизу
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 2.dp)
+                                .width(22.dp)
+                                .height(2.5.dp)
+                                .clip(CircleShape)
+                                .background(Brand.Accent),
+                        )
+                    }
                 }
             }
             Row(Modifier.fillMaxSize()) {
@@ -481,11 +504,12 @@ private fun QuickChip(
     onClick: () -> Unit,
 ) {
     val src = remember { MutableInteractionSource() }
+    val chipShape = RoundedCornerShape(if (Brand.experimental) 13.dp else 16.dp)
     Row(
         Modifier
             .pressable(src)
-            .clip(RoundedCornerShape(16.dp))
-            .glass(RoundedCornerShape(16.dp), 6.dp)
+            .clip(chipShape)
+            .glass(chipShape, 6.dp)
             .clickable(src, indication = ripple(), onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -610,6 +634,21 @@ private fun PhoneNotebookMiniCard(m: NotebookMeta, onOpen: () -> Unit) {
                     tint = Color(0x4D16161A),
                     modifier = Modifier.size(26.dp),
                 )
+            }
+            if (m.audioTracks.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xD90D1321))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(painterResource(R.drawable.ic_mic), contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                    Text("${m.audioTracks.size}", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                }
             }
             val subj = m.subject.trim()
             if (subj.isNotEmpty()) {

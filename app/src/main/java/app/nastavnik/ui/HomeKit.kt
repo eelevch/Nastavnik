@@ -101,19 +101,26 @@ fun HomeHeader(now: LocalDateTime, status: String, actions: @Composable RowScope
     val dateLine = now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", ru)).replaceFirstChar { it.titlecase(ru) } + " · " + greeting(now.hour) +
         LocalContext.current.app.settings.learnerName().let { if (it.isBlank()) "" else ", $it" }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (exp) 6.dp else 2.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (exp) 8.dp else 2.dp)) {
             if (exp) {
-                Text(
-                    dateLine,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Brand.Accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Brand.AccentSoft)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                )
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Brand.Accent.copy(alpha = if (Brand.dark) 0.16f else 0.10f))
+                        .border(0.75.dp, Brand.Accent.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(Brand.Accent))
+                    Text(
+                        dateLine.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Brand.Accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             } else {
                 Text(
                     dateLine,
@@ -122,7 +129,7 @@ fun HomeHeader(now: LocalDateTime, status: String, actions: @Composable RowScope
             }
             Text(
                 status,
-                style = if (exp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall,
+                style = if (exp) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -184,13 +191,18 @@ private fun DayStrip(day: List<Lesson>, now: LocalDateTime, focus: Lesson?) {
             val end = l.endsAt() ?: start?.plusMinutes(90)
             val past = end != null && !now.isBefore(end)
             val live = start != null && end != null && !now.isBefore(start) && now.isBefore(end)
-            val shape = RoundedCornerShape(16.dp)
+            val exp = Brand.experimental
+            val shape = RoundedCornerShape(if (exp) 14.dp else 16.dp)
             Column(
                 Modifier
                     .width(124.dp)
                     .clip(shape)
-                    .background(if (live) Brand.Accent.copy(alpha = 0.12f) else Brand.Ink.copy(alpha = if (past) 0.02f else 0.04f))
-                    .border(if (live) 1.2.dp else 0.dp, if (live) Brand.Accent else Brand.Line.copy(alpha = 0f), shape)
+                    .background(if (live) Brand.Accent.copy(alpha = if (exp && Brand.dark) 0.18f else 0.12f) else Brand.Ink.copy(alpha = if (past) 0.02f else 0.04f))
+                    .border(
+                        if (live) 1.2.dp else if (exp) 0.6.dp else 0.dp,
+                        if (live) Brand.Accent else if (exp) Brand.Line else Brand.Line.copy(alpha = 0f),
+                        shape,
+                    )
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -217,7 +229,7 @@ fun HomeTile(
     val src = remember { MutableInteractionSource() }
     val exp = Brand.experimental
     val shape = RoundedCornerShape(if (exp) 18.dp else 24.dp)
-    val badgeShape = if (exp) RoundedCornerShape(10.dp) else CircleShape
+    val badgeShape = if (exp) RoundedCornerShape(11.dp) else CircleShape
     Column(
         modifier
             .heightIn(min = 124.dp)
@@ -229,10 +241,14 @@ fun HomeTile(
             .padding(14.dp),
     ) {
         Box(
-            Modifier.size(34.dp).clip(badgeShape).background(if (accent) Brand.Accent else Brand.Accent.copy(alpha = 0.12f)),
+            Modifier
+                .size(36.dp)
+                .clip(badgeShape)
+                .background(if (accent) Brand.Accent else Brand.Accent.copy(alpha = if (exp && Brand.dark) 0.18f else 0.12f))
+                .then(if (exp && !accent) Modifier.border(0.75.dp, Brand.Accent.copy(alpha = 0.25f), badgeShape) else Modifier),
             contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(icon), contentDescription = null, tint = if (accent) Brand.OnAccent else Brand.Accent, modifier = Modifier.size(17.dp)) }
-        Text(big, style = MaterialTheme.typography.headlineSmall, maxLines = 1, modifier = Modifier.padding(top = 10.dp))
+        ) { Icon(painterResource(icon), contentDescription = null, tint = if (accent) Brand.OnAccent else Brand.Accent, modifier = Modifier.size(18.dp)) }
+        Text(big, style = if (exp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall, maxLines = 1, modifier = Modifier.padding(top = 10.dp))
         Text(caption, style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft, maxLines = 2, overflow = TextOverflow.Ellipsis)
         extra()
     }

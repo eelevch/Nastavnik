@@ -213,14 +213,16 @@ class SyncEngine(
         tempDir.listFiles()?.forEach { it.delete() }
 
         // 5. Отправляем недостающие файлы, потом — своё состояние (файлы раньше, чтобы ссылки не повисли).
+        // Создаём одну сессию конвертного шифрования v2 (1× PBKDF2 на весь пакет синхронизации).
+        val uploadPass = passphrase()
+        val cryptoSession = SyncCrypto.newSession(uploadPass)
         val remote = store.list("$ROOT/blobs").toHashSet()
         var sent = 0
         for (r in merged.values) for (sha in r.blobs.values) {
             if (sha in remote) continue
             val f = localFiles[sha] ?: continue
-            val pass = passphrase()
             val raw = f.readBytes()
-            val payload = if (pass.isNotBlank()) SyncCrypto.encrypt(raw, pass) else raw
+            val payload = cryptoSession?.encrypt(raw) ?: raw
             store.write("$ROOT/blobs/$sha", payload)
             remote += sha
             sent++
@@ -228,7 +230,7 @@ class SyncEngine(
         // Удаления помним 90 дней — за это время их увидят все устройства.
         val keep = merged.values.filter { !it.deleted || t - it.at < TOMBSTONE_MS }
         val snapshot = DeviceSnapshot(device, deviceName, deviceType, t, keep.sortedBy { it.key })
-        store.write("$ROOT/devices/$device.json.gz", encode(snapshot))
+        store.write("$ROOT/devices/$device.json.gz", encode(snapshot, cryptoSession))
 
         // 6. Запоминаем, что видели. Хеш — как запись выглядит здесь после применения.
         val after = HashMap<String, SyncState.Known>()
@@ -261,10 +263,11 @@ class SyncEngine(
         return sha
     }
 
-    private fun encode(s: DeviceSnapshot): ByteArray {
+    private fun encode(s: DeviceSnapshot, cryptoSession: SyncCrypto.EncryptionSession? = null): ByteArray {
         val out = ByteArrayOutputStream()
         GZIPOutputStream(out).use { it.write(json.encodeToString(DeviceSnapshot.serializer(), s).toByteArray()) }
         val raw = out.toByteArray()
+        if (cryptoSession != null) return cryptoSession.encrypt(raw)
         val pass = passphrase()
         return if (pass.isNotBlank()) SyncCrypto.encrypt(raw, pass) else raw
     }

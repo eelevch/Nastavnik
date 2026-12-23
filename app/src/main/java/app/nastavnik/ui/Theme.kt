@@ -198,17 +198,17 @@ data class Appearance(
         val raw = if (useDark) Palettes.byId(dark, Palettes.GRAPHITE) else Palettes.byId(light, Palettes.PAPER)
         val base = if (designStyle == UiDesignStyle.EXPERIMENTAL) {
             if (useDark) raw.copy(
-                paper = Color(0xFF0A0D14),
-                glass = Color(0xFF141925),
-                line = Color(0x28E2E8F5),
-                ink = Color(0xFFF1F5FB),
-                inkSoft = Color(0xFF8F9BB3),
+                paper = lerp(Color(0xFF06080D), raw.paper, 0.18f),
+                glass = lerp(Color(0xFF101521), raw.accent, 0.045f),
+                line = Color(0x2EE6EEFF),
+                ink = Color(0xFFF4F7FC),
+                inkSoft = Color(0xFF8E9BB5),
             ) else raw.copy(
-                paper = Color(0xFFF3F5F9),
+                paper = lerp(Color(0xFFF1F4F9), raw.paper, 0.30f),
                 glass = Color(0xFFFFFFFF),
-                line = Color(0x18131B2E),
-                ink = Color(0xFF111726),
-                inkSoft = Color(0xFF5D687E),
+                line = Color(0x1A0F172A),
+                ink = Color(0xFF0D1321),
+                inkSoft = Color(0xFF56637A),
             )
         } else {
             raw
@@ -266,7 +266,11 @@ object Brand {
     val TheorySoft get() = if (dark) Color(0xFF3A2A18) else Color(0xFFFCF0E3)
 
     /** Стол вокруг белого листа тетради. */
-    val Desk get() = if (dark) lerp(current.paper, Color.Black, 0.25f) else lerp(current.paper, current.ink, 0.06f)
+    val Desk get() = if (experimental) {
+        if (dark) Color(0xFF05070B) else Color(0xFFE7ECF3)
+    } else {
+        if (dark) lerp(current.paper, Color.Black, 0.25f) else lerp(current.paper, current.ink, 0.06f)
+    }
 }
 
 val Onest = FontFamily(
@@ -287,10 +291,10 @@ private fun typography(k: Float, experimental: Boolean = false): Typography {
             fontFeatureSettings = if (tnum || experimental) "tnum" else null,
         )
     return Typography(
-        displaySmall = t(34, 40, FontWeight.Bold, if (experimental) -0.9 else -0.6, true),
-        headlineLarge = t(30, 36, FontWeight.Bold, if (experimental) -0.7 else -0.5, true),
-        headlineMedium = t(26, 32, FontWeight.Bold, if (experimental) -0.6 else -0.4, true),
-        headlineSmall = t(22, 28, FontWeight.SemiBold, if (experimental) -0.4 else -0.3, true),
+        displaySmall = t(if (experimental) 36 else 34, if (experimental) 42 else 40, FontWeight.Bold, if (experimental) -1.1 else -0.6, true),
+        headlineLarge = t(if (experimental) 31 else 30, if (experimental) 37 else 36, FontWeight.Bold, if (experimental) -0.85 else -0.5, true),
+        headlineMedium = t(26, 32, FontWeight.Bold, if (experimental) -0.65 else -0.4, true),
+        headlineSmall = t(22, 28, FontWeight.SemiBold, if (experimental) -0.45 else -0.3, true),
         titleLarge = t(20, 26, FontWeight.SemiBold, -0.25),
         titleMedium = t(17, 22, FontWeight.SemiBold, -0.1),
         titleSmall = t(15, 20, FontWeight.SemiBold),
@@ -299,7 +303,7 @@ private fun typography(k: Float, experimental: Boolean = false): Typography {
         bodySmall = t(13, 18, FontWeight.Normal),
         labelLarge = t(15, 20, FontWeight.SemiBold, 0.0, true),
         labelMedium = t(13, 18, FontWeight.Medium, 0.0, true),
-        labelSmall = t(12, 16, FontWeight.SemiBold, if (experimental) 0.55 else 0.4, true),
+        labelSmall = t(if (experimental) 11 else 12, if (experimental) 15 else 16, if (experimental) FontWeight.Bold else FontWeight.SemiBold, if (experimental) 0.75 else 0.4, true),
     )
 }
 

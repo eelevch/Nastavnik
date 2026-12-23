@@ -100,6 +100,70 @@ object RequestBuilder {
         }
     }
 
+    /** Потоковое тело запроса для OkHttp: Base64 картинок кодируется порциями прямо в сокет. */
+    fun streamingBody(req: MessageRequest): StreamingJsonRequestBody {
+        val turns = Turns.normalize(req.turns)
+        return StreamingJsonRequestBody { w ->
+            w.obj {
+                field("model", req.model)
+                field("max_tokens", req.maxTokens)
+                if (req.system.isNotBlank()) {
+                    if (req.promptCache && !req.compat) {
+                        fieldArr("system") {
+                            obj {
+                                field("type", "text")
+                                field("text", req.system)
+                                fieldObj("cache_control") {
+                                    field("type", "ephemeral")
+                                }
+                            }
+                        }
+                    } else {
+                        field("system", req.system)
+                    }
+                }
+                fieldArr("messages") {
+                    turns.forEachIndexed { index, turn ->
+                        val isLast = index == turns.lastIndex
+                        obj {
+                            field("role", turn.role.wire)
+                            if (isLast && req.images.isNotEmpty()) {
+                                fieldArr("content") {
+                                    req.images.forEach { img ->
+                                        obj {
+                                            field("type", "image")
+                                            fieldObj("source") {
+                                                field("type", "base64")
+                                                field("media_type", img.mediaType)
+                                                fieldBase64("data", img.bytes)
+                                            }
+                                        }
+                                    }
+                                    obj {
+                                        field("type", "text")
+                                        field("text", turn.text)
+                                    }
+                                }
+                            } else {
+                                field("content", turn.text)
+                            }
+                        }
+                    }
+                }
+                if (!req.compat && supportsEffort(req.model)) {
+                    fieldObj("output_config") {
+                        field("effort", if (req.fast) "low" else req.effort)
+                    }
+                }
+                thinkingOff(req.model, req.fast, req.compat)?.let { type ->
+                    fieldObj("thinking") { field("type", type) }
+                }
+                if (req.stream) field("stream", true)
+                if (req.useFallbacks) field("fallbacks", "default")
+            }
+        }
+    }
+
     fun headers(apiKey: String, req: MessageRequest, auth: AuthMode = AuthMode.X_API_KEY): Map<String, String> = buildMap {
         if (apiKey.isNotBlank()) {
             if (auth != AuthMode.BEARER) put("x-api-key", apiKey)

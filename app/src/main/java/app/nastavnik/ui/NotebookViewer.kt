@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,17 +20,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.font.FontWeight
+import app.nastavnik.ink.LectureAudioController
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +82,9 @@ fun NotebookViewer(notebookId: Long, onBack: () -> Unit) {
 
     val pdfExporter = rememberNotebookPdfExporter()
     val dock = rememberReferenceDock(notebookId) {}
+    val scope = rememberCoroutineScope()
+    val audio = remember(notebookId) { LectureAudioController(context.app, scope) }
+    DisposableEffect(audio) { onDispose { audio.release() } }
 
     Column(Modifier.fillMaxSize().paperBackdrop()) {
         Row(
@@ -103,6 +115,54 @@ fun NotebookViewer(notebookId: Long, onBack: () -> Unit) {
         if (d == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Brand.Accent) }
             return@Column
+        }
+        val tracks = d.first.audioTracks
+        if (tracks.isNotEmpty()) {
+            var activeTrackId by remember(notebookId, tracks.size) { mutableLongStateOf(tracks.last().id) }
+            val currentTrack = tracks.firstOrNull { it.id == activeTrackId } ?: tracks.last()
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .glass(RoundedCornerShape(18.dp), 8.dp, strong = true)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (tracks.size > 1) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        tracks.forEach { t ->
+                            val sel = t.id == currentTrack.id
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(if (sel) Brand.Accent else Brand.Ink.copy(alpha = 0.06f))
+                                    .clickable {
+                                        activeTrackId = t.id
+                                        audio.playTrack(t.id, nbs.store.audioFile(notebookId, t.id), 0)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    "${t.title} · ${LectureAudioController.formatTime(t.durationMs)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (sel) Brand.OnAccent else Brand.Ink,
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                }
+                TrackPlayerRow(
+                    track = currentTrack,
+                    audio = audio,
+                    onTogglePlay = { audio.togglePlayPause(currentTrack.id, nbs.store.audioFile(notebookId, currentTrack.id)) },
+                    onSeek = { audio.seekTo(it) },
+                    onCycleSpeed = { audio.cycleSpeed() },
+                )
+            }
         }
         ReferenceWorkspace(dock, Modifier.fillMaxSize()) {
             LazyColumn(

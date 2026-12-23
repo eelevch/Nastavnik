@@ -1,6 +1,11 @@
 package app.nastavnik.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -313,6 +318,21 @@ fun NotebookScreen(
     SideEffect { ctl.ink.setTheme(dark, desk) }
 
     val pdfExporter = rememberNotebookPdfExporter()
+    val audioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            ctl.startLectureRecording()
+        } else {
+            ctl.showHint("Нужен доступ к микрофону для «Аудио-чернил»")
+        }
+    }
+    val requestLectureRecord: () -> Unit = {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            ctl.startLectureRecording()
+        } else {
+            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
     val topBarScope = rememberCoroutineScope()
     val buildClean: () -> Unit = {
         topBarScope.launch {
@@ -423,6 +443,15 @@ fun NotebookScreen(
                     )
                     SelectionMenu(ctl, maxWidth, maxHeight)
                     EditorHint(ctl, Modifier.align(Alignment.TopCenter).padding(top = 14.dp))
+                    if (ctl.loaded) {
+                        LectureAudioHud(
+                            ctl = ctl,
+                            onRequestRecord = requestLectureRecord,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 12.dp, end = 12.dp),
+                        )
+                    }
 
                     val busyNow = state.busy || (ctl.debugVisionAnswer?.streaming == true)
                     if (!panel && dockOn && ctl.loaded) {
@@ -793,10 +822,11 @@ private fun NotebookTopBar(
                 }
             }
             NotebookBarItem.PAGES -> {
+                val pagesShape = if (Brand.experimental) RoundedCornerShape(11.dp) else CircleShape
                 Row(
                     Modifier
                         .height(34.dp)
-                        .glass(CircleShape, 4.dp, strong = true)
+                        .glass(pagesShape, 4.dp, strong = true)
                         .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -863,6 +893,15 @@ private fun NotebookTopBar(
             }
             NotebookBarItem.CLEAR -> {
                 BarButton(R.drawable.ic_eraser, "Очистить страницу") { ctl.clearPage() }
+            }
+            NotebookBarItem.AUDIO_INK -> {
+                val activeAudio = ctl.audio.isRecording || ctl.audio.isPlaying || ctl.audioHudOpen
+                BarButton(
+                    icon = R.drawable.ic_mic,
+                    description = if (ctl.audio.isRecording) "Идёт запись аудио-чернил" else "Аудио-чернила лекции",
+                    active = activeAudio,
+                    onClick = { ctl.toggleAudioHud() },
+                )
             }
             NotebookBarItem.CHAT -> {
                 val chatDesc = if (panel) "Скрыть чат" else "Открыть чат"
@@ -987,6 +1026,10 @@ private fun NotebookTopBar(
                         }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MenuItem(
+                        if (ctl.audio.isRecording) "Аудио-чернила (идёт запись)" else "Аудио-чернила лекции",
+                        R.drawable.ic_mic,
+                    ) { moreMenu = false; ctl.toggleAudioHud() }
                     MenuItem("Контрольная на время…", R.drawable.ic_timer) { moreMenu = false; examDialog = true }
                     MenuItem((if (ctl.autoCheck) "✓ " else "") + "Проверять, когда остановлюсь", R.drawable.ic_eye) { moreMenu = false; ctl.toggleAutoCheck() }
                     MenuItem(if (panel) "Скрыть чат наставника" else "Открыть чат наставника", R.drawable.ic_panel) { moreMenu = false; onTogglePanel() }
@@ -1234,6 +1277,7 @@ private fun barItemIcon(item: NotebookBarItem): Int = when (item) {
     NotebookBarItem.EXPORT_PDF -> R.drawable.ic_pdf
     NotebookBarItem.AUTO_CHECK -> R.drawable.ic_eye
     NotebookBarItem.CLEAR -> R.drawable.ic_eraser
+    NotebookBarItem.AUDIO_INK -> R.drawable.ic_mic
     NotebookBarItem.CHAT -> R.drawable.ic_panel
 }
 
@@ -1248,12 +1292,13 @@ private fun MascotBarButton(
     onClick: () -> Unit,
 ) {
     val stops = Brand.mascotColor.resolveStops(Brand.Accent.toArgb())
+    val btnShape = if (Brand.experimental) RoundedCornerShape(11.dp) else CircleShape
     Box(
         Modifier
             .size(34.dp)
             .then(
-                if (active) Modifier.clip(CircleShape).background(Brand.Accent.copy(alpha = 0.22f))
-                else Modifier.glass(CircleShape, 4.dp, strong = true)
+                if (active) Modifier.clip(btnShape).background(Brand.Accent.copy(alpha = 0.22f))
+                else Modifier.glass(btnShape, 4.dp, strong = true)
             )
             .clickable(onClick = onClick)
             .semantics { contentDescription = description },
@@ -1285,10 +1330,18 @@ private fun BarButton(icon: Int, description: String, enabled: Boolean = true, a
         enabled -> Brand.Ink
         else -> Brand.Ink.copy(alpha = 0.3f)
     }
+    val exp = Brand.experimental
+    val btnShape = if (exp) RoundedCornerShape(11.dp) else CircleShape
     Box(
         Modifier
             .size(34.dp)
-            .then(if (active) Modifier.clip(CircleShape).background(Brand.Accent) else Modifier.glass(CircleShape, 4.dp, strong = true))
+            .then(
+                if (active) Modifier
+                    .clip(btnShape)
+                    .background(Brand.Accent)
+                    .then(if (exp) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.28f), btnShape) else Modifier)
+                else Modifier.glass(btnShape, 4.dp, strong = true),
+            )
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
