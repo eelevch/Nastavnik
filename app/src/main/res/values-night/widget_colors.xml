@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Стандартный дизайн «Наставник · Сириус» — Тёмная тема (Graphite) -->
+    <color name="widget_card_bg">#FF191B22</color>
+    <color name="widget_card_rim">#1EFFFFFF</color>
+    <color name="widget_surface_soft">#FF222735</color>
+    <color name="widget_surface_neutral">#FF242731</color>
+    <color name="widget_room_bg">#FF2F3547</color>
+    <color name="widget_divider">#16FFFFFF</color>
+
+    <color name="widget_ink">#FFF4F6FA</color>
+    <color name="widget_ink_soft">#FFA2A9B8</color>
+    <color name="widget_ink_muted">#FF707787</color>
+
+    <!-- Глубокий кобальтовый Сириус для тёмной темы -->
+    <color name="widget_blue_start">#FF2B64EB</color>
+    <color name="widget_blue_end">#FF183FB3</color>
+    <color name="widget_blue_glow">#24FFFFFF</color>
+
+    <color name="widget_accent">#FF7AA8FF</color>
+    <color name="widget_accent_bg">#FF232E47</color>
+    <color name="widget_accent_fg">#FFFFFFFF</color>
+
+    <color name="widget_on_blue_ink">#FFFFFFFF</color>
+    <color name="widget_on_blue_soft">#FFD2E3FF</color>
+    <color name="widget_on_blue_muted">#FFA3C1FA</color>
+    <color name="widget_on_blue_pill">#26FFFFFF</color>
+    <color name="widget_on_blue_track">#33FFFFFF</color>
+
+    <!-- Миниатюры бумаги конспектов в тёмной теме (мягкий графитовый лист без слепящей белизны) -->
+    <color name="widget_paper_bg">#FF242834</color>
+    <color name="widget_paper_rim">#1EFFFFFF</color>
+    <color name="widget_paper_grid">#FF303647</color>
+    <color name="widget_paper_margin">#45F07878</color>
+    <color name="widget_paper_ink">#FFE4E9F5</color>
+    <color name="widget_paper_ink_soft">#66CBD5E8</color>
+    <color name="widget_paper_accent">#FF7AA8FF</color>
+
+    <!-- Семантические цвета пар -->
+    <color name="widget_lesson_lecture">#FF639BFF</color>
+    <color name="widget_lesson_practice">#FF34D399</color>
+    <color name="widget_lesson_seminar">#FFFBBF24</color>
+    <color name="widget_lesson_lab">#FFA78BFA</color>
+</resources>

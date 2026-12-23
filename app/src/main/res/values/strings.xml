@@ -6,5 +6,12 @@
     <string name="shortcut_start">Запустить</string>
     <string name="shortcut_review">Повторение</string>
     <string name="shortcut_progress">Прогресс</string>
-    <string name="widget_description">Расписание, конспекты и экзамен</string>
+    <string name="widget_description">Пары, экзамен, баллы и быстрый доступ</string>
+    <string name="widget_schedule_label">Расписание дня</string>
+    <string name="widget_schedule_description">Текущая и следующая пара, аудитория и прогресс</string>
+    <string name="widget_notebooks_label">Конспекты</string>
+    <string name="widget_notebooks_description">Последние тетради с превью и быстрое создание</string>
+    <string name="widget_compact_label">Следующая пара</string>
+    <string name="widget_compact_description">Компактная плитка ближайшей пары</string>
+    <string name="widget_study_label">Наставник · Сводка</string>
 </resources>

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Виджет «Расписание дня» (только Сириус) -->
+        <receiver
+            android:name="app.nastavnik.study.ScheduleWidget"
+            android:exported="true"
+            android:label="@string/widget_schedule_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="app.nastavnik.widget.REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_schedule" />
+        </receiver>
+
+        <!-- Виджет «Конспекты» (только Сириус) -->
+        <receiver
+            android:name="app.nastavnik.study.NotebooksWidget"
+            android:exported="true"
+            android:label="@string/widget_notebooks_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="app.nastavnik.widget.REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_notebooks" />
+        </receiver>
+
+        <!-- Виджет «Следующая пара» 2×2 (только Сириус) -->
+        <receiver
+            android:name="app.nastavnik.study.CompactLessonWidget"
+            android:exported="true"
+            android:label="@string/widget_compact_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="app.nastavnik.widget.REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_compact_lesson" />
+        </receiver>
+    </application>
+</manifest>

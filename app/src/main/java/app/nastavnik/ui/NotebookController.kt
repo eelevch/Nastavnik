@@ -32,6 +32,7 @@ import app.nastavnik.ink.NotebookPdfExporter
 import app.nastavnik.ink.NotebookStore
 import app.nastavnik.ink.SavedChatCodec
 import app.nastavnik.ink.PageRenderer
+import app.nastavnik.study.AppWidgets
 import android.graphics.Bitmap
 import app.nastavnik.ink.A4_H
 import app.nastavnik.ink.PAGE_W
@@ -1219,6 +1220,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             chatMessages.isEmpty() && mentor.state.value.conversationId == 0L) {
             app.appScope.launch(nbs.disk) {
                 runCatching { nbs.store.delete(notebookId) }
+                runCatching { AppWidgets.refreshAll(app) }
             }
             return
         }
@@ -1228,6 +1230,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         app.appScope.launch {
             lastSave?.join()
             runCatching { nbs.saveThumb(m, firstSnap) }
+            runCatching { AppWidgets.refreshAll(app) }
         }
     }
 

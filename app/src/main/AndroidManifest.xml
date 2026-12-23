@@ -166,11 +166,11 @@
                 android:value="Плавающая кнопка-помощник поверх приложения для заметок; показывается по запросу пользователя" />
         </service>
 
-        <!-- Виджет на главном экране: карточки на сегодня, серия, экзамен, быстрые действия. -->
+        <!-- Виджет «Наставник · Сводка»: ближайшая пара, экзамен/баллы, быстрые переходы. -->
         <receiver
             android:name=".study.StudyWidget"
             android:exported="true"
-            android:label="@string/app_name">
+            android:label="@string/widget_study_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

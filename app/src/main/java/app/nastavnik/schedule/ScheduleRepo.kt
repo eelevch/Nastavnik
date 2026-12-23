@@ -65,6 +65,7 @@ class ScheduleRepo(private val context: Context, private val settings: SettingsR
             tmp.renameTo(dst)
         }
         _version.value++
+        runCatching { app.nastavnik.study.AppWidgets.refreshAll(context) }
     }
 
     /** Когда неделя загружена (мс), 0 — нет в кеше. */
@@ -87,5 +88,8 @@ class ScheduleRepo(private val context: Context, private val settings: SettingsR
         }.filter { ScheduleText.isForeignLanguage(it.discipline) }.flatMap { it.teachers }.filter { it.isNotBlank() }.distinct().sorted()
     }
 
-    fun changed() { _version.value++ }
+    fun changed() {
+        _version.value++
+        runCatching { app.nastavnik.study.AppWidgets.refreshAll(context) }
+    }
 }

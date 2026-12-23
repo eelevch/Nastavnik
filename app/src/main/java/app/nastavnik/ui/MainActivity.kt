@@ -640,6 +640,23 @@ class MainActivity : ComponentActivity() {
             SCREEN_SETTINGS -> { tabletTab = TabletTab.SETTINGS; return SCREEN_HOME }
         }
         intent.getLongExtra(EXTRA_NOTEBOOK, 0L).takeIf { it != 0L }?.let { notebookId = it }
+        if (s == ACTION_NEW_NOTEBOOK) {
+            if (app.isTablet() && !BuildConfig.MASS) {
+                lifecycleScope.launch {
+                    val m = withContext(Dispatchers.IO) {
+                        val inf = app.settings.defaultInfiniteCanvas()
+                        app.notebooks.store.create(app.notebooks.defaultTitle(), Paper.GRID, infinite = inf).first
+                    }
+                    notebookId = m.id
+                    pendingNotebookAsk = null
+                    screen = SCREEN_NOTEBOOK
+                }
+            }
+            return SCREEN_NOTEBOOKS
+        }
+        if (s == SCREEN_NOTEBOOK && !app.isTablet() && !BuildConfig.MASS && notebookId != 0L) {
+            return SCREEN_VIEWER
+        }
         if (BuildConfig.MASS && !app.settings.profileDone() && (s == SCREEN_PRACTICE || s == SCREEN_MAP)) {
             return SCREEN_PROFILE
         }
@@ -848,6 +865,9 @@ class MainActivity : ComponentActivity() {
 
         /** Ярлык на значке приложения: включить наставника. */
         const val ACTION_START_MENTOR = "start"
+
+        /** Быстрое создание новой тетради с виджета «Конспекты». */
+        const val ACTION_NEW_NOTEBOOK = "new_notebook"
         private const val KEY_SCREEN = "screen"
         private const val KEY_NOTEBOOK = "notebook"
         private const val KEY_TAB = "phone_tab"

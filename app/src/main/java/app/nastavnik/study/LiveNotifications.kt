@@ -75,6 +75,7 @@ object LiveNotifications {
     /** Обновить по текущему моменту и поставить следующее обновление. */
     suspend fun updateLesson(context: Context, allowStartService: Boolean = true) {
         val app = context.app
+        runCatching { AppWidgets.refreshAll(context) }
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val alert = app.settings.lessonAlertMin()
         val now = LocalDateTime.now()
