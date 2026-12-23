@@ -44,10 +44,11 @@ class Diagnostic(
         if (currentItem != null) return currentItem
         if (askedCount >= maxQuestions) return null
         val topic = pollNextCandidate() ?: return null
+        val genId = topic.generators.firstOrNull() ?: return null
         val level = if (Curriculum.depth(topic.id) <= 2) 1 else 2
         val item = DiagnosticItem(
             topic = topic,
-            genId = topic.generators.first(),
+            genId = genId,
             level = level,
             seed = (rng.nextLong() and Long.MAX_VALUE).coerceAtLeast(1L),
         )

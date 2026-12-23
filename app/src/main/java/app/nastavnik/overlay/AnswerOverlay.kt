@@ -560,7 +560,7 @@ class AnswerOverlay(baseContext: Context, private val wm: WindowManager, private
             ).apply { alpha = if (captureHidden) 0f else 1f }
             params = lp
             applyInsets()
-            runCatching { wm.addView(root, lp) }
+            windowAdded = runCatching { wm.addView(root, lp); true }.getOrDefault(false)
             relayout()
         }
 
@@ -798,14 +798,19 @@ class AnswerOverlay(baseContext: Context, private val wm: WindowManager, private
             }
         }
 
+        private var windowAdded = false
         private var removed = false
 
         fun remove() {
             if (removed) return
             removed = true
             main.removeCallbacks(unfade)
-            if (root.isAttachedToWindow) runCatching { wm.removeView(root) }
-            runCatching { web.removeJavascriptInterface("N") }
+            if (windowAdded || root.isAttachedToWindow) {
+                windowAdded = false
+                runCatching { wm.removeView(root) }
+            }
+            runCatching { (web.parent as? android.view.ViewGroup)?.removeView(web) }
+            runCatching { web.removeJavascriptInterface("NativeNote") }
             runCatching { web.destroy() }
         }
     }

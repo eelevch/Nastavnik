@@ -59,6 +59,7 @@ internal object HttpCalls {
                 parser.finish()?.let(::handle)
             }
         } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             val err = AiErrors.fromIo(e)
             throw if (printed) AiException(err.kind, err.userMessage, null, StreamStarted()) else err
         } finally {
@@ -78,6 +79,7 @@ internal object HttpCalls {
                     resp.body?.string() ?: throw AiErrors.badResponse("пустой ответ")
                 }
             } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
                 throw AiErrors.fromIo(e)
             } finally {
                 handle.dispose()

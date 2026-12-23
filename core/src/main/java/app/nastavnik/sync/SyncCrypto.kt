@@ -34,9 +34,13 @@ object SyncCrypto {
     private val random = SecureRandom()
 
     fun isEncrypted(bytes: ByteArray): Boolean {
-        if (bytes.size < 10) return false
-        val head = String(bytes, 0, minOf(bytes.size, 64), Charsets.UTF_8).trimStart()
-        return head.startsWith("{\"v\":1") || head.startsWith("{\"v\": 1") || head.contains("\"v\":1") || head.contains("\"v\": 1")
+        if (bytes.size < 24) return false
+        val head = String(bytes, 0, minOf(bytes.size, 160), Charsets.UTF_8).trimStart()
+        if (!head.startsWith("{")) return false
+        return (head.contains("\"v\":1") || head.contains("\"v\": 1")) &&
+            head.contains("\"salt\"") &&
+            head.contains("\"nonce\"") &&
+            head.contains("\"ciphertext\"")
     }
 
     fun encrypt(plaintext: ByteArray, passphrase: String): ByteArray {
@@ -72,9 +76,18 @@ object SyncCrypto {
             throw BadPassphraseException("Повреждённый конверт шифрования: ${e.message}")
         }
 
-        val salt = Base64.getDecoder().decode(envelope.salt)
-        val nonce = Base64.getDecoder().decode(envelope.nonce)
-        val ciphertext = Base64.getDecoder().decode(envelope.ciphertext)
+        val (salt, nonce, ciphertext) = try {
+            Triple(
+                Base64.getDecoder().decode(envelope.salt),
+                Base64.getDecoder().decode(envelope.nonce),
+                Base64.getDecoder().decode(envelope.ciphertext),
+            )
+        } catch (e: IllegalArgumentException) {
+            throw BadPassphraseException("Повреждённый Base64 в конверте шифрования: ${e.message}")
+        }
+        if (salt.isEmpty() || nonce.size != NONCE_LEN) {
+            throw BadPassphraseException("Некорректные параметры соли или nonce в конверте шифрования")
+        }
 
         val keySpec = PBEKeySpec(passphrase.toCharArray(), salt, ITERATIONS, KEY_LEN)
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")

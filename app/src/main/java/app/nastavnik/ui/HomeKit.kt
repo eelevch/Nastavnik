@@ -179,7 +179,7 @@ private fun DayStrip(day: List<Lesson>, now: LocalDateTime, focus: Lesson?) {
     val target = day.indexOf(focus).takeIf { it >= 0 } ?: day.lastIndex
     LaunchedEffect(target) { list.animateScrollToItem((target - 1).coerceAtLeast(0)) }
     LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        itemsIndexed(day, key = { _, l -> l.id }) { _, l ->
+        itemsIndexed(day, key = { i, l -> "${i}_${l.id}" }) { _, l ->
             val start = l.startsAt()
             val end = l.endsAt() ?: start?.plusMinutes(90)
             val past = end != null && !now.isBefore(end)

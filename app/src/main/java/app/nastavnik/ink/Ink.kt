@@ -527,18 +527,19 @@ object InkFormat {
 
     fun write(page: InkPage, out: OutputStream) {
         val o = DataOutputStream(out.buffered(16384))
-        val hasGroups = page.strokes.any { it.groupId != 0L }
+        val validStrokes = page.strokes.filter { it.size > 0 && it.points.all(Float::isFinite) }
+        val hasGroups = validStrokes.any { it.groupId != 0L }
         val extended = page.infinite || page.bookmarks.isNotEmpty() || hasGroups
         o.writeInt(if (extended) MAGIC3 else MAGIC2)
         o.writeLong(page.id)
         o.writeUTF(page.paper.name)
-        o.writeUTF(page.background.orEmpty())
+        o.writeUTF(page.background.orEmpty().take(512))
         o.writeFloat(page.height)
-        o.writeInt(page.strokes.size)
+        o.writeInt(validStrokes.size)
         val byteBuf = ByteArray(8192)
         val floatBuf = java.nio.ByteBuffer.wrap(byteBuf).asFloatBuffer()
         val chunkFloats = byteBuf.size / 4
-        for (s in page.strokes) {
+        for (s in validStrokes) {
             o.writeByte(s.tool.ordinal)
             o.writeInt(s.color)
             o.writeFloat(s.width)
@@ -557,7 +558,7 @@ object InkFormat {
         for (t in page.texts) {
             o.writeFloat(t.x); o.writeFloat(t.y); o.writeFloat(t.width); o.writeFloat(t.size)
             o.writeInt(t.color)
-            o.writeUTF(t.text)
+            o.writeUTF(t.text.take(20_000))
         }
         if (extended) {
             o.writeBoolean(page.infinite)
@@ -569,7 +570,7 @@ object InkFormat {
                 o.writeFloat(bm.y)
                 o.writeFloat(bm.zoom)
             }
-            val grouped = page.strokes.mapIndexedNotNull { idx, s -> if (s.groupId != 0L) idx to s.groupId else null }
+            val grouped = validStrokes.mapIndexedNotNull { idx, s -> if (s.groupId != 0L) idx to s.groupId else null }
             o.writeInt(grouped.size)
             for ((idx, gid) in grouped) {
                 o.writeInt(idx)

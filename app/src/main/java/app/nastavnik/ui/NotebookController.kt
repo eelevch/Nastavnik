@@ -113,15 +113,15 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         private set
     var markerColor by mutableIntStateOf(MARKERS.first())
         private set
-    var penWidth by mutableStateOf(3.2f)
+    var penWidth by mutableFloatStateOf(3.2f)
         private set
-    var markerWidth by mutableStateOf(InkView.HIGHLIGHTER_W)
+    var markerWidth by mutableFloatStateOf(InkView.HIGHLIGHTER_W)
         private set
     var partialEraser by mutableStateOf(false)
         private set
     var shapeKind by mutableStateOf(ShapeKind.LINE)
         private set
-    var textSize by mutableStateOf(TEXT_SIZES[1])
+    var textSize by mutableFloatStateOf(TEXT_SIZES[1])
         private set
     var fingerDraws by mutableStateOf(app.settings.fingerDraws())
         private set
@@ -129,7 +129,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     /** Где плашка инструментов: у правого края или у левого, и на какой высоте (0 — сверху, 1 — снизу). */
     var railRight by mutableStateOf(app.settings.railRight())
         private set
-    var railY by mutableStateOf(app.settings.railY())
+    var railY by mutableFloatStateOf(app.settings.railY())
         private set
 
     /** Панель кистей всегда закреплена наверху в верхней строке конспекта. */
@@ -169,7 +169,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     /** Свободная позиция плавающей кнопки наставника на листе (нормированные 0..1). */
-    var dockScale by mutableStateOf(app.settings.mentorDockScale())
+    var dockScale by mutableIntStateOf(app.settings.mentorDockScale())
         private set
 
     fun resizeDock(percent: Int) {
@@ -389,7 +389,12 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         if (!savedRaw.isNullOrBlank()) {
             val (restored, restoredStates) = SavedChatCodec.decodeWithStates(savedRaw)
             val seenIds = HashSet<Long>(restored.size)
-            for (msg in restored) {
+            for (rawMsg in restored) {
+                val msg = if (rawMsg.answer?.streaming == true) {
+                    rawMsg.copy(answer = rawMsg.answer.copy(streaming = false, status = null))
+                } else {
+                    rawMsg
+                }
                 val uid = if (seenIds.add(msg.id)) msg.id else nextChatId()
                 lastChatId = maxOf(lastChatId, uid)
                 chatMessages.add(if (uid == msg.id) msg else msg.copy(id = uid))
@@ -423,6 +428,11 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
                 )
             }
         }
+        val maxRestoredSeq = maxOf(
+            chatMessages.maxOfOrNull { maxOf(it.id, it.answer?.seq ?: 0L) } ?: 0L,
+            actionStates.keys.maxOrNull() ?: 0L,
+        )
+        mentor.ensureMinSeq(maxRestoredSeq)
         mentor.extraSystem = PracticePrompts.variantForMentor(m.tasks)
         applyTool()
         // Открываем целевую страницу ДЗ, иначе — последнюю страницу, на которой вносились изменения.
@@ -500,29 +510,31 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
 
     /** Копия текущей страницы сразу после неё (вместе с подложкой). */
     fun duplicatePage() {
+        scope.launch { duplicatePageSuspend() }
+    }
+
+    private suspend fun duplicatePageSuspend() {
         val snap = page?.snapshot() ?: return
-        scope.launch {
-            val id = nbs.store.newId()
-            val bg = snap.background?.let { name ->
-                val newName = NotebookStore.backgroundName(id)
-                try {
-                    withContext(nbs.disk) {
-                        nbs.store.background(notebookId, name).copyTo(nbs.store.background(notebookId, newName))
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    showHint("Не удалось скопировать подложку страницы")
-                    return@launch
+        val id = nbs.store.newId()
+        val bg = snap.background?.let { name ->
+            val newName = NotebookStore.backgroundName(id)
+            try {
+                withContext(nbs.disk) {
+                    nbs.store.background(notebookId, name).copyTo(nbs.store.background(notebookId, newName), overwrite = true)
                 }
-                newName
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                showHint("Не удалось скопировать подложку страницы")
+                return
             }
-            val at = pages.indexOfFirst { it.id == snap.id }
-            if (at < 0) return@launch
-            val copy = InkPage(id, snap.paper, bg, snap.height, snap.strokes, snap.texts, snap.infinite, ArrayList(snap.bookmarks))
-            insertPages(at + 1, listOf(copy))
-            showHint("Страница скопирована")
+            newName
         }
+        val at = pages.indexOfFirst { it.id == snap.id }
+        if (at < 0) return
+        val copy = InkPage(id, snap.paper, bg, snap.height, snap.strokes, snap.texts, snap.infinite, ArrayList(snap.bookmarks))
+        insertPages(at + 1, listOf(copy))
+        showHint("Страница скопирована")
     }
 
     /** Переставить страницу [from] на место [to]. */
@@ -556,7 +568,9 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         saveJob?.cancel()
         unsaved.remove(p.id)
         undos.remove(p.id)
-        pages = pages.filterNot { it.id == p.id }
+        val remaining = pages.filterNot { it.id == p.id }
+        if (remaining.isEmpty()) return
+        pages = remaining
         val next = index.coerceIn(0, pages.lastIndex)
         meta = m.copy(pages = pages.map { it.id }, lastEditedPageId = pages[next].id)
         showPage(next)
@@ -582,7 +596,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     /** Масштаб листа: 1 — по ширине экрана. */
-    var zoom by mutableStateOf(1f)
+    var zoom by mutableFloatStateOf(1f)
         private set
 
     /** Текущее окно камеры в координатах страницы (для мини-карты и ориентировки бесконечного полотна). */
@@ -754,6 +768,10 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     /** Задать вопрос наставнику конкретно по выделенной лассо области (штрихам, формулам, задачам). */
     fun askSelection(customQuestion: String? = null) {
         if (app.settings.notReadyReason() != null) return
+        if (mentor.isBusy && !mentor.isWatchBusy) {
+            showHint("Дождитесь ответа наставника")
+            return
+        }
         val p = page ?: return
         val bmp = ink.selectionSnapshot() ?: return
         val w = bmp.width
@@ -808,15 +826,13 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             showHint("Подключите нейросеть в настройках")
             return
         }
+        if (mentor.isBusy && !mentor.isWatchBusy) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            showHint("Дождитесь ответа наставника")
+            return
+        }
         val w = bitmap.width
         val h = bitmap.height
-        val jpeg = try {
-            val stream = java.io.ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, stream)
-            stream.toByteArray()
-        } finally {
-            if (!bitmap.isRecycled) bitmap.recycle()
-        }
         val label = if (bookTitle.isNotBlank()) "«$bookTitle», стр. $pageNumber" else "учебника"
         val question = customQuestion ?: "На изображении — выделенный фрагмент из $label. Объясни понятно и по сути только то, что показано на этом фрагменте (без контекста остального конспекта)."
         autoJob?.cancel()
@@ -837,6 +853,15 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         saveChatToDisk()
         showHint("Фрагмент учебника отправлен наставнику")
         mentor.ask(question, AskKind.USER) {
+            val jpeg = withContext(Dispatchers.Default) {
+                try {
+                    val stream = java.io.ByteArrayOutputStream()
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 88, stream)
+                    stream.toByteArray()
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+            }
             val geom = ShotGeometry(IRect(0, 0, w, h), w, h, 0, null, null)
             ShotGeometry.last = geom
             ShotResult.Ok(jpeg, geom, null, emptyList())
@@ -1123,7 +1148,14 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     // ---------------- наставник ----------------
 
     fun ask(question: String, kind: AskKind) {
-        if (app.settings.notReadyReason() != null) return
+        val st = app.settings.load()
+        if (app.settings.notReadyReason(st) != null) return
+        if (mentor.isBusy) {
+            if (kind == AskKind.WATCH || !mentor.isWatchBusy) {
+                if (kind != AskKind.WATCH) showHint("Дождитесь ответа наставника")
+                return
+            }
+        }
         autoJob?.cancel()
         autoCheckProgress = 0f
         page?.let { detectedPageLines = extractPageLineRects(it) }
@@ -1151,9 +1183,13 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             )
             saveChatToDisk()
         }
-        val pages = if (BuildConfig.MASS) 1 else this.pages.size
+        val contextLimit = when {
+            BuildConfig.MASS -> 1
+            !st.seeNotebook -> 0
+            else -> this.pages.size
+        }
         mentor.ask(question, kind) {
-            if (useTextOnly) ShotResult.TextOnly else shot(pages)
+            if (useTextOnly) ShotResult.TextOnly else shot(contextLimit)
         }
     }
 
@@ -1194,6 +1230,24 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     private suspend fun executeMentorAction(action: MentorPageAction, geometry: ShotGeometry?) {
+        val pageTargeted = when (action.kind) {
+            MentorActionKind.ERASE,
+            MentorActionKind.CLEAR_PAGE,
+            MentorActionKind.DUPLICATE_PAGE,
+            MentorActionKind.DELETE_PAGE,
+            -> true
+            MentorActionKind.SET_PAPER -> !action.applyAllPages
+            else -> false
+        }
+        if (pageTargeted && answerPageId != 0L && page?.id != answerPageId) {
+            val ansIdx = pages.indexOfFirst { it.id == answerPageId }
+            if (ansIdx >= 0) {
+                showPage(ansIdx)
+                delay(80L)
+            } else if (action.kind == MentorActionKind.ERASE || action.kind == MentorActionKind.CLEAR_PAGE || action.kind == MentorActionKind.DELETE_PAGE) {
+                return
+            }
+        }
         val p = page ?: return
         val anchor = actionAnchorPageRect(action, geometry, p)
         when (action.kind) {
@@ -1213,8 +1267,8 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
                 delay(180L)
             }
             MentorActionKind.DUPLICATE_PAGE -> {
-                duplicatePage()
-                delay(180L)
+                duplicatePageSuspend()
+                delay(120L)
             }
             MentorActionKind.DELETE_PAGE -> {
                 deletePage()
@@ -1259,13 +1313,15 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     private fun scheduleAutoCheck() {
         autoJob?.cancel()
         autoCheckProgress = 0f
-        if (!autoCheck || examActive || app.settings.notReadyReason() != null) return
+        val st = app.settings.load()
+        if (!autoCheck || examActive || app.settings.notReadyReason(st) != null) return
+        val pauseMs = st.watchPauseSec.takeIf { it > 0 }?.let { it * 1000L } ?: AUTO_PAUSE_MS
         autoJob = scope.launch {
             val started = System.currentTimeMillis()
             while (true) {
                 val elapsed = System.currentTimeMillis() - started
-                if (elapsed >= AUTO_PAUSE_MS) break
-                autoCheckProgress = (elapsed.toFloat() / AUTO_PAUSE_MS).coerceIn(0.02f, 1f)
+                if (elapsed >= pauseMs) break
+                autoCheckProgress = (elapsed.toFloat() / pauseMs).coerceIn(0.02f, 1f)
                 delay(80L)
             }
             autoCheckProgress = 0f
@@ -1307,6 +1363,19 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
                 lines += RectF(r)
             }
         }
+        if (p.infinite) {
+            for (line in lines) {
+                if (!line.left.isFinite() || !line.top.isFinite() || !line.right.isFinite() || !line.bottom.isFinite()) {
+                    line.set(0f, 0f, 8f, 8f)
+                    continue
+                }
+                line.left -= 8f
+                line.top -= 6f
+                line.right = maxOf(line.left + 8f, line.right + 8f)
+                line.bottom = maxOf(line.top + 8f, line.bottom + 6f)
+            }
+            return lines
+        }
         val safeH = p.height.takeIf { it.isFinite() && it > 16f } ?: A4_H
         val maxLeft = (PAGE_W - 8f).coerceAtLeast(0f)
         val maxTop = (safeH - 8f).coerceAtLeast(0f)
@@ -1319,8 +1388,8 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             line.top = (line.top - 6f).coerceIn(0f, maxTop)
             val minRight = minOf(line.left + 8f, PAGE_W)
             val minBottom = minOf(line.top + 8f, safeH)
-            line.right = (line.right + 8f).coerceIn(minRight, PAGE_W)
-            line.bottom = (line.bottom + 6f).coerceIn(minBottom, safeH)
+            line.right = (line.right + 8f).coerceIn(minRight, maxOf(minRight, PAGE_W))
+            line.bottom = (line.bottom + 6f).coerceIn(minBottom, maxOf(minBottom, safeH))
         }
         return lines
     }

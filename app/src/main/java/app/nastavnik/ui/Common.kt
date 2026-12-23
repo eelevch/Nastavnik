@@ -141,8 +141,10 @@ fun Modifier.paperBackdrop(): Modifier = drawBehind {
             drawRect(Brush.linearGradient(listOf(Brand.BlobWarm.copy(alpha = 0.9f), Brand.Paper.copy(alpha = 0f)), Offset(0f, h), Offset(w * 0.6f, h * 0.3f)))
         }
         Backdrop.BLOBS, Backdrop.LIVE -> {
-            fun blob(c: Color, x: Float, y: Float, r: Float) =
-                drawCircle(Brush.radialGradient(listOf(c, c.copy(alpha = 0f)), center = Offset(x, y), radius = r), r, Offset(x, y))
+            fun blob(c: Color, x: Float, y: Float, r: Float) {
+                val safeR = r.coerceAtLeast(1f)
+                drawCircle(Brush.radialGradient(listOf(c, c.copy(alpha = 0f)), center = Offset(x, y), radius = safeR), safeR, Offset(x, y))
+            }
             val t = if (Brand.backdrop == Backdrop.LIVE) Brand.phase * 2 * PI.toFloat() else 0f
             blob(Brand.BlobCool, w * (0.88f + 0.07f * sin(t)), h * (0.06f + 0.05f * cos(t)), m * (0.5f + 0.04f * sin(t * 2)))
             blob(Brand.BlobWarm, w * (0.04f + 0.08f * cos(t + 2.1f)), h * (0.42f + 0.07f * sin(t + 2.1f)), m * 0.42f)
@@ -452,7 +454,7 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> 
         )
         Box(
             Modifier
-                .offset(x = thumbOffset)
+                .offset { androidx.compose.ui.unit.IntOffset(thumbOffset.roundToPx(), 0) }
                 .width(segW)
                 .fillMaxHeight()
                 .shadow(if (exp && !Brand.dark) 2.dp else 0.dp, thumbShape, ambientColor = Brand.Ink.copy(alpha = 0.08f))

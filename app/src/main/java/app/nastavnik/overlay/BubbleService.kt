@@ -339,7 +339,7 @@ class BubbleService : LifecycleService(), BubbleView.Listener, SpeechInput.Callb
         )
         val hidden = hiddenUntil > System.currentTimeMillis()
         val text = if (hidden) {
-            "Кнопка спрятана до " + SimpleDateFormat("HH:mm", Locale("ru")).format(Date(hiddenUntil))
+            "Кнопка спрятана до " + SimpleDateFormat("HH:mm", Locale.forLanguageTag("ru")).format(Date(hiddenUntil))
         } else {
             "Нажми кнопку поверх любого приложения — ответ появится прямо на записях"
         }
@@ -541,8 +541,10 @@ class BubbleService : LifecycleService(), BubbleView.Listener, SpeechInput.Callb
     override fun onDrag(dx: Int, dy: Int) {
         val screen = OverlayWindows.screenSize(this)
         val size = bubbleParams.width
-        bubbleParams.x = (dragStartX + dx).coerceIn(0, screen.x - size)
-        bubbleParams.y = (dragStartY + dy).coerceIn(0, screen.y - size)
+        val maxX = (screen.x - size).coerceAtLeast(0)
+        val maxY = (screen.y - size).coerceAtLeast(0)
+        bubbleParams.x = (dragStartX + dx).coerceIn(0, maxX)
+        bubbleParams.y = (dragStartY + dy).coerceIn(0, maxY)
         runCatching { wm.updateViewLayout(bubble, bubbleParams) }
     }
 
@@ -550,7 +552,7 @@ class BubbleService : LifecycleService(), BubbleView.Listener, SpeechInput.Callb
         val screen = OverlayWindows.screenSize(this)
         val size = bubbleParams.width
         val side = if (bubbleParams.x + size / 2 < screen.x / 2) BubbleSide.LEFT else BubbleSide.RIGHT
-        val targetX = if (side == BubbleSide.LEFT) 0 else screen.x - size
+        val targetX = if (side == BubbleSide.LEFT) 0 else (screen.x - size).coerceAtLeast(0)
         val yFraction = if (screen.y > size) bubbleParams.y.toFloat() / (screen.y - size) else 0f
         snapAnimator?.cancel()
         snapAnimator = ValueAnimator.ofInt(bubbleParams.x, targetX).apply {

@@ -71,7 +71,6 @@
 
 # Strip verbose debug logs in release builds (v and d only, keep i, w, e)
 -assumenosideeffects class android.util.Log {
-    public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
     public static int d(...);
 }

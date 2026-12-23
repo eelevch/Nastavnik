@@ -27,14 +27,19 @@ object Alarms {
     const val EXTRA_UID = "uid"
     private const val LESSON_REQUEST = 7700
 
-    fun rescheduleAll(context: Context) {
+    fun rescheduleAll(context: Context, fromBoot: Boolean = false) {
         if (BuildConfig.MASS) return
         val app = context.app
         app.appScope.launch(Dispatchers.IO) {
-            runCatching { scheduleNextLesson(context) }
-            runCatching { LiveNotifications.updateLesson(context) }
-            // Лёгкая версия («Наставник · Студент»): только пары, живое уведомление и «Тихо на парах».
+            rescheduleAllSuspend(context, fromBoot)
         }
+    }
+
+    suspend fun rescheduleAllSuspend(context: Context, fromBoot: Boolean = false) {
+        if (BuildConfig.MASS) return
+        runCatching { scheduleNextLesson(context) }
+        runCatching { LiveNotifications.updateLesson(context, allowStartService = !fromBoot) }
+        runCatching { LessonQuiet.update(context) }
     }
 
     private fun am(context: Context) = context.getSystemService(AlarmManager::class.java)

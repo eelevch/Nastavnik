@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.nastavnik.R
 import app.nastavnik.app
@@ -104,18 +105,28 @@ internal fun ReferenceWorkspace(
     var full by rememberSaveable(dock.notebookId) { mutableStateOf(false) }
     var horizontalFraction by rememberSaveable(dock.notebookId) { mutableFloatStateOf(.39f) }
     var verticalFraction by rememberSaveable(dock.notebookId) { mutableFloatStateOf(.42f) }
-    val progress by animateFloatAsState(
+    val rawProgress by animateFloatAsState(
         targetValue = if (opened) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+        animationSpec = if (opened) {
+            spring(dampingRatio = 0.90f, stiffness = 420f)
+        } else {
+            spring(dampingRatio = 1.0f, stiffness = 500f)
+        },
         label = "referenceSplit",
     )
+    val progress = rawProgress.coerceIn(0f, 1f)
     BackHandler(enabled = opened && !full) { dock.collapse() }
     if (reading != null && full) {
         FullReferenceReader(
             book = reading.book,
             shared = reading,
             lassoFromEditor = lassoFromEditor,
-            onExplainSnippet = onExplainSnippet,
+            onExplainSnippet = onExplainSnippet?.let { cb ->
+                { crop, title, pageNum ->
+                    full = false
+                    cb(crop, title, pageNum)
+                }
+            },
             onClose = { full = false },
         )
     }
@@ -124,10 +135,10 @@ internal fun ReferenceWorkspace(
         val fraction = if (side) horizontalFraction else verticalFraction
         val extent = if (side) maxWidth else maxHeight
         val extentPx = with(LocalDensity.current) { extent.toPx().coerceAtLeast(1f) }
-        val span = extent * fraction
-        val shown = span * progress
-        val paneWidth = if (side) shown else 0.dp
-        val paneHeight = if (side) 0.dp else shown
+        val span = (extent * fraction).coerceAtLeast(0.dp)
+        val shown = (span * progress).coerceAtLeast(0.dp)
+        val paneWidth = (if (side) shown else 0.dp).coerceAtLeast(0.dp)
+        val paneHeight = (if (side) 0.dp else shown).coerceAtLeast(0.dp)
         Box(
             Modifier.fillMaxSize().padding(start = paneWidth, top = paneHeight),
             content = content,
@@ -151,9 +162,9 @@ internal fun ReferenceWorkspace(
                 onExplainSnippet = onExplainSnippet,
             )
             val divider = if (side) {
-                Modifier.align(Alignment.CenterStart).offset(x = shown - 10.dp).size(28.dp, 88.dp)
+                Modifier.align(Alignment.CenterStart).offset { IntOffset((shown - 10.dp).roundToPx(), 0) }.size(28.dp, 88.dp)
             } else {
-                Modifier.align(Alignment.TopCenter).offset(y = shown - 15.dp).size(88.dp, 24.dp)
+                Modifier.align(Alignment.TopCenter).offset { IntOffset(0, (shown - 15.dp).roundToPx()) }.size(88.dp, 24.dp)
             }
             Box(
                 divider.draggable(

@@ -33,7 +33,9 @@ object BackupLayout {
         val name = entry.replace('\\', '/')
         if (name.startsWith("/") || name.split('/').any { it == ".." || it == "." }) return null
         return when {
-            name.startsWith("db/") && name.count { it == '/' } == 1 -> "databases/" + name.removePrefix("db/")
+            name.startsWith("db/") && name.count { it == '/' } == 1 &&
+                name.removePrefix("db/").startsWith(AppDatabase.DB_NAME) && !name.endsWith("-shm") ->
+                "databases/" + name.removePrefix("db/")
             name == "prefs/$PREFS_FILE" -> "shared_prefs/$PREFS_FILE"
             FILE_DIRS.any { name.startsWith("files/$it/") } -> name
             isMass && name.startsWith("files/programs/") -> name

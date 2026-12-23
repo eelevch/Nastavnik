@@ -73,8 +73,9 @@ class AppSyncSource(private val app: NastavnikApp) : SyncSource {
         val store = app.notebooks.store
         for (m in store.list()) {
             val dir = store.dir(m.id)
+            val entries = dir.listFiles() ?: continue
             // Файлы тетради читаем строго: если что-то не прочиталось, лучше не синхронизировать, чем «удалить» на других.
-            val files = dir.listFiles()!!.filter { it.isFile && (it.name.endsWith(".ink") || it.name.startsWith("bg_")) }
+            val files = entries.filter { it.isFile && (it.name.endsWith(".ink") || it.name.startsWith("bg_")) }
                 .filter { !it.name.endsWith(".tmp") }
                 .associateBy { it.name }
             out += LocalItem("book", m.id.toString(), json.encodeToJsonElement(NotebookMeta.serializer(), m.copy(conversationId = 0)), files)
@@ -109,9 +110,19 @@ class AppSyncSource(private val app: NastavnikApp) : SyncSource {
             }
             "clean" -> {
                 val dir = File(app.filesDir, "notes/sync_${record.id}").apply { mkdirs() }
-                val pdf = files["note.pdf"]?.let { f -> File(dir, "note.pdf").also { f.copyTo(it, overwrite = true) } }
-                val pngs = files.keys.filter { it.startsWith("p") && it.endsWith(".png") }.sortedBy { it.removePrefix("p").removeSuffix(".png").toIntOrNull() ?: 0 }
-                    .map { name -> File(dir, name).also { files.getValue(name).copyTo(it, overwrite = true) } }
+                val pdf = files["note.pdf"]?.let { f ->
+                    File(dir, "note.pdf").also { target ->
+                        if (f.canonicalPath != target.canonicalPath) f.copyTo(target, overwrite = true)
+                    }
+                }
+                val pngs = files.keys.filter { it.startsWith("p") && it.endsWith(".png") }
+                    .sortedBy { it.removePrefix("p").removeSuffix(".png").toIntOrNull() ?: 0 }
+                    .map { name ->
+                        File(dir, name).also { target ->
+                            val src = files.getValue(name)
+                            if (src.canonicalPath != target.canonicalPath) src.copyTo(target, overwrite = true)
+                        }
+                    }
                 val old = db.cleanNotes().byUid(record.id)
                 val n = CleanNoteEntity(
                     id = old?.id ?: 0, conversationId = old?.conversationId, subject = d.s("subject"), title = d.s("title"), json = d.s("json"),
@@ -143,7 +154,7 @@ class AppSyncSource(private val app: NastavnikApp) : SyncSource {
                 val st = app.settings
                 st.setScheduleGroup(d.s("group"))
                 st.setLanguageTeacher(d.s("lang"))
-                d.s("exams").takeIf { it.isNotEmpty() }?.let { st.setExamsJson(it) }
+                st.setExamsJson(d.s("exams"))
             }
         }
     }
@@ -155,7 +166,10 @@ class AppSyncSource(private val app: NastavnikApp) : SyncSource {
             "act" -> db.activity().deleteUid(id)
             "clean" -> db.cleanNotes().byUid(id)?.let { db.cleanNotes().delete(it.id) } ?: Unit
             "rem" -> db.reminders().delete(id)
-            "book" -> id.toLongOrNull()?.let { app.notebooks.store.delete(it) } ?: Unit
+            "book" -> id.toLongOrNull()?.let { nbId ->
+                app.notebooks.store.delete(nbId)
+                app.notebooks.forget(nbId)
+            } ?: Unit
             "grades" -> app.grades.removeSynced()
             else -> Unit
         }
@@ -215,7 +229,10 @@ class SyncManager(private val app: NastavnikApp) {
                 stateFile.parentFile?.mkdirs()
                 val tmp = File(stateFile.path + ".tmp")
                 tmp.writeText(json.encodeToString(SyncState.serializer(), next))
-                tmp.renameTo(stateFile)
+                if (!tmp.renameTo(stateFile)) {
+                    stateFile.delete()
+                    tmp.renameTo(stateFile)
+                }
                 report
             }
         }
@@ -241,6 +258,8 @@ class SyncManager(private val app: NastavnikApp) {
 
     /** Отключить облако: забываем пароль и что видели (данные на устройстве остаются). */
     fun disconnect() {
+        pending?.cancel()
+        pending = null
         app.settings.clearSync()
         stateFile.delete()
         _status.value = Status()

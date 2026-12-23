@@ -36,6 +36,11 @@ class NotebookPdfExporterTest {
         val (wLong, hLong) = NotebookPdfExporter.renderDimensionsPx(1000f, 8000f)
         assertTrue(wLong >= 400)
         assertTrue(wLong.toLong() * hLong.toLong() <= NotebookPdfExporter.MAX_RENDER_PIXELS.toLong() + 10_000L)
+
+        val (wUltra, hUltra) = NotebookPdfExporter.renderDimensionsPx(1000f, 100_000f)
+        assertTrue(wUltra in 1..16_384)
+        assertTrue(hUltra in 1..16_384)
+        assertTrue(wUltra.toLong() * hUltra.toLong() <= NotebookPdfExporter.MAX_RENDER_PIXELS.toLong())
     }
 
     @Test

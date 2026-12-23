@@ -62,7 +62,10 @@ class NotebookStore(private val root: File) {
                 write(it)
                 it.fd.sync()
             }
-            if (!tmp.renameTo(file)) throw IOException("Не удалось сохранить файл")
+            if (!tmp.renameTo(file)) {
+                file.delete()
+                if (!tmp.renameTo(file)) throw IOException("Не удалось сохранить файл")
+            }
         } finally {
             tmp.delete()
         }
@@ -133,8 +136,8 @@ class NotebookStore(private val root: File) {
         dir(id).deleteRecursively()
     }
 
-    /** Файл подложки страницы. */
-    fun background(notebookId: Long, name: String): File = File(dir(notebookId), name)
+    /** Файл подложки страницы (без выхода за пределы каталога тетради). */
+    fun background(notebookId: Long, name: String): File = File(dir(notebookId), File(name).name)
 
     fun thumb(notebookId: Long): File = File(dir(notebookId), THUMB)
 

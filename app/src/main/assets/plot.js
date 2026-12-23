@@ -28,7 +28,8 @@
       .replace(/\bctg\s*\(/g, 'cot(')
       .replace(/\barcsin\b/g, 'asin')
       .replace(/\barccos\b/g, 'acos')
-      .replace(/\barctg\b|\barctan\b/g, 'atan');
+      .replace(/\barctg\b|\barctan\b/g, 'atan')
+      .replace(/\barcctg\b|\barccot\b/g, 'acot');
   }
 
   function compile(expr) {
@@ -145,7 +146,7 @@
     svg.push(ticks.join(''));
 
     // Кривые
-    var N = 700, span = yr[1] - yr[0];
+    var N = 700, span = yr[1] - yr[0], anyCurveDrawn = false;
     fns.forEach(function (o) {
       var d = '', pen = false, prev = null;
       for (var i = 0; i <= N; i++) {
@@ -158,7 +159,10 @@
         pen = true;
         prev = yv;
       }
-      if (d) svg.push('<path d="' + d + '" fill="none" stroke="' + o.color + '" stroke-width="2.4" stroke-linejoin="round" clip-path="url(#' + id + ')"/>');
+      if (d) {
+        anyCurveDrawn = true;
+        svg.push('<path d="' + d + '" fill="none" stroke="' + o.color + '" stroke-width="2.4" stroke-linejoin="round" clip-path="url(#' + id + ')"/>');
+      }
     });
 
     // Точки
@@ -177,8 +181,8 @@
         return '<div class="item"><i class="swatch" style="background:' + l.color + '"></i>' + Rich.render(l.text, true) + '</div>';
       }).join('') + '</div>';
     }
-    if (!fns.length && (block.functions || []).length) {
-      html += '<figcaption>Не удалось построить: ' + Rich.escape((block.functions || []).map(function (f) { return f.expr; }).join('; ')) + '</figcaption>';
+    if ((!fns.length || !anyCurveDrawn) && (block.functions || []).length) {
+      html += '<figcaption>Не удалось построить на выбранном отрезке: ' + Rich.escape((block.functions || []).map(function (f) { return f.expr; }).join('; ')) + '</figcaption>';
     }
     if (block.title) html += '<figcaption>' + Rich.render(block.title, true) + '</figcaption>';
     return html + '</figure>';

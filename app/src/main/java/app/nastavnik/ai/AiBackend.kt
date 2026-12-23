@@ -57,12 +57,15 @@ enum class AiProvider(
      * (снимок не больше 1,15 Мп, поэтому API его не уменьшает); Gemini — box_2d на 1000;
      * остальные — доли от 1000: сервис может сам уменьшить картинку, и пиксели «уедут».
      */
-    fun coordMode(model: String): CoordMode = when (this) {
-        ANTHROPIC -> CoordMode.PIXELS_XY
-        GEMINI -> CoordMode.NORM_YX
-        GIGACHAT -> CoordMode.NORM_XY
-        ANTHROPIC_COMPAT -> if (model.startsWith("claude")) CoordMode.PIXELS_XY else CoordMode.NORM_XY
-        OPENAI_COMPAT -> if (model.startsWith("gemini")) CoordMode.NORM_YX else CoordMode.NORM_XY
+    fun coordMode(model: String): CoordMode {
+        val m = model.trim().lowercase().substringAfterLast('/')
+        return when (this) {
+            ANTHROPIC -> CoordMode.PIXELS_XY
+            GEMINI -> CoordMode.NORM_YX
+            GIGACHAT -> CoordMode.NORM_XY
+            ANTHROPIC_COMPAT -> if (m.startsWith("claude")) CoordMode.PIXELS_XY else CoordMode.NORM_XY
+            OPENAI_COMPAT -> if (m.startsWith("gemini")) CoordMode.NORM_YX else CoordMode.NORM_XY
+        }
     }
 
     companion object {

@@ -1,6 +1,9 @@
 package app.nastavnik.ai
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -67,8 +70,10 @@ class GeminiClient(
 
     override suspend fun checkKey(apiKey: String, modelId: String): KeyCheck = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext KeyCheck.Failed(AiErrors.noKey(provider).userMessage)
+        val call = http.newCall(get(apiKey, "$baseUrl/models/${model(modelId)}"))
+        val handle = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
         try {
-            http.newCall(get(apiKey, "$baseUrl/models/${model(modelId)}")).execute().use { resp ->
+            call.execute().use { resp ->
                 when {
                     resp.isSuccessful -> KeyCheck.Ok
                     resp.code == 404 -> KeyCheck.ModelMissing(modelId)
@@ -78,15 +83,21 @@ class GeminiClient(
         } catch (e: AiException) {
             KeyCheck.Failed(e.userMessage)
         } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             KeyCheck.Failed(AiErrors.fromIo(e).userMessage)
+        } finally {
+            handle.dispose()
         }
     }
 
     /** Только модели, которые умеют generateContent (текст по картинке). */
     override suspend fun listModels(apiKey: String): List<String> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw AiErrors.noKey(provider)
+        var handle: kotlinx.coroutines.DisposableHandle? = null
         try {
-            http.newCall(get(apiKey, "$baseUrl/models?pageSize=1000")).execute().use { resp ->
+            val call = http.newCall(get(apiKey, "$baseUrl/models?pageSize=1000"))
+            handle = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
+            call.execute().use { resp ->
                 if (!resp.isSuccessful) throw HttpCalls.errorFromResponse(resp, provider)
                 val obj = runCatching { HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject }.getOrNull()
                     ?: throw AiErrors.badResponse()
@@ -100,7 +111,10 @@ class GeminiClient(
         } catch (e: AiException) {
             throw e
         } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             throw AiErrors.fromIo(e)
+        } finally {
+            handle?.dispose()
         }
     }
 
@@ -137,8 +151,10 @@ class GeminiClient(
         fun buildBody(request: ChatRequest): JsonObject {
             val turns = Turns.normalize(request.turns)
             return buildJsonObject {
-                putJsonObject("systemInstruction") {
-                    putJsonArray("parts") { addJsonObject { put("text", request.system) } }
+                if (request.system.isNotBlank()) {
+                    putJsonObject("systemInstruction") {
+                        putJsonArray("parts") { addJsonObject { put("text", request.system) } }
+                    }
                 }
                 put("contents", buildJsonArray {
                     turns.forEachIndexed { i, t ->

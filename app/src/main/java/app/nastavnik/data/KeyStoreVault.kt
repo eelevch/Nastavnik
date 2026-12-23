@@ -28,6 +28,7 @@ class KeyStoreVault(
     private val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { runCatching { load(null) } }
     @Volatile var secureStorageOk: Boolean = true
         private set
+    @Volatile private var availableCached: Boolean? = null
 
     @Synchronized
     private fun getOrCreateKey(): SecretKey? {
@@ -46,19 +47,17 @@ class KeyStoreVault(
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)
-                if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                if (strongBox) {
                     b.setIsStrongBoxBacked(true)
                 }
                 return b.build()
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                try {
-                    keyGen.init(buildSpec(strongBox = true))
-                    return keyGen.generateKey()
-                } catch (_: Throwable) {
-                    // StrongBox отсутствует на устройстве — используем стандартный TEE
-                }
+            try {
+                keyGen.init(buildSpec(strongBox = true))
+                return keyGen.generateKey()
+            } catch (_: Throwable) {
+                // StrongBox отсутствует на устройстве — используем стандартный TEE
             }
 
             keyGen.init(buildSpec(strongBox = false))
@@ -66,11 +65,16 @@ class KeyStoreVault(
         }.getOrNull()
     }
 
-    fun isAvailable(): Boolean = runCatching {
-        val test = "test_keystore"
-        val enc = encrypt(test) ?: return false
-        decrypt(enc) == test
-    }.getOrDefault(false)
+    fun isAvailable(): Boolean {
+        availableCached?.let { return it }
+        val ok = runCatching {
+            val test = "test_keystore"
+            val enc = encrypt(test) ?: return@runCatching false
+            decrypt(enc) == test
+        }.getOrDefault(false)
+        availableCached = ok
+        return ok
+    }
 
     fun encrypt(plaintext: String): String? {
         return try {
@@ -133,10 +137,12 @@ class KeyStoreVault(
                 fallbackPrefs.edit().remove(key).apply()
                 secureStorageOk = true
             } else if (allowPlaintextFallback) {
+                prefs.edit().remove(key).apply()
                 fallbackPrefs.edit().putString(key, value).apply()
             } else {
                 // В массовой редакции ключи никогда не пишутся в открытый SharedPreferences:
                 // держим только в памяти до перезапуска и показываем предупреждение в настройках.
+                prefs.edit().remove(key).apply()
                 fallbackPrefs.edit().remove(key).apply()
                 secureStorageOk = false
             }

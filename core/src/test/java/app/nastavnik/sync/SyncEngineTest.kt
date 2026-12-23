@@ -168,4 +168,26 @@ class SyncEngineTest {
             org.junit.Assert.fail("Ожидалось исключение BadPassphraseException при неверном пароле")
         } catch (_: BadPassphraseException) {}
     }
+
+    @Test fun clockSkewStillProducesNewerTimestampAndNonEnvelopeJsonIsNotEncrypted() {
+        val cloud = MemoryStore()
+        val fast = Device("fast", cloud, clock = 50_000)
+        val lagging = Device("lagging", cloud, clock = 1_000)
+        fast.notes["n1"] = "версия 1"
+        fast.sync()
+        lagging.sync()
+        assertEquals("версия 1", lagging.notes["n1"])
+
+        // Часы lagging отстают от fast, но локальная правка всё равно должна победить монотонным Lamport-временем.
+        lagging.clock = 1_500
+        lagging.notes["n1"] = "версия 2 с отстающими часами"
+        lagging.sync()
+        fast.clock = 50_100
+        fast.sync()
+        assertEquals("версия 2 с отстающими часами", fast.notes["n1"])
+
+        // Обычный JSON с полем "v": 1 без salt/nonce/ct не должен ложно определяться как зашифрованный конверт.
+        val plainJson = """{"v": 1, "title": "Конспект"}""".toByteArray()
+        assertFalse(SyncCrypto.isEncrypted(plainJson))
+    }
 }

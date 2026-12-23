@@ -102,4 +102,49 @@ class InkSnapshotAndFormatTest {
         assertEquals(103f, bounds[2], 0.01f)
         assertEquals(103f, bounds[3], 0.01f)
     }
+
+    @Test
+    fun `empty stroke before grouped shape does not shift group ids and SavedChat preserves reverse flags`() {
+        val empty = Stroke(Tool.PEN, 0xFF000000.toInt(), 2f, FloatArray(0), groupId = 0L)
+        val g = 9001L
+        val edge1 = Stroke(Tool.PEN, 0xFF000000.toInt(), 3f, floatArrayOf(0f, 0f, 0.5f, 50f, 0f, 0.5f), groupId = g)
+        val edge2 = Stroke(Tool.PEN, 0xFF000000.toInt(), 3f, floatArrayOf(50f, 0f, 0.5f, 50f, 50f, 0.5f), groupId = g)
+        val page = InkPage(id = 123L, paper = Paper.GRID, strokes = mutableListOf(empty, edge1, edge2))
+
+        val baos = ByteArrayOutputStream()
+        InkFormat.write(page, baos)
+        val parsed = InkFormat.read(ByteArrayInputStream(baos.toByteArray()))
+        assertEquals(2, parsed.strokes.size)
+        assertEquals(g, parsed.strokes[0].groupId)
+        assertEquals(g, parsed.strokes[1].groupId)
+
+        val mark = app.nastavnik.ai.Mark(
+            kind = app.nastavnik.ai.MarkKind.HINT,
+            box = null,
+            text = "Стрелка влево-вверх",
+            drawing = app.nastavnik.ai.Drawing(app.nastavnik.ai.DrawingKind.ARROW, reverseX = true, reverseY = true),
+        )
+        val msg = app.nastavnik.ui.NotebookController.MentorChatMessage(
+            id = 1L,
+            isUser = false,
+            text = "",
+            kind = app.nastavnik.session.AskKind.USER,
+            answer = app.nastavnik.session.AnswerUi(
+                seq = 7L,
+                kind = app.nastavnik.session.AskKind.USER,
+                question = "Покажи стрелкой",
+                marks = listOf(mark),
+                streaming = false,
+                status = null,
+                done = false,
+                allGood = false,
+                errorText = null,
+            ),
+            timestamp = 1_000L,
+        )
+        val encoded = SavedChatCodec.encode(listOf(msg))
+        val decoded = SavedChatCodec.decode(encoded).single().answer!!.marks.single().drawing!!
+        assertTrue(decoded.reverseX)
+        assertTrue(decoded.reverseY)
+    }
 }

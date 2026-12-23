@@ -18,8 +18,11 @@ class ToggleActivity : ComponentActivity() {
         super.onResume()
         if (done) return
         done = true
-        if (BubbleService.running) BubbleService.stop(this)
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (BubbleService.running) {
+            BubbleService.stop(this)
+        } else {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
         finish()
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)

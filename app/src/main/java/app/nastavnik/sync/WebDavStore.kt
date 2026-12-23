@@ -28,7 +28,7 @@ class WebDavStore(
     private val http = (client ?: shared).newBuilder()
         .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("Authorization", Credentials.basic(login, password, Charsets.UTF_8)).build()) }
         .build()
-    private val known = HashSet<String>()
+    private val known = java.util.Collections.synchronizedSet(HashSet<String>())
 
     private fun url(path: String) = base + "/" + path.split('/').filter { it.isNotEmpty() }.joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
 
@@ -48,8 +48,12 @@ class WebDavStore(
             if (!r.isSuccessful) throw fail(r.code)
             to.parentFile?.mkdirs()
             val tmp = File(to.path + ".part")
-            r.body?.byteStream()?.use { input -> tmp.outputStream().use { input.copyTo(it) } } ?: return@withContext false
-            tmp.renameTo(to) || run { to.delete(); tmp.renameTo(to) }
+            try {
+                r.body?.byteStream()?.use { input -> tmp.outputStream().use { input.copyTo(it) } } ?: return@withContext false
+                tmp.renameTo(to) || run { to.delete(); tmp.renameTo(to) }
+            } finally {
+                if (tmp.exists()) tmp.delete()
+            }
         }
     }
 
@@ -111,7 +115,7 @@ class WebDavStore(
         private const val PROPFIND = """<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"""
         private val response = Regex("""<(?:\w+:)?response\b[^>]*>(.*?)</(?:\w+:)?response>""", RegexOption.DOT_MATCHES_ALL)
         private val href = Regex("""<(?:\w+:)?href>(.*?)</(?:\w+:)?href>""", RegexOption.DOT_MATCHES_ALL)
-        private val collection = Regex("""<(?:\w+:)?collection\s*/>""")
+        private val collection = Regex("""<(?:\w+:)?collection(?:\s[^>]*)?(?:/>|>\s*</(?:\w+:)?collection>)""")
 
         /** Имена файлов из ответа PROPFIND (сама папка и подпапки отбрасываются). */
         fun parseList(xml: String, dir: String): List<String> = response.findAll(xml).mapNotNull { m ->

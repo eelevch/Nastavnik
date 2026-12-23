@@ -346,7 +346,8 @@ fun MentorVisionLayer(
             isReadingPhase -> if (lineCount > 0) "Читаю лист · строк: $lineCount" else "Читаю лист…"
             isAnalyzingPhase -> if (lineCount > 0) "Анализирую шаг ${activeFocusIdx + 1} из $lineCount" else "Анализирую решение…"
             isCountingDown -> {
-                val leftSec = (((1f - ctl.autoCheckProgress) * 7f) + 0.8f).roundToInt().coerceIn(1, 7)
+                val totalSec = ctl.app.settings.load().watchPauseSec.takeIf { it > 0 } ?: 7
+                val leftSec = (((1f - ctl.autoCheckProgress) * totalSec) + 0.8f).roundToInt().coerceIn(1, totalSec)
                 "Автопроверка через $leftSec с"
             }
             else -> ""

@@ -112,6 +112,7 @@ object SessionPlanner {
         // 4. Добираем до targetSize из остальных тем пула, перемешивая
         val others = pool.filter { it.id != weakTarget?.id && it.id != stretchTopic?.id }
             .ifEmpty { pool }
+            .shuffled(rng)
         var idx = 0
         while (items.size < targetSize) {
             val t = others[idx % others.size]

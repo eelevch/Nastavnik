@@ -18,9 +18,11 @@ sealed interface Answer {
         is Num -> value.display()
         is NumSet -> if (values.isEmpty()) "нет корней" else values.distinct().sorted().joinToString("; ") { it.display() }
         is Point -> "(${x.display()}; ${y.display()})"
-        is Approx -> {
+        is Approx -> if (!value.isFinite()) {
+            value.toString()
+        } else {
             val rounded = kotlin.math.round(value * 1000.0) / 1000.0
-            if (rounded == rounded.toLong().toDouble()) {
+            if (abs(rounded) < 1e15 && rounded == rounded.toLong().toDouble()) {
                 Q.of(rounded.toLong()).display()
             } else {
                 Q.normalizeMinus(rounded.toString()).replace('-', '−').replace('.', ',')
@@ -61,8 +63,10 @@ object AnswerChecker {
 
     private fun stripPrefix(raw: String): String {
         var s = raw.trim()
-        s = LEADING_PREFIX.replaceFirst(s, "").trim()
-        return s
+        while (LEADING_PREFIX.containsMatchIn(s)) {
+            s = LEADING_PREFIX.replaceFirst(s, "").trim()
+        }
+        return s.trimEnd('.')
     }
 
     private fun parseExactValue(raw: String): Pair<Q?, String?> {
@@ -172,18 +176,22 @@ object AnswerChecker {
         }
         val rng = Random(42_1337L)
         var validChecks = 0
-        for (attempt in 0 until 32) {
-            val env = HashMap<String, Double>(expected.vars.size)
-            for (v in expected.vars) {
-                env[v] = rng.nextDouble(-6.0, 6.0)
-            }
-            val ev = try { expectedAst.evalDouble(env) } catch (_: Exception) { continue }
-            val av = try { actualAst.evalDouble(env) } catch (_: Exception) { continue }
-            if (!ev.isFinite() || !av.isFinite()) continue
-            validChecks++
-            val tol = 1e-5 * maxOf(1.0, abs(ev))
-            if (abs(av - ev) > tol) return Check.Wrong
+        val ranges = listOf(-6.0 to 6.0, 0.1 to 20.0)
+        for ((lo, hi) in ranges) {
             if (validChecks >= 7) break
+            for (attempt in 0 until 32) {
+                val env = HashMap<String, Double>(expected.vars.size)
+                for (v in expected.vars) {
+                    env[v] = rng.nextDouble(lo, hi)
+                }
+                val ev = try { expectedAst.evalDouble(env) } catch (_: Exception) { continue }
+                val av = try { actualAst.evalDouble(env) } catch (_: Exception) { continue }
+                if (!ev.isFinite() || !av.isFinite()) continue
+                validChecks++
+                val tol = 1e-5 * maxOf(1.0, abs(ev))
+                if (abs(av - ev) > tol) return Check.Wrong
+                if (validChecks >= 7) break
+            }
         }
         if (validChecks < 5) return Check.Unparsed("Не удалось сравнить выражение в области определения")
         return Check.Correct

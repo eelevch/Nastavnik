@@ -198,7 +198,8 @@ fun ScheduleScreen(onBack: (() -> Unit)?) {
                 }) { _, d -> acc += d }
             },
         ) { d ->
-            val lessons = week?.filter { it.date == d.toString() }?.sortedBy { it.start }
+            val lessons = week?.filter { it.date == d.toString() }
+                ?.sortedWith(compareBy<Lesson> { it.startTime ?: java.time.LocalTime.MAX }.thenBy { it.start })
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(start = 4.dp, top = 4.dp)) {
                     Text(d.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", ru)).replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleLarge)
@@ -361,7 +362,7 @@ fun LessonCard(l: Lesson, now: LocalDateTime, index: Int = 0, compact: Boolean =
                 }
             }
         }
-        if (live && start != null && end != null) {
+        if (live) {
             val total = Duration.between(start, end).toMinutes().coerceAtLeast(1)
             val passed = Duration.between(start, now).toMinutes().coerceIn(0, total)
             val p by animateFloatAsState(passed.toFloat() / total, tween(800), label = "progress")
@@ -369,7 +370,7 @@ fun LessonCard(l: Lesson, now: LocalDateTime, index: Int = 0, compact: Boolean =
             Text("Идёт сейчас · ещё ${durationText(total - passed)}", style = MaterialTheme.typography.labelMedium, color = color)
             Spacer(Modifier.height(6.dp))
             Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(color.copy(alpha = 0.18f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(p).clip(RoundedCornerShape(2.dp)).background(color))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(p.coerceIn(0f, 1f)).clip(RoundedCornerShape(2.dp)).background(color))
             }
         }
     }

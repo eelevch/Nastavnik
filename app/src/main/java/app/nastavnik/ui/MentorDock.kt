@@ -597,11 +597,13 @@ fun BoxScope.MentorDock(
                         scaleY = s
                     }
                     .drawBehind {
+                        val glowR = (size.minDimension * 0.85f).coerceAtLeast(1f)
                         drawCircle(
                             brush = Brush.radialGradient(
                                 listOf(glowColor.copy(alpha = if (draggingOrb) 0.45f else glowAlpha), Color.Transparent),
+                                radius = glowR,
                             ),
-                            radius = size.minDimension * 0.85f,
+                            radius = glowR,
                         )
                     }
                     .glass(CircleShape, 10.dp, strong = true)

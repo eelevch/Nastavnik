@@ -127,6 +127,20 @@ sealed interface Expr {
 
         private val FUNCTIONS = setOf("sqrt", "sin", "cos", "ln", "log", "abs")
 
+        private fun superscriptDigit(c: Char): Char? = when (c) {
+            '⁰' -> '0'
+            '¹' -> '1'
+            '²' -> '2'
+            '³' -> '3'
+            '⁴' -> '4'
+            '⁵' -> '5'
+            '⁶' -> '6'
+            '⁷' -> '7'
+            '⁸' -> '8'
+            '⁹' -> '9'
+            else -> null
+        }
+
         private fun tokenize(input: String): List<Token> {
             val s = Q.normalizeMinus(input)
             val out = ArrayList<Token>()
@@ -163,13 +177,14 @@ sealed interface Expr {
                         out += Token(TokKind.SQRT, "√")
                         i++
                     }
-                    c == '²' -> {
-                        out += Token(TokKind.SUP, "2")
-                        i++
-                    }
-                    c == '³' -> {
-                        out += Token(TokKind.SUP, "3")
-                        i++
+                    superscriptDigit(c) != null -> {
+                        val sb = StringBuilder()
+                        while (i < s.length) {
+                            val d = superscriptDigit(s[i]) ?: break
+                            sb.append(d)
+                            i++
+                        }
+                        out += Token(TokKind.SUP, sb.toString())
                     }
                     c == '+' || c == '-' || c == '^' -> {
                         out += Token(TokKind.OP, c.toString())

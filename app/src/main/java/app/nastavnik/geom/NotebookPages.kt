@@ -67,7 +67,8 @@ class NotebookPages(private val dir: File?) {
     }
 
     /** Где в «пролистывании» окажется кадр, совпавший со страницей [index] со сдвигом [dy]. */
-    fun positionOf(index: Int, dy: Int): Pair<Long, Int> = list[index].let { it.chain to it.pos - dy }
+    fun positionOf(index: Int, dy: Int): Pair<Long, Int> =
+        list.getOrNull(index)?.let { it.chain to it.pos - dy } ?: (System.currentTimeMillis() to 0)
 
     /** Добавить страницу в запомненный конспект. */
     fun add(image: ByteArray, small: ByteArray, thumb: Thumb, chain: Long, pos: Int, at: Long): NotebookPage {
@@ -79,6 +80,7 @@ class NotebookPages(private val dir: File?) {
 
     /** Та же страница, но свежее (дописали): заменяем снимок, место в конспекте сохраняем. */
     fun replace(index: Int, image: ByteArray, small: ByteArray, thumb: Thumb, at: Long): NotebookPage {
+        if (index !in list.indices) return add(image, small, thumb, at, 0, at)
         val old = list[index]
         remove(old)
         val page = NotebookPage(old.id, image, small, thumb, old.chain, old.pos, at)
@@ -120,13 +122,19 @@ class NotebookPages(private val dir: File?) {
             d.mkdirs()
             File(d, "${p.id}.jpg").writeBytes(p.image)
             File(d, "${p.id}.s.jpg").writeBytes(p.small)
-            DataOutputStream(File(d, "${p.id}.meta").outputStream().buffered()).use { o ->
+            val metaDst = File(d, "${p.id}.meta")
+            val metaTmp = File(d, "${p.id}.meta.tmp")
+            DataOutputStream(metaTmp.outputStream().buffered()).use { o ->
                 o.writeInt(META_VERSION)
                 o.writeLong(p.chain); o.writeInt(p.pos); o.writeLong(p.at)
                 val t = p.thumb
                 o.writeInt(t.cols); o.writeInt(t.rows); o.writeInt(t.screenW); o.writeInt(t.screenH)
                 o.writeInt(t.luma.size); t.luma.forEach { o.writeByte(it) }
                 o.writeInt(t.rowProfile.size); t.rowProfile.forEach { o.writeByte(it) }
+            }
+            if (!metaTmp.renameTo(metaDst)) {
+                metaDst.delete()
+                metaTmp.renameTo(metaDst)
             }
         }
     }
@@ -135,6 +143,7 @@ class NotebookPages(private val dir: File?) {
     fun load(now: Long) {
         val d = dir ?: return
         list.clear()
+        d.listFiles { f -> f.name.endsWith(".meta.tmp") }?.forEach { it.delete() }
         val metas = d.listFiles { f -> f.name.endsWith(".meta") }.orEmpty()
         for (m in metas) {
             val id = m.name.removeSuffix(".meta").toLongOrNull() ?: continue
@@ -143,8 +152,13 @@ class NotebookPages(private val dir: File?) {
                     require(i.readInt() == META_VERSION)
                     val chain = i.readLong(); val pos = i.readInt(); val at = i.readLong()
                     val cols = i.readInt(); val rows = i.readInt(); val sw = i.readInt(); val sh = i.readInt()
-                    val luma = IntArray(i.readInt()) { i.readUnsignedByte() }
-                    val profile = IntArray(i.readInt()) { i.readUnsignedByte() }
+                    require(cols in 1..1024 && rows in 1..4096 && sw in 1..16_384 && sh in 1..16_384)
+                    val lumaLen = i.readInt()
+                    require(lumaLen == cols * rows)
+                    val luma = IntArray(lumaLen) { i.readUnsignedByte() }
+                    val profLen = i.readInt()
+                    require(profLen in 0..(sh * Thumb.BANDS))
+                    val profile = IntArray(profLen) { i.readUnsignedByte() }
                     NotebookPage(
                         id, File(d, "$id.jpg").readBytes(), File(d, "$id.s.jpg").readBytes(),
                         Thumb(cols, rows, sw, sh, luma, profile), chain, pos, at,

@@ -248,10 +248,15 @@ class NastavnikApp : Application() {
             if (!BuildConfig.MASS) {
                 runCatching { Alarms.rescheduleAll(this@NastavnikApp) }
                 runCatching { GradesJob.schedule(this@NastavnikApp) }
-                runCatching { TelegramMetrics.reportAppOpen(this@NastavnikApp) }
+                runCatching { TelegramMetrics.reportAppOpen(this@NastavnikApp, appScope) }
             }
         }
         checkUpdateInBackground()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        runCatching { references.trimCache() }
     }
 
     private fun createChannels() {

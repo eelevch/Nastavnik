@@ -76,18 +76,20 @@ object RequestBuilder {
         return buildJsonObject {
             put("model", req.model)
             put("max_tokens", req.maxTokens)
-            if (req.promptCache && !req.compat) {
-                put("system", buildJsonArray {
-                    addJsonObject {
-                        put("type", "text")
-                        put("text", req.system)
-                        putJsonObject("cache_control") {
-                            put("type", "ephemeral")
+            if (req.system.isNotBlank()) {
+                if (req.promptCache && !req.compat) {
+                    put("system", buildJsonArray {
+                        addJsonObject {
+                            put("type", "text")
+                            put("text", req.system)
+                            putJsonObject("cache_control") {
+                                put("type", "ephemeral")
+                            }
                         }
-                    }
-                })
-            } else {
-                put("system", req.system)
+                    })
+                } else {
+                    put("system", req.system)
+                }
             }
             put("messages", messages)
             // effort понимают модели Claude 4.6 и новее; для старых id не отправляем.

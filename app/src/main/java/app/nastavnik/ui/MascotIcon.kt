@@ -205,7 +205,7 @@ fun MascotIcon(
         // 1. Внешнее свечение и концентрические звуковые волны.
         val haloAlpha = (0.16f + 0.20f * activeAura + 0.04f * hoverSin + 0.08f * smoothVoice * voicePresence)
             .coerceIn(0.05f, 0.48f)
-        val haloRadius = r * (1.28f + 0.16f * activeAura + 0.16f * smoothVoice * voicePresence)
+        val haloRadius = (r * (1.28f + 0.16f * activeAura + 0.16f * smoothVoice * voicePresence)).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 0.0f to haloColor.copy(alpha = haloAlpha),
@@ -294,7 +294,7 @@ fun MascotIcon(
                             0.86f to rimColor,
                             1.0f to rimColor,
                             center = coreCenter,
-                            radius = r * 1.24f,
+                            radius = (r * 1.24f).coerceAtLeast(1f),
                         ),
                         radius = r,
                         center = center,
@@ -313,7 +313,7 @@ fun MascotIcon(
                             0.0f to sparkColor.copy(alpha = blobAlphaA),
                             1.0f to Color.Transparent,
                             center = blobACenter,
-                            radius = r * 0.78f,
+                            radius = (r * 0.78f).coerceAtLeast(1f),
                         ),
                         radius = r * 0.78f,
                         center = blobACenter,
@@ -329,7 +329,7 @@ fun MascotIcon(
                             0.0f to coreColor.copy(alpha = blobAlphaB),
                             1.0f to Color.Transparent,
                             center = blobBCenter,
-                            radius = r * 0.70f,
+                            radius = (r * 0.70f).coerceAtLeast(1f),
                         ),
                         radius = r * 0.70f,
                         center = blobBCenter,
@@ -342,7 +342,7 @@ fun MascotIcon(
                             0.0f to Color.White.copy(alpha = 0.20f + 0.08f * writingMix),
                             1.0f to Color.Transparent,
                             center = sheenCenter,
-                            radius = r * 0.72f,
+                            radius = (r * 0.72f).coerceAtLeast(1f),
                         ),
                         radius = r * 0.72f,
                         center = sheenCenter,
@@ -350,7 +350,7 @@ fun MascotIcon(
                 }
 
                 // Тонкая световая кромка для чёткого контура на светлом и тёмном фоне.
-                val rimStrokeWidth = (r * 0.042f).coerceIn(0.8f, 1.5f.dp.toPx())
+                val rimStrokeWidth = (r * 0.042f).coerceIn(0.8f, 1.5f.dp.toPx().coerceAtLeast(0.8f))
                 drawCircle(
                     brush = Brush.verticalGradient(
                         0.0f to Color.White.copy(alpha = 0.30f),

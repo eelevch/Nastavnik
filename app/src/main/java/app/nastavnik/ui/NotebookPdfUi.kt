@@ -215,7 +215,8 @@ fun rememberNotebookPdfExporter(): NotebookPdfExportState {
                             text = "Сохранить как…",
                             icon = R.drawable.ic_pdf,
                         ) {
-                            saveAsLauncher.launch(res.file.name)
+                            runCatching { saveAsLauncher.launch(res.file.name) }
+                                .onFailure { actionNotice = "На устройстве не найден файловый менеджер." to Tone.ERROR }
                         }
                     }
                 }

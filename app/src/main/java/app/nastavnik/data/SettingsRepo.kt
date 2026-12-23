@@ -537,6 +537,7 @@ class SettingsRepo(private val context: Context) {
         val clean = key.trim()
         if (clean.isEmpty()) {
             vault.remove(keyName(p))
+            if (p == AiProvider.ANTHROPIC) vault.remove(K_API_KEY)
         } else {
             vault.putString(keyName(p), clean)
         }
@@ -718,6 +719,7 @@ class SettingsRepo(private val context: Context) {
                         }
                         editor.apply()
                     }
+                    legacyFile.delete()
                 }
             }
         }

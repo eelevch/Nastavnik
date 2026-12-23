@@ -214,7 +214,7 @@ internal fun ReferenceReader(
         }
         if (book.pages > 1) {
             Box(Modifier.fillMaxWidth().height(2.dp).background(Brand.Line)) {
-                Box(Modifier.fillMaxWidth((page + 1f) / book.pages).fillMaxHeight().background(Brand.Accent))
+                Box(Modifier.fillMaxWidth(((page + 1f) / book.pages.coerceAtLeast(1)).coerceIn(0f, 1f)).fillMaxHeight().background(Brand.Accent))
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
@@ -304,7 +304,12 @@ private fun cropFromViewRect(
     val cw = r - l
     val ch = b - t
     if (cw < 20 || ch < 20) return null
-    return runCatching { Bitmap.createBitmap(bitmap, l, t, cw, ch) }.getOrNull()
+    return runCatching {
+        val sub = Bitmap.createBitmap(bitmap, l, t, cw, ch)
+        // Если прямоугольник совпал со всей страницей, Android вернёт тот же экземпляр из кэша — копируем,
+        // чтобы recycle() при кодировании JPEG не уничтожил живой Bitmap страницы на экране.
+        if (sub === bitmap) bitmap.copy(Bitmap.Config.ARGB_8888, false) else sub
+    }.getOrNull()
 }
 
 @Composable
@@ -333,7 +338,13 @@ private fun ZoomablePage(
     Box(
         Modifier
             .fillMaxSize()
-            .onSizeChanged { viewSize = it },
+            .onSizeChanged { newSize ->
+                if (viewSize != IntSize.Zero && viewSize != newSize) {
+                    lassoPoints.clear()
+                    selectedRect = null
+                }
+                viewSize = newSize
+            },
     ) {
         Image(
             imgBitmap, description, contentScale = ContentScale.Fit,

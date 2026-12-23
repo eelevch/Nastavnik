@@ -63,11 +63,11 @@ fun NotebookViewer(notebookId: Long, onBack: () -> Unit) {
         value = withContext(nbs.disk) { nbs.store.meta(notebookId)?.let { it to nbs.store.loadPages(it) } }
         failed = value?.second.isNullOrEmpty()
     }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    var scale by remember(notebookId) { mutableFloatStateOf(1f) }
+    var offset by remember(notebookId) { mutableStateOf(Offset.Zero) }
     val state = rememberTransformableState { zoom, pan, _ ->
         scale = (scale * zoom).coerceIn(1f, 4f)
-        offset = if (scale <= 1f) Offset.Zero else offset + pan
+        offset = if (scale <= 1.01f) Offset.Zero else offset + pan
     }
     val shownScale by animateFloatAsState(scale, spring(dampingRatio = 0.85f, stiffness = 600f), label = "zoom")
 
@@ -108,9 +108,16 @@ fun NotebookViewer(notebookId: Long, onBack: () -> Unit) {
             LazyColumn(
                 Modifier
                     .fillMaxSize()
-                    .transformable(state, lockRotationOnZoomPan = true)
-                    .pointerInput(Unit) { detectTapGestures(onDoubleTap = { scale = if (scale > 1.2f) 1f else 2.2f; if (scale == 1f) offset = Offset.Zero }) }
-                    .graphicsLayer { scaleX = shownScale; scaleY = shownScale; translationX = offset.x; translationY = offset.y },
+                    .transformable(state, canPan = { scale > 1.01f }, lockRotationOnZoomPan = true)
+                    .pointerInput(notebookId) { detectTapGestures(onDoubleTap = { scale = if (scale > 1.2f) 1f else 2.2f; if (scale == 1f) offset = Offset.Zero }) }
+                    .graphicsLayer {
+                        scaleX = shownScale
+                        scaleY = shownScale
+                        val maxDx = ((size.width * (shownScale - 1f)) * 0.5f).coerceAtLeast(0f)
+                        val maxDy = ((size.height * (shownScale - 1f)) * 0.5f).coerceAtLeast(0f)
+                        translationX = offset.x.coerceIn(-maxDx, maxDx)
+                        translationY = offset.y.coerceIn(-maxDy, maxDy)
+                    },
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {

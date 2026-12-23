@@ -72,13 +72,13 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
             "Уведомления",
             "Чтобы вовремя напоминать о парах и расписании.",
             done = notif, actionLabel = "Разрешить",
-            action = { if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+            action = { if (Build.VERSION.SDK_INT >= 33) runCatching { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) } },
         ),
         Step(
             "Микрофон",
             "Чтобы задавать вопросы голосом. Можно пропустить.",
             done = mic, actionLabel = "Разрешить",
-            action = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+            action = { runCatching { micLauncher.launch(Manifest.permission.RECORD_AUDIO) } },
             optional = true,
         ),
         Step(

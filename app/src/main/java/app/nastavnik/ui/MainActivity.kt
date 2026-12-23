@@ -207,7 +207,8 @@ class MainActivity : ComponentActivity() {
                         tablet && target == SCREEN_SCHEDULE -> { tabletTab = TabletTab.SCHEDULE; screen = SCREEN_HOME }
                         tablet && target == SCREEN_GRADES -> { tabletTab = TabletTab.GRADES; screen = SCREEN_HOME }
                         tablet && target == SCREEN_SETTINGS -> { tabletTab = TabletTab.SETTINGS; screen = SCREEN_HOME }
-                        target == SCREEN_REVIEW -> { screen = SCREEN_HOME }
+                        target == SCREEN_REVIEW || target == SCREEN_CLEAN || target == SCREEN_CLEAN_TEST ||
+                            target == SCREEN_HISTORY || target == SCREEN_TRAINING -> { screen = SCREEN_HOME }
                         else -> screen = target
                     }
                 }
@@ -555,7 +556,7 @@ class MainActivity : ComponentActivity() {
                     notebookId = meta.id
                     screen = if (app.isTablet()) SCREEN_NOTEBOOK else SCREEN_VIEWER
                 }
-            } else if (BuildConfig.MASS) {
+            } else {
                 android.widget.Toast.makeText(
                     this@MainActivity,
                     "Не удалось импортировать файл в тетрадь",
@@ -572,11 +573,7 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> listOfNotNull(intent.data)
             else -> emptyList()
         }
-        return if (BuildConfig.MASS) {
-            raw.filter { it.scheme.equals("content", ignoreCase = true) }
-        } else {
-            raw
-        }
+        return raw.filter { it.scheme.equals("content", ignoreCase = true) }
     }
 
     private fun massRouteFrom(intent: Intent): MassRoute? {
@@ -663,7 +660,7 @@ class MainActivity : ComponentActivity() {
                 runCatching { StudyWidget.refresh(this@MainActivity) }
                 runCatching { app.grades.refresh(); app.grades.refreshLks() }
                 runCatching { LessonQuiet.update(this@MainActivity) }
-                runCatching { TelegramMetrics.reportAppOpen(this@MainActivity) }
+                runCatching { TelegramMetrics.reportAppOpen(this@MainActivity, app.appScope) }
             }
         }
         app.checkUpdateInBackground()
@@ -684,7 +681,7 @@ class MainActivity : ComponentActivity() {
                     window.attributes = lp
                 }
             }
-        } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+        } else {
             runCatching {
                 @Suppress("DEPRECATION")
                 val modes = window.windowManager.defaultDisplay.supportedModes
@@ -717,16 +714,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
-            val fromStylus = event.isFromSource(android.view.InputDevice.SOURCE_STYLUS) ||
+    private fun isStylusBackKey(keyCode: Int, event: android.view.KeyEvent): Boolean =
+        keyCode == android.view.KeyEvent.KEYCODE_BACK && (
+            event.isFromSource(android.view.InputDevice.SOURCE_STYLUS) ||
                 (event.source and android.view.InputDevice.SOURCE_BLUETOOTH_STYLUS != 0)
-            if (fromStylus) {
-                // Нажатие кнопки пера / жест стилуса не должны закрывать тетрадь или выходить из приложения.
-                return true
-            }
-        }
-        return super.dispatchKeyEvent(event)
+            )
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (isStylusBackKey(keyCode, event)) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (isStylusBackKey(keyCode, event)) return true
+        return super.onKeyUp(keyCode, event)
     }
 
     private fun ensureDebugVisionNotebook(): Long {

@@ -35,6 +35,7 @@ object NotebookPdfExporter {
     const val A4_W_PT: Int = 595
     const val TARGET_RENDER_WIDTH_PX: Int = 2200
     const val MAX_RENDER_PIXELS: Int = 7_500_000
+    private const val MAX_SIDE_PX: Int = 16_384
     private const val MAX_BG_SIDE: Int = 2400
     private const val JPEG_QUALITY: Int = 94
     private const val STALE_EXPORT_MS: Long = 24L * 60L * 60L * 1000L
@@ -74,12 +75,15 @@ object NotebookPdfExporter {
     ): Pair<Int, Int> {
         val safeW = pageWidthUnits.takeIf { it.isFinite() && it > 1f } ?: PAGE_W
         val safeH = pageHeightUnits.takeIf { it.isFinite() && it > 1f } ?: A4_H
-        val ratio = safeH / safeW
-        var w = targetWidthPx.coerceIn(400, 3200)
-        var h = (w * ratio).roundToInt().coerceAtLeast(1)
+        val ratio = (safeH / safeW).coerceIn(0.05f, 40f)
+        var w = targetWidthPx.coerceIn(200, 3200)
+        var h = (w * ratio).roundToInt().coerceIn(1, MAX_SIDE_PX)
         if (w.toLong() * h.toLong() > maxPixels.toLong()) {
-            w = sqrt(maxPixels.toDouble() / ratio).toInt().coerceIn(400, targetWidthPx)
-            h = (w * ratio).roundToInt().coerceAtLeast(1)
+            w = sqrt(maxPixels.toDouble() / ratio).toInt().coerceIn(64, targetWidthPx)
+            h = (w * ratio).roundToInt().coerceIn(1, MAX_SIDE_PX)
+            if (w.toLong() * h.toLong() > maxPixels.toLong()) {
+                w = (maxPixels / h).coerceAtLeast(64)
+            }
         }
         return w to h
     }

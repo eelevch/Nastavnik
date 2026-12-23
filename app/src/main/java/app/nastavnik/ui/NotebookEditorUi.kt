@@ -719,7 +719,7 @@ fun Swatch(color: Color, selected: Boolean, description: String, marker: Boolean
 /** Толщина: ползунок и живая точка — видно, какой будет линия. */
 @Composable
 private fun WidthSlider(value: Float, range: ClosedFloatingPointRange<Float>, color: Color, onChange: (Float) -> Unit) {
-    var v by remember(value) { mutableStateOf(value) }
+    var v by remember(value) { androidx.compose.runtime.mutableFloatStateOf(value) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.width(170.dp)) {
             AppSlider(v, { v = it }, { onChange(v) }, range)

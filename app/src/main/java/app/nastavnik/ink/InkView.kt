@@ -176,6 +176,7 @@ class InkView(context: Context) : View(context) {
         removeCallbacks(flingStep)
         removeCallbacks(holdEraser)
         removeCallbacks(snapShape)
+        removeCallbacks(postResizeRefresh)
         morphAnim?.cancel()
         shapePreview = emptyList()
         morph = null
@@ -271,10 +272,12 @@ class InkView(context: Context) : View(context) {
     fun eraseInPageRect(region: RectF): Int {
         val p = page ?: return 0
         val hit = RectF(region).apply { inset(-4f, -4f) }
-        val goneStrokes = p.strokes.filter { s ->
-            val b = s.bounds()
-            RectF.intersects(hit, RectF(b[0], b[1], b[2], b[3]))
-        }
+        val goneStrokes = p.expandGroups(
+            p.strokes.filter { s ->
+                val b = s.bounds()
+                RectF.intersects(hit, RectF(b[0], b[1], b[2], b[3]))
+            }
+        )
         val goneTexts = p.texts.filter { t ->
             val b = t.bounds()
             RectF.intersects(hit, RectF(b[0], b[1], b[2], b[3]))
@@ -657,6 +660,12 @@ class InkView(context: Context) : View(context) {
     }
 
     private var resizingUntil = 0L
+    private val postResizeRefresh = Runnable {
+        if (!detached && SystemClock.uptimeMillis() >= resizingUntil) {
+            page?.let { if (!renderInFlight && needsViewportRefresh(it)) scheduleAsyncRender(it) }
+            invalidate()
+        }
+    }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         if (!fitted || oldw == 0) {
@@ -674,11 +683,8 @@ class InkView(context: Context) : View(context) {
             zoomChanged()
             resizingUntil = SystemClock.uptimeMillis() + 400L
             invalidate()
-            postDelayed({
-                if (SystemClock.uptimeMillis() >= resizingUntil) {
-                    invalidate()
-                }
-            }, 420L)
+            removeCallbacks(postResizeRefresh)
+            postDelayed(postResizeRefresh, 420L)
         }
     }
 
@@ -1035,7 +1041,8 @@ class InkView(context: Context) : View(context) {
             return true
         }
         val ratio = if (frontScale > 0f) scale / frontScale else 2f
-        return if (moving) {
+        val transientScale = moving || SystemClock.uptimeMillis() < resizingUntil
+        return if (transientScale) {
             ratio > 1.75f || ratio < 0.55f
         } else {
             ratio > 1.15f || ratio < 0.85f
@@ -1089,10 +1096,11 @@ class InkView(context: Context) : View(context) {
                         infinite = infiniteSnap,
                     )
                 }
+                if (detached || resultBmp == null) return@execute
                 post {
                     if (taskId != activeRenderTaskId) return@post
                     renderInFlight = false
-                    if (detached || page !== p || resultBmp == null) {
+                    if (detached || page !== p) {
                         return@post
                     }
                     if (gen != renderGen.get()) {
@@ -1178,9 +1186,6 @@ class InkView(context: Context) : View(context) {
             )
             if (initBmp != null) {
                 val oldFront = frontBmp
-                if (oldFront != null && oldFront !== initBmp && !oldFront.isRecycled) {
-                    spareBmp = oldFront
-                }
                 frontBmp = initBmp
                 frontCanvas = Canvas(initBmp)
                 frontRect.set(tmpTargetRect)
@@ -1190,6 +1195,13 @@ class InkView(context: Context) : View(context) {
                 frontScale = targetScale
                 frontPage = p
                 frontValid = true
+                if (oldFront != null && oldFront !== initBmp && !oldFront.isRecycled) {
+                    postOnAnimation {
+                        if (!detached && spareBmp == null && oldFront !== frontBmp && !oldFront.isRecycled) {
+                            spareBmp = oldFront
+                        }
+                    }
+                }
             }
         }
         val bmp = frontBmp
@@ -1540,13 +1552,17 @@ class InkView(context: Context) : View(context) {
         return super.onGenericMotionEvent(e)
     }
 
+    private val gestureLeftRect = android.graphics.Rect()
+    private val gestureRightRect = android.graphics.Rect()
+    private val gestureExclusionList = listOf(gestureLeftRect, gestureRightRect)
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        if (changed && Build.VERSION.SDK_INT >= 29 && width > 0 && height > 0) {
+        if (changed && width > 0 && height > 0) {
             val edgeW = (32 * density).toInt()
-            val leftRect = android.graphics.Rect(0, 0, edgeW, height)
-            val rightRect = android.graphics.Rect((width - edgeW).coerceAtLeast(0), 0, width, height)
-            systemGestureExclusionRects = listOf(leftRect, rightRect)
+            gestureLeftRect.set(0, 0, edgeW, height)
+            gestureRightRect.set((width - edgeW).coerceAtLeast(0), 0, width, height)
+            systemGestureExclusionRects = gestureExclusionList
         }
     }
 
@@ -1749,6 +1765,7 @@ class InkView(context: Context) : View(context) {
     private var twoFingerAt = 0L
     private var twoFingerMoved = false
     private var maxPointers = 0
+    private var gestureHadPen = false
 
     // Начало перетаскивания (лассо, фигура) в единицах страницы.
     private var startPX = 0f
@@ -1902,7 +1919,7 @@ class InkView(context: Context) : View(context) {
                 else -> Mode.LASSO
             }
             EditTool.SHAPE -> Mode.SHAPE
-            EditTool.TEXT -> Mode.DRAW
+            EditTool.TEXT -> Mode.TEXT
         }
     }
 
@@ -2129,6 +2146,7 @@ class InkView(context: Context) : View(context) {
                 maxPointers = 1
                 hovering = false
                 val pen = isPen(e, 0)
+                gestureHadPen = pen
                 if (pen && Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(e)
                 lastX = e.x; lastY = e.y
                 downAt = SystemClock.uptimeMillis(); downX = e.x; downY = e.y
@@ -2169,6 +2187,7 @@ class InkView(context: Context) : View(context) {
                 maxPointers = maxOf(maxPointers, e.pointerCount)
                 val ai = e.actionIndex
                 if (ai !in 0 until e.pointerCount) return true
+                if (isPen(e, ai)) gestureHadPen = true
                 if (isPen(e, ai) && (mode == Mode.PAN || mode == Mode.NONE)) {
                     // Ладонь легла раньше пера: ладонь не двигает лист, работает перо.
                     endMoving()
@@ -2183,7 +2202,7 @@ class InkView(context: Context) : View(context) {
                     removeCallbacks(holdEraser); removeCallbacks(snapShape)
                     when (mode) {
                         Mode.DRAW -> if ((current?.rawSize ?: 0) < 3 * 6) current = null else commitStroke(p)
-                        Mode.ERASE -> finishErase(p)
+                        Mode.ERASE -> cancelErase(p)
                         Mode.LASSO -> lassoPath.clear()
                         Mode.MOVE -> { moveDx = 0f; moveDy = 0f; reportSelection() }
                         Mode.RESIZE -> { resizeScale = 1f; reportSelection() }
@@ -2251,7 +2270,7 @@ class InkView(context: Context) : View(context) {
                 when (mode) {
                     Mode.PAN -> {
                         velocity?.addMovement(e)
-                        val isTwoFingerTap = maxPointers == 2 && !twoFingerMoved && (SystemClock.uptimeMillis() - twoFingerAt) < TAP_MS
+                        val isTwoFingerTap = !gestureHadPen && maxPointers == 2 && !twoFingerMoved && (SystemClock.uptimeMillis() - twoFingerAt) < TAP_MS
                         if (isTwoFingerTap) {
                             endMoving()
                             if (undo.canUndo) {
@@ -2282,7 +2301,7 @@ class InkView(context: Context) : View(context) {
                 morph = null
                 shapePreview = emptyList()
                 lassoPath.clear()
-                if (mode == Mode.ERASE) finishErase(p)
+                if (mode == Mode.ERASE) cancelErase(p)
                 if (mode == Mode.MOVE) { moveDx = 0f; moveDy = 0f }
                 if (mode == Mode.RESIZE) { resizeScale = 1f }
                 if (tempEraser) {
@@ -2437,6 +2456,18 @@ class InkView(context: Context) : View(context) {
         invalidateCache()
     }
 
+    private fun cancelErase(p: InkPage) {
+        val before = eraseBefore
+        eraseBefore = null
+        if (erasedAny && before != null) {
+            erasedAny = false
+            p.set(before.first, before.second)
+            invalidateCache()
+        } else {
+            erasedAny = false
+        }
+    }
+
     private fun finishErase(p: InkPage) {
         val before = eraseBefore
         eraseBefore = null
@@ -2500,6 +2531,7 @@ class InkView(context: Context) : View(context) {
         removeCallbacks(flingStep)
         removeCallbacks(holdEraser)
         removeCallbacks(snapShape)
+        removeCallbacks(postResizeRefresh)
         matrixAnim?.cancel()
         antsAnim?.cancel()
         selectAnim?.cancel()

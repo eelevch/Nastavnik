@@ -56,8 +56,7 @@ class WakeService : Service() {
         // Сразу в передний план — иначе система остановит сервис.
         val n = notification()
         runCatching {
-            if (Build.VERSION.SDK_INT >= 29) startForeground(WakeAlarm.NOTIFY_RING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            else startForeground(WakeAlarm.NOTIFY_RING, n)
+            startForeground(WakeAlarm.NOTIFY_RING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         }.onFailure {
             // Не дали стать сервисом переднего плана — хотя бы громкое уведомление на канале будильника.
             runCatching { getSystemService(NotificationManager::class.java).notify(WakeAlarm.NOTIFY_RING, n) }

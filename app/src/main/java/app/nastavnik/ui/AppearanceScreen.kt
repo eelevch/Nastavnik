@@ -323,7 +323,7 @@ private fun DrawScope.squiggle(start: Offset, width: Float, color: Color) {
         var up = true
         while (x < start.x + width) {
             val nx = x + 14f
-            quadraticBezierTo(x + 7f, start.y + if (up) -9f else 9f, nx, start.y)
+            quadraticTo(x + 7f, start.y + if (up) -9f else 9f, nx, start.y)
             x = nx
             up = !up
         }
@@ -369,8 +369,10 @@ private fun ThemeCard(p: Palette, selected: Boolean, onClick: () -> Unit) {
         ) {
             Canvas(Modifier.fillMaxWidth().height(110.dp)) {
                 drawRect(p.paper)
-                fun blob(c: Color, x: Float, y: Float, r: Float) =
-                    drawCircle(Brush.radialGradient(listOf(c, c.copy(alpha = 0f)), Offset(x, y), r), r, Offset(x, y))
+                fun blob(c: Color, x: Float, y: Float, r: Float) {
+                    val safeR = r.coerceAtLeast(1f)
+                    drawCircle(Brush.radialGradient(listOf(c, c.copy(alpha = 0f)), Offset(x, y), safeR), safeR, Offset(x, y))
+                }
                 blob(p.blobA, size.width * 0.9f, size.height * 0.1f, size.width * 0.6f)
                 blob(p.blobB, size.width * 0.05f, size.height * 0.6f, size.width * 0.5f)
                 blob(p.blobC, size.width * 0.85f, size.height, size.width * 0.5f)
@@ -492,7 +494,7 @@ fun MascotStyleCard(
         ) {
             Canvas(Modifier.matchParentSize()) {
                 val c = Offset(size.width * (if (isSpatialDemo) 0.28f else 0.5f), size.height * 0.38f)
-                val rad = size.maxDimension * 0.62f
+                val rad = (size.maxDimension * 0.62f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         0.0f to stageGlow.copy(alpha = 0.24f),
@@ -728,7 +730,7 @@ private fun MascotColorSwatch(
                         0.88f to Color(stops.rimArgb),
                         1.0f to Color(stops.rimArgb),
                         center = Offset(c.x - r * 0.10f, c.y - r * 0.10f),
-                        radius = r * 1.24f,
+                        radius = (r * 1.24f).coerceAtLeast(1f),
                     ),
                     radius = r,
                     center = c,

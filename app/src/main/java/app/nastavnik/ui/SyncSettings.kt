@@ -197,7 +197,7 @@ fun SyncSection() {
 fun DeviceSection(tablet: Boolean = false, showRole: Boolean = false) {
     val context = LocalContext.current
     val repo = context.app.settings
-    var alert by remember { mutableStateOf(repo.lessonAlertMin()) }
+    var alert by remember { androidx.compose.runtime.mutableIntStateOf(repo.lessonAlertMin()) }
     SectionCard("Уведомления и пары") {
         FieldLabel("Перед парой", "Живое уведомление: аудитория, отсчёт до конца пары или перемены.")
         Segmented(listOf(0 to "Выкл.", 5 to "за 5 мин", 10 to "за 10", 15 to "за 15"), alert) {

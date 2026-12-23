@@ -341,7 +341,7 @@ fun TabRowBar(
                     )
                     Box(
                         Modifier
-                            .offset(x = pillX)
+                            .offset { androidx.compose.ui.unit.IntOffset(pillX.roundToPx(), 0) }
                             .width(slotW)
                             .fillMaxHeight()
                             .padding(horizontal = 4.dp, vertical = 5.dp)

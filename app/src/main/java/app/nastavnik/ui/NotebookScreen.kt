@@ -220,7 +220,9 @@ fun NotebookScreen(
     val wide = screenWidthDp >= 840
     // Окно чата больше не открывается само: с наставником можно общаться прямо на листе.
     var panel by rememberSaveable(notebookId) { mutableStateOf(false) }
-    val dock = rememberReferenceDock(notebookId) { panel = false }
+    BackHandler(enabled = ctl.selection != null) { ctl.clearSelection() }
+    BackHandler(enabled = panel) { panel = false }
+    val dock = rememberReferenceDock(notebookId) { if (!wide) panel = false }
     var quickProblem by remember { mutableStateOf<String?>(null) }
     val settingsRepo = context.app.settings
     val appSettings by remember { settingsRepo.flow() }.collectAsStateWithLifecycle(initialValue = settingsRepo.load())
@@ -387,9 +389,9 @@ fun NotebookScreen(
             ReferenceWorkspace(
                 dock = dock,
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                obstructed = panel,
+                obstructed = panel && !wide,
                 lassoFromEditor = ctl.editTool == app.nastavnik.ink.EditTool.LASSO,
-                onExpand = { panel = false },
+                onExpand = { if (!wide) panel = false },
                 onExplainSnippet = { crop, title, pg ->
                     ctl.askReferenceSnippet(crop, title, pg)
                     if (!dockOn) panel = true
@@ -607,6 +609,7 @@ private fun PanelSplitter(
 ) {
     var isDragging by remember { mutableStateOf(false) }
     val density = LocalDensity.current
+    val onDrag by androidx.compose.runtime.rememberUpdatedState(onDragDeltaDp)
     val lineWidth by animateDpAsState(if (isDragging) 3.dp else 1.5.dp, label = "splitterLine")
     val handleWidth by animateDpAsState(if (isDragging) 8.dp else 5.dp, label = "splitterHandleW")
     val handleColor by animateColorAsState(if (isDragging) Brand.Accent else Brand.InkSoft.copy(alpha = 0.5f), label = "splitterHandleColor")
@@ -623,7 +626,7 @@ private fun PanelSplitter(
                     onDragCancel = { isDragging = false },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
-                        onDragDeltaDp(dragAmount / density.density)
+                        onDrag(dragAmount / density.density)
                     }
                 )
             }
@@ -706,8 +709,8 @@ private fun NotebookTopBar(
     val effectiveBusy = mentorState.busy || (ctl.debugVisionAnswer?.streaming == true)
     val rowScroll = rememberScrollState()
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val isWide = screenWidthDp >= 600
-    val inlineTools = isWide && (NotebookBarItem.TOOL_BAR_TOGGLE in ctl.topBarItems)
+    val isWide = screenWidthDp >= 900
+    val inlineTools = isWide
 
     @Composable
     fun renderBarItem(item: NotebookBarItem) {
@@ -921,12 +924,16 @@ private fun NotebookTopBar(
 
             if (inlineTools) {
                 // На планшете — всё в ОДНУ тонкую строку на одном уровне; панель кистей занимает всё свободное пространство
+                val hasSlot = NotebookBarItem.TOOL_BAR_TOGGLE in ctl.topBarItems
                 ctl.topBarItems.forEach { item ->
                     if (item == NotebookBarItem.TOOL_BAR_TOGGLE) {
                         TopToolBar(ctl, Modifier.weight(1f))
                     } else {
                         renderBarItem(item)
                     }
+                }
+                if (!hasSlot) {
+                    TopToolBar(ctl, Modifier.weight(1f))
                 }
             } else {
                 Row(
@@ -1412,7 +1419,7 @@ private fun MentorPanel(
     val mentorState by ctl.mentor.state.collectAsState()
     val effectiveAnswer = mentorState.answer ?: ctl.debugVisionAnswer
     val busy = mentorState.busy || (ctl.debugVisionAnswer?.streaming == true)
-    var lastSpokenSeq by remember { mutableStateOf(0L) }
+    var lastSpokenSeq by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     val latestAnswer = ctl.chatMessages.lastOrNull { !it.isUser }?.answer ?: effectiveAnswer
     LaunchedEffect(voiceOnly, latestAnswer?.seq, latestAnswer?.streaming) {
         if (voiceOnly && latestAnswer != null && !latestAnswer.streaming && latestAnswer.seq != lastSpokenSeq && latestAnswer.marks.isNotEmpty()) {
@@ -2636,36 +2643,36 @@ private fun ExamCard(ctl: NotebookController) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(painterResource(R.drawable.ic_timer), contentDescription = null, tint = Brand.OnInk, modifier = Modifier.size(22.dp))
-            Text("Контрольная · осталось %d:%02d".format(min, sec), style = MaterialTheme.typography.titleMedium, color = Brand.OnInk)
+            Icon(painterResource(R.drawable.ic_timer), contentDescription = null, tint = Brand.OnAccent, modifier = Modifier.size(22.dp))
+            Text("Контрольная · осталось %d:%02d".format(min, sec), style = MaterialTheme.typography.titleMedium, color = Brand.OnAccent)
         }
         Text(
             "Наставник молчит, пока не сдашь работу. Потом он проверит всё целиком и поставит оценку.",
             style = MaterialTheme.typography.bodySmall,
-            color = Brand.OnInk.copy(alpha = 0.75f),
+            color = Brand.OnAccent.copy(alpha = 0.78f),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
                 Modifier
                     .clip(CircleShape)
-                    .background(Brand.OnInk)
+                    .background(Brand.OnAccent)
                     .clickable { ctl.submitExam() }
                     .padding(horizontal = 18.dp, vertical = 11.dp),
-            ) { Text("Сдать работу", style = MaterialTheme.typography.labelLarge, color = Brand.Ink) }
+            ) { Text("Сдать работу", style = MaterialTheme.typography.labelLarge, color = Brand.Accent) }
             Box(
                 Modifier
                     .clip(CircleShape)
-                    .background(Brand.OnInk.copy(alpha = 0.14f))
+                    .background(Brand.OnAccent.copy(alpha = 0.16f))
                     .clickable { ctl.cancelExam() }
                     .padding(horizontal = 18.dp, vertical = 11.dp),
-            ) { Text("Прервать", style = MaterialTheme.typography.labelLarge, color = Brand.OnInk) }
+            ) { Text("Прервать", style = MaterialTheme.typography.labelLarge, color = Brand.OnAccent) }
         }
     }
 }
 
 @Composable
 private fun ExamDialog(onStart: (Int) -> Unit, onDismiss: () -> Unit) {
-    var minutes by remember { mutableStateOf(45) }
+    var minutes by remember { androidx.compose.runtime.mutableIntStateOf(45) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Контрольная") },

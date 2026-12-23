@@ -124,6 +124,7 @@ private fun Growth(events: List<Event>, now: Long) {
 /** Столбики за 14 дней, сегодняшний — справа. Касание столбика показывает число занятий в тот день. */
 @Composable
 private fun ActivityChart(days: List<Int>, now: Long) {
+    if (days.isEmpty()) return
     var selected by remember(days) { mutableIntStateOf(days.lastIndex) }
     val max = (days.maxOrNull() ?: 0).coerceAtLeast(1)
     val dates = remember(now, days.size) {
@@ -134,7 +135,7 @@ private fun ActivityChart(days: List<Int>, now: Long) {
             }.time
         }
     }
-    val dayFmt = remember { SimpleDateFormat("d MMMM", Locale("ru")) }
+    val dayFmt = remember { SimpleDateFormat("d MMMM", Locale.forLanguageTag("ru")) }
     val accent = Brand.Accent
     val track = Brand.Ink.copy(alpha = 0.1f)
     Column(
@@ -164,14 +165,14 @@ private fun ActivityChart(days: List<Int>, now: Long) {
                 .semantics { contentDescription = "Занятия по дням за две недели: " + days.joinToString(", ") }
                 .pointerInput(days) {
                     detectTapGestures { p ->
-                        val slot = size.width / days.size
+                        val slot = (size.width.toFloat() / days.size).coerceAtLeast(1f)
                         selected = (p.x / slot).toInt().coerceIn(0, days.lastIndex)
                     }
                 },
         ) {
             val slot = size.width / days.size
-            val gap = 6.dp.toPx()
-            val w = slot - gap
+            val gap = minOf(6.dp.toPx(), slot * 0.4f)
+            val w = (slot - gap).coerceAtLeast(1f)
             val r = 4.dp.toPx()
             days.forEachIndexed { i, v ->
                 val x = i * slot + gap / 2
@@ -239,7 +240,7 @@ private fun WeakTopics(topics: List<Pair<String, Int>>) {
                 ) {
                     Box(
                         Modifier
-                            .fillMaxWidth(n.toFloat() / max)
+                            .fillMaxWidth((n.toFloat() / max).coerceIn(0f, 1f))
                             .height(6.dp)
                             .clip(CircleShape)
                             .background(Brand.Error),

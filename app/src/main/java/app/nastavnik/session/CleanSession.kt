@@ -155,7 +155,7 @@ class CleanSession(private val app: NastavnikApp, private val scope: CoroutineSc
                 val parsed = withContext(Dispatchers.Default) { CleanNoteParser.parse(completion.text) }
                 val note = parsed.copy(
                     subject = parsed.subject.trim(),
-                    date = SimpleDateFormat("d MMMM yyyy", Locale("ru")).format(Date()),
+                    date = SimpleDateFormat("d MMMM yyyy", Locale.forLanguageTag("ru")).format(Date()),
                 )
                 _state.value = CleanState.Preview(shots, note, CleanNoteParser.toJson(note))
                 return
@@ -182,6 +182,7 @@ class CleanSession(private val app: NastavnikApp, private val scope: CoroutineSc
     /** Сохранить PDF+PNG и отправить в приложение для записей. [host] — окно, куда временно встраивается WebView для экспорта. */
     fun save(host: ViewGroup, conversationId: Long?) {
         val s = _state.value as? CleanState.Preview ?: return
+        job?.cancel()
         job = scope.launch {
             _state.value = CleanState.Saving(s.shots, s.note, s.json)
             try {

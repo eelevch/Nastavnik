@@ -1,7 +1,6 @@
 package app.nastavnik.data
 
-import android.app.AlarmManager
-import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import app.nastavnik.BuildConfig
@@ -40,7 +39,7 @@ internal object BackupArchive {
             zip.write("${BackupLayout.MAGIC}\n${System.currentTimeMillis()}\n".toByteArray())
             zip.closeEntry()
             File(dataDir, "databases").listFiles()
-                ?.filter { it.isFile && it.name.startsWith(AppDatabase.DB_NAME) }
+                ?.filter { it.isFile && it.name.startsWith(AppDatabase.DB_NAME) && !it.name.endsWith("-shm") }
                 ?.forEach { put("db/${it.name}", it) }
             File(dataDir, "shared_prefs/${BackupLayout.PREFS_FILE}")
                 .takeIf { it.exists() }
@@ -99,6 +98,10 @@ internal object BackupArchive {
                     totalRead += n
                 }
                 return n
+            }
+
+            override fun close() {
+                input.close()
             }
         }
 
@@ -187,11 +190,14 @@ internal object BackupArchive {
 
             beforeSwap()
 
-            // Подмена базы данных
-            val dbDst = File(dataDir, "databases").apply { mkdirs() }
-            dbDst.listFiles()?.filter { it.name.startsWith(AppDatabase.DB_NAME) }?.forEach { it.delete() }
-            File(staging, "databases").listFiles()?.forEach { src ->
-                copyOrMove(src, File(dbDst, src.name))
+            // Подмена базы данных (только если в архиве действительно есть база)
+            val stagedDbFiles = File(staging, "databases").listFiles()?.filter { it.isFile }.orEmpty()
+            if (stagedDbFiles.isNotEmpty()) {
+                val dbDst = File(dataDir, "databases").apply { mkdirs() }
+                dbDst.listFiles()?.filter { it.name.startsWith(AppDatabase.DB_NAME) }?.forEach { it.delete() }
+                stagedDbFiles.forEach { src ->
+                    copyOrMove(src, File(dbDst, src.name))
+                }
             }
 
             // Подмена настроек (без ключей)
@@ -258,7 +264,7 @@ internal object BackupArchive {
 object Backup {
     suspend fun write(app: NastavnikApp, out: OutputStream): Int = withContext(Dispatchers.IO) {
         // Сбрасываем журнал WAL в основной файл базы, чтобы копия была целой.
-        runCatching { app.db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() } }
+        runCatching { app.db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() } }
         val dataDir = app.filesDir.parentFile!!
         BackupArchive.writeToZip(dataDir, app.filesDir, out, isMass = BuildConfig.MASS)
     }
@@ -281,11 +287,12 @@ object Backup {
         )
     }
 
-    /** Перезапуск приложения через полсекунды — так подхватятся восстановленные база и настройки. */
+    /** Мгновенный перезапуск задачи в новом процессе — работает на Android 14–16 без блокировки фоновых Alarm'ов. */
     fun restart(context: Context) {
-        val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        val pi = PendingIntent.getActivity(context, 7, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
-        context.getSystemService(AlarmManager::class.java).set(AlarmManager.RTC, System.currentTimeMillis() + 500, pi)
+        runCatching {
+            val restartIntent = Intent.makeRestartActivityTask(ComponentName(context, MainActivity::class.java))
+            context.startActivity(restartIntent)
+        }
         exitProcess(0)
     }
 }

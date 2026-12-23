@@ -97,19 +97,25 @@ fun HomeworkScreen(
     fun solve(hw: Homework, t: HwTask) {
         scope.launch {
             busy = "Готовлю страницу…"
-            Homeworks.pageFor(context, hw.id, t.id)
-                .onSuccess { (nb, page) -> NotebookStart.set(nb, page); openNotebook(nb) }
-                .onFailure { error = it.message }
-            busy = null
+            try {
+                Homeworks.pageFor(context, hw.id, t.id)
+                    .onSuccess { (nb, page) -> NotebookStart.set(nb, page); openNotebook(nb) }
+                    .onFailure { error = it.message }
+            } finally {
+                busy = null
+            }
         }
     }
 
     // Условия задач из учебника ищутся в фоне, по одной; на экране — «ищу: 2 из 6».
     fun locate(hwId: String) {
-        app.appScope.launch {
+        scope.launch {
             busy = "Ищу задачи в учебнике…"
-            Homeworks.locate(context, hwId) { i, n -> busy = "Ищу задачи в учебнике: $i из $n" }.onFailure { error = it.message }
-            busy = null
+            try {
+                Homeworks.locate(context, hwId) { i, n -> busy = "Ищу задачи в учебнике: $i из $n" }.onFailure { error = it.message }
+            } finally {
+                busy = null
+            }
         }
     }
 
@@ -192,7 +198,7 @@ private fun HomeworkCard(hw: Homework, onSolve: (HwTask) -> Unit, onDispute: (Hw
             Text("${if (hw.tasks.isEmpty()) 0 else done * 100 / hw.tasks.size}%", style = MaterialTheme.typography.headlineMedium, color = if (hw.complete) Brand.Ok else Brand.Accent)
         }
         Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Brand.Accent.copy(alpha = 0.15f))) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(if (hw.tasks.isEmpty()) 0f else done.toFloat() / hw.tasks.size).clip(RoundedCornerShape(2.dp)).background(if (hw.complete) Brand.Ok else Brand.Accent))
+            Box(Modifier.fillMaxHeight().fillMaxWidth(if (hw.tasks.isEmpty()) 0f else (done.toFloat() / hw.tasks.size).coerceIn(0f, 1f)).clip(RoundedCornerShape(2.dp)).background(if (hw.complete) Brand.Ok else Brand.Accent))
         }
         if (open) {
             if (hw.tasks.any { it.parts.isEmpty() && !it.missing && hw.bookId.isNotEmpty() }) LinkText("Найти условия в учебнике", onClick = onLocate)
@@ -266,8 +272,11 @@ private fun AddHomework(sharedFile: Uri?, onBack: () -> Unit, onAdded: (Homework
     val pickBook = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && subject.isNotBlank()) scope.launch {
             busy = "Загружаю учебник…"
-            Homeworks.importBook(context, uri, subject.trim()).onSuccess { bookId = it.id }.onFailure { error = it.message }
-            busy = null
+            try {
+                Homeworks.importBook(context, uri, subject.trim()).onSuccess { bookId = it.id }.onFailure { error = it.message }
+            } finally {
+                busy = null
+            }
         }
     }
 
@@ -298,11 +307,14 @@ private fun AddHomework(sharedFile: Uri?, onBack: () -> Unit, onAdded: (Homework
                         }
                         // Прислали PDF через «Поделиться» — его можно сразу сделать учебником.
                         if (file != null) SoftButton("Присланный PDF — это учебник", icon = R.drawable.ic_pdf) {
-                            val f = file!!
+                            val f = file ?: return@SoftButton
                             scope.launch {
                                 busy = "Загружаю учебник…"
-                                Homeworks.importBook(context, f, subject.trim()).onSuccess { bookId = it.id; file = null }.onFailure { error = it.message }
-                                busy = null
+                                try {
+                                    Homeworks.importBook(context, f, subject.trim()).onSuccess { bookId = it.id; file = null }.onFailure { error = it.message }
+                                } finally {
+                                    busy = null
+                                }
                             }
                         }
                         LinkText(if (subjectBooks.isEmpty()) "Загрузить учебник (PDF)" else "Загрузить другой учебник") {
@@ -353,11 +365,15 @@ private fun AddHomework(sharedFile: Uri?, onBack: () -> Unit, onAdded: (Homework
                 val hw = Homeworks.fromBook(context, book!!, parsed, d)
                 onAdded(hw)
             } else scope.launch {
+                val f = file ?: return@launch
                 busy = "Читаю задания…"
-                Homeworks.fromFile(context, file!!, subject.trim(), d) { i, n -> busy = "Читаю задания: страница ${i + 1} из $n" }
-                    .onSuccess { onAdded(it) }
-                    .onFailure { error = it.message }
-                busy = null
+                try {
+                    Homeworks.fromFile(context, f, subject.trim(), d) { i, n -> busy = "Читаю задания: страница ${i + 1} из $n" }
+                        .onSuccess { onAdded(it) }
+                        .onFailure { error = it.message }
+                } finally {
+                    busy = null
+                }
             }
         }
         if (books.isNotEmpty()) SectionCard("Учебники") {
@@ -409,21 +425,22 @@ fun HomeworkBar(ctl: NotebookController, modifier: Modifier = Modifier) {
                     checking = true
                     note = null
                     scope.launch {
-                        val shot = runCatching { app.notebooks.renderJpeg(ctl.notebookId, p, ImageUtils.MAX_PIXELS) }.getOrNull()
-                        if (shot == null) { note = "Не получилось сфотографировать страницу"; checking = false; return@launch }
-                        Homeworks.check(context, hw.id, t.id, shot)
-                            .onSuccess { v ->
-                                note = when (v.status) {
-                                    Status.DONE -> "Засчитано. ${plain(v.comment)}"
-                                    else -> plain(v.comment)
+                        try {
+                            val shot = runCatching { app.notebooks.renderJpeg(ctl.notebookId, p, ImageUtils.MAX_PIXELS) }.getOrNull()
+                            if (shot == null) { note = "Не получилось сфотографировать страницу"; return@launch }
+                            Homeworks.check(context, hw.id, t.id, shot)
+                                .onSuccess { v ->
+                                    note = when (v.status) {
+                                        Status.DONE -> "Засчитано. ${plain(v.comment)}"
+                                        else -> plain(v.comment)
+                                    }
+                                    // Ошибка — пусть наставник покажет место на листе (не исправляя).
+                                    if (v.status == Status.WRONG) ctl.ask(QuickAction.FIND_ERROR.prompt, AskKind.QUICK)
                                 }
-                                // Ошибка — пусть наставник покажет место на листе (не исправляя).
-                                if (v.status == Status.WRONG) ctl.ask(QuickAction.FIND_ERROR.prompt, AskKind.QUICK)
-                                // Засчитано — три карточки-задачи на завтра (в фоне).
-                                if (v.status == Status.DONE) app.appScope.launch { Homeworks.makeCards(context, hw.id, t.id, shot) }
-                            }
-                            .onFailure { note = it.message }
-                        checking = false
+                                .onFailure { note = it.message }
+                        } finally {
+                            checking = false
+                        }
                     }
                 } else {
                     val next = hw.tasks.firstOrNull { it.status != Status.DONE && it.status != Status.DISPUTED }

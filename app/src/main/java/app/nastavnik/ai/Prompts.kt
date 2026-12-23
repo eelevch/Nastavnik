@@ -293,6 +293,9 @@ object Prompts {
     ): String {
         val who = learner.ifBlank { DEFAULT_LEARNER }
         val sb = StringBuilder()
+        if (massEdition) {
+            sb.append(CHILD_SAFETY).append("\n\n")
+        }
         if (customTemplate.isNullOrBlank()) {
             sb.append("""Ты — дружелюбный, точный и спокойный учебный наставник для $who.
 - ${strictness.promptText}

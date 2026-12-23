@@ -34,9 +34,10 @@ object UpdateCheck {
         }
         val semver = Regex("v?(\\d+)\\.(\\d+)(?:\\.(\\d+))?").find(tag)
         val build = if (semver != null) {
-            val maj = semver.groupValues[1].toInt()
-            val min = semver.groupValues[2].toInt()
+            val maj = semver.groupValues[1].toIntOrNull() ?: return null
+            val min = semver.groupValues[2].toIntOrNull() ?: return null
             val patch = semver.groupValues.getOrNull(3)?.takeIf { it.isNotBlank() }?.toIntOrNull() ?: 0
+            if (maj > 20_000 || min > 99 || patch > 99) return null
             maj * 10000 + min * 100 + patch
         } else {
             Regex("(\\d+)$").find(tag)?.value?.toIntOrNull() ?: return null

@@ -62,9 +62,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val timeFmt = SimpleDateFormat("HH:mm", Locale("ru"))
-private val dayFmt = SimpleDateFormat("d MMMM", Locale("ru"))
-private val dayYearFmt = SimpleDateFormat("d MMMM yyyy", Locale("ru"))
+private val timeFmt: SimpleDateFormat get() = SimpleDateFormat("HH:mm", Locale.forLanguageTag("ru"))
+private val dayFmt: SimpleDateFormat get() = SimpleDateFormat("d MMMM", Locale.forLanguageTag("ru"))
+private val dayYearFmt: SimpleDateFormat get() = SimpleDateFormat("d MMMM yyyy", Locale.forLanguageTag("ru"))
 
 /** «Сегодня», «Вчера», «12 октября» — заголовок группы в истории. */
 internal fun dayLabel(time: Long, now: Long = System.currentTimeMillis()): String {

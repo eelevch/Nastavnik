@@ -51,7 +51,7 @@ object ApkTrust {
         currentCertFingerprints: List<String>,
         fileDigestSha256: String,
         expectedDigestSha256: String? = null,
-        failClosedOnEmptyCerts: Boolean = BuildConfig.MASS,
+        failClosedOnEmptyCerts: Boolean = true,
         requireStrictlyGreaterVersion: Boolean = BuildConfig.MASS,
     ): TrustResult {
         if (apkPackage == null || apkPackage != expectedPackage) {
@@ -73,7 +73,7 @@ object ApkTrust {
             )
         }
         if (currentCertFingerprints.isNotEmpty() && apkCertFingerprints.isNotEmpty()) {
-            val matches = currentCertFingerprints.any { cur -> apkCertFingerprints.contains(cur) }
+            val matches = apkCertFingerprints.toSet() == currentCertFingerprints.toSet()
             if (!matches) {
                 return TrustResult.Rejected(
                     "Ключ подписи релиза изменился. Сделайте резервную копию настроек и переустановите приложение.",
@@ -88,12 +88,7 @@ object ApkTrust {
         return runCatching {
             val pm = context.packageManager
             val pkg = context.packageName
-            val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
-            }
+            val pi = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
             extractCertFingerprints(pi)
         }.getOrDefault(emptyList())
     }
@@ -101,30 +96,14 @@ object ApkTrust {
     fun getApkCertFingerprints(context: Context, apkFile: File): Pair<PackageInfo?, List<String>> {
         return runCatching {
             val pm = context.packageManager
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                PackageManager.GET_SIGNING_CERTIFICATES
-            } else {
-                @Suppress("DEPRECATION")
-                PackageManager.GET_SIGNATURES
-            }
-            val pi = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            val pi = pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
             pi to (pi?.let { extractCertFingerprints(it) } ?: emptyList())
         }.getOrDefault(null to emptyList())
     }
 
     private fun extractCertFingerprints(pi: PackageInfo): List<String> {
-        val certs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val signingInfo = pi.signingInfo ?: return emptyList()
-            if (signingInfo.hasMultipleSigners()) {
-                signingInfo.apkContentsSigners
-            } else {
-                signingInfo.signingCertificateHistory
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            pi.signatures
-        } ?: return emptyList()
-
+        val signingInfo = pi.signingInfo ?: return emptyList()
+        val certs = signingInfo.apkContentsSigners ?: return emptyList()
         return certs.map { computeCertFingerprint(it.toByteArray()) }
     }
 
@@ -132,12 +111,7 @@ object ApkTrust {
         context: Context,
         apkFile: File,
         expectedPackage: String = context.packageName,
-        currentVersionCode: Long = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
-        } else {
-            @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0).versionCode.toLong()
-        },
+        currentVersionCode: Long = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode,
         expectedDigestSha256: String? = null
     ): TrustResult {
         val fileSha256 = try {
@@ -153,12 +127,7 @@ object ApkTrust {
             return TrustResult.Rejected("Файл APK повреждён или не является пакетом Android")
         }
 
-        val apkVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            pi.longVersionCode
-        } else {
-            @Suppress("DEPRECATION")
-            pi.versionCode.toLong()
-        }
+        val apkVersionCode = pi.longVersionCode
 
         val currentCerts = getInstalledCertFingerprints(context)
         val result = verifyMetadata(

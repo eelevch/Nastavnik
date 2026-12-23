@@ -73,7 +73,7 @@ object LiveNotifications {
     }
 
     /** Обновить по текущему моменту и поставить следующее обновление. */
-    suspend fun updateLesson(context: Context) {
+    suspend fun updateLesson(context: Context, allowStartService: Boolean = true) {
         val app = context.app
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val alert = app.settings.lessonAlertMin()
@@ -91,7 +91,15 @@ object LiveNotifications {
         when (mode(context)) {
             Mode.BOUNDARY -> schedule(context, boundary)
             Mode.INTERVAL -> schedule(context, minOf(ms(now.plusMinutes(3)), boundary))
-            Mode.SERVICE -> { schedule(context, boundary); LiveService.start(context) }
+            Mode.SERVICE -> {
+                if (allowStartService) {
+                    schedule(context, boundary)
+                    LiveService.start(context)
+                } else {
+                    // На Android 15+ нельзя запускать FGS типа specialUse напрямую из BOOT_COMPLETED — ставим точный будильник.
+                    schedule(context, minOf(ms(now.plusMinutes(1)), boundary))
+                }
+            }
         }
     }
 
@@ -262,14 +270,22 @@ class LiveService : Service() {
     companion object {
         @Volatile var running = false
             private set
+        @Volatile private var starting = false
+        @Volatile private var stopRequested = false
 
         fun start(context: Context) {
-            if (running) return
+            stopRequested = false
+            if (running || starting) return
+            starting = true
             runCatching { ContextCompat.startForegroundService(context, Intent(context, LiveService::class.java)) }
+                .onFailure { starting = false }
         }
 
         fun stop(context: Context) {
-            if (running) runCatching { context.stopService(Intent(context, LiveService::class.java)) }
+            stopRequested = true
+            if (running || starting) {
+                runCatching { context.stopService(Intent(context, LiveService::class.java)) }
+            }
         }
     }
 
@@ -278,25 +294,32 @@ class LiveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        starting = false
         val placeholder = Notification.Builder(this, NastavnikApp.CHANNEL_LESSONS)
             .setSmallIcon(R.drawable.ic_calendar).setContentTitle("Учебный день").setOngoing(true).build()
         runCatching {
             if (Build.VERSION.SDK_INT >= 34) startForeground(LiveNotifications.LESSON_ID, placeholder, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(LiveNotifications.LESSON_ID, placeholder)
         }.onFailure { stopSelf(); return START_NOT_STICKY }
+        if (stopRequested) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!running) {
             running = true
-            job = CoroutineScope(Dispatchers.IO).launch {
+            job = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
                 while (isActive && running) {
                     runCatching { LiveNotifications.updateLesson(this@LiveService) }
                     delay(60_000L)
                 }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        starting = false
         running = false
         job?.cancel()
         super.onDestroy()

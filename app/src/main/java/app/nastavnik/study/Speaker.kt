@@ -169,13 +169,16 @@ class Speaker(private val context: Context) {
     private fun initTts() {
         tts = runCatching {
             TextToSpeech(context.applicationContext) { status ->
-                ready = status == TextToSpeech.SUCCESS
-                if (ready) {
-                    setupBestVoice()
-                    setupProgressListener()
-                    pending?.let { say(it) }
+                scope.launch {
+                    ready = status == TextToSpeech.SUCCESS
+                    val toSpeak = pending
+                    pending = null
+                    if (ready) {
+                        setupBestVoice()
+                        setupProgressListener()
+                        toSpeak?.let { say(it) }
+                    }
                 }
-                pending = null
             }
         }.getOrNull()
     }
@@ -287,8 +290,18 @@ class Speaker(private val context: Context) {
     }
 
     private fun say(text: String) {
+        val engine = tts ?: return
+        val maxLen = (TextToSpeech.getMaxSpeechInputLength() - 100).coerceAtLeast(500)
         _isSpeaking.value = true
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hint_${System.currentTimeMillis()}")
+        if (text.length <= maxLen) {
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hint_${System.currentTimeMillis()}")
+        } else {
+            val parts = NeuralSpeech.chunks(text, maxLen)
+            parts.forEachIndexed { idx, part ->
+                val queueMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                engine.speak(part, queueMode, null, "hint_${System.currentTimeMillis()}_$idx")
+            }
+        }
     }
 
     private fun releaseAudio() {

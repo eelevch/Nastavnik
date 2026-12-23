@@ -1019,6 +1019,8 @@ fun PhoneBottomCapsule(
         }
     }
 
+    val currentSelectIndex by androidx.compose.runtime.rememberUpdatedState(::selectIndex)
+    val currentSlots by androidx.compose.runtime.rememberUpdatedState(slots)
     val innerHeight = if (showLabels) 40.dp else 44.dp
 
     CapsuleSurface(
@@ -1047,7 +1049,7 @@ fun PhoneBottomCapsule(
                             }
                             if (scrubbing) {
                                 change.consume()
-                                selectIndex(hitSlotIndex(change.position.x, slots))
+                                currentSelectIndex(hitSlotIndex(change.position.x, currentSlots))
                             }
                         }
                     }

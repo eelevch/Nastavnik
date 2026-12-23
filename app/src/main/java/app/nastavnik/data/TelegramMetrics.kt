@@ -75,8 +75,9 @@ object TelegramMetrics {
                 val installId = getInstallId(context)
 
                 // Проверяем токен и чат: берем из настроек или из значений по умолчанию
-                val settingsToken = SettingsRepo(context).telegramBotToken().trim()
-                val settingsChatId = SettingsRepo(context).telegramChatId().trim()
+                val repo = (context.applicationContext as? app.nastavnik.NastavnikApp)?.settings ?: SettingsRepo(context)
+                val settingsToken = repo.telegramBotToken().trim()
+                val settingsChatId = repo.telegramChatId().trim()
                 val token = settingsToken.ifBlank { defaultBotToken.trim() }
                 val chatId = settingsChatId.ifBlank { defaultChatId.trim() }
 

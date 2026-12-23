@@ -69,14 +69,16 @@ internal object NeuralSpeech {
         "911cdc7841634850ba72d88f5ed8c576" to "Голос 2 · 911cdc78",
     )
     private val http = OkHttpClient.Builder().readTimeout(90, TimeUnit.SECONDS).callTimeout(90, TimeUnit.SECONDS).build()
-    fun chunks(text: String): List<String> {
+    fun chunks(text: String, maxChunkLen: Int = 2500): List<String> {
+        val cap = maxChunkLen.coerceAtLeast(200)
+        val minSentencePos = (cap * 2) / 5
         val result = mutableListOf<String>()
         var remaining = text.trim()
         while (remaining.isNotEmpty()) {
-            val limit = minOf(2500, remaining.length)
+            val limit = minOf(cap, remaining.length)
             val boundary = if (limit == remaining.length) limit else
                 (remaining.lastIndexOfAny(charArrayOf('.', '!', '?', '\n'), limit - 1)
-                    .takeIf { it >= 1000 }?.plus(1)
+                    .takeIf { it >= minSentencePos }?.plus(1)
                     ?: remaining.lastIndexOf(' ', limit - 1).takeIf { it > 0 } ?: limit)
             result += remaining.take(boundary)
             remaining = remaining.drop(boundary).trimStart()

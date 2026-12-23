@@ -63,6 +63,8 @@ data class SavedMark(
     val after: Int? = null,
     val detail: String? = null,
     val drawingKind: String? = null,
+    val drawingReverseX: Boolean = false,
+    val drawingReverseY: Boolean = false,
     val coordMiss: Boolean = false,
 )
 
@@ -98,6 +100,8 @@ object SavedChatCodec {
                                 after = m.after,
                                 detail = m.detail,
                                 drawingKind = m.drawing?.kind?.name,
+                                drawingReverseX = m.drawing?.reverseX ?: false,
+                                drawingReverseY = m.drawing?.reverseY ?: false,
                                 coordMiss = m.coordMiss,
                             )
                         },
@@ -148,7 +152,9 @@ object SavedChatCodec {
                                 lines = if (m.linesStart != null && m.linesEnd != null) m.linesStart..m.linesEnd else null,
                                 after = m.after,
                                 detail = m.detail,
-                                drawing = m.drawingKind?.let { dk -> runCatching { Drawing(DrawingKind.valueOf(dk)) }.getOrNull() },
+                                drawing = m.drawingKind?.let { dk ->
+                                    runCatching { Drawing(DrawingKind.valueOf(dk), m.drawingReverseX, m.drawingReverseY) }.getOrNull()
+                                },
                                 coordMiss = m.coordMiss,
                             )
                         },

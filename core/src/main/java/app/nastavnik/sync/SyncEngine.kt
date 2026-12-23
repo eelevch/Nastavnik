@@ -1,5 +1,6 @@
 package app.nastavnik.sync
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -118,9 +119,10 @@ class SyncEngine(
             val key = "${item.kind}/${item.id}"
             val prev = state.known[key]
             val changed = prev == null || prev.deleted || prev.hash != hash
+            val stamp = if (changed) maxOf(t, (prev?.at ?: 0L) + 1L) else prev!!.at
             local[key] = SyncRecord(
                 item.kind, item.id,
-                at = if (changed) t else prev!!.at,
+                at = stamp,
                 data = item.data, blobs = blobs,
                 by = if (changed) device else prev!!.by,
                 hash = hash,
@@ -129,11 +131,12 @@ class SyncEngine(
         // Пропало с прошлого раза — значит, удалили здесь.
         for ((key, k) in state.known) {
             if (key in local) continue
+            if ('/' !in key) continue
             val (kind, id) = key.split('/', limit = 2)
             local[key] = if (k.deleted) {
                 SyncRecord(kind, id, k.at, deleted = true, by = k.by, hash = k.hash)
             } else {
-                SyncRecord(kind, id, t, deleted = true, by = device, hash = "deleted")
+                SyncRecord(kind, id, maxOf(t, k.at + 1L), deleted = true, by = device, hash = "deleted")
             }
         }
 
@@ -141,9 +144,21 @@ class SyncEngine(
         store.ensureDir(ROOT)
         store.ensureDir("$ROOT/devices")
         store.ensureDir("$ROOT/blobs")
+        val passNow = passphrase()
         val snapshots = store.list("$ROOT/devices")
             .filter { it.endsWith(".json.gz") && it.removeSuffix(".json.gz") != device }
-            .mapNotNull { name -> runCatching { decode(store.read("$ROOT/devices/$name")!!, passphrase()) }.getOrNull() }
+            .mapNotNull { name ->
+                val raw = store.read("$ROOT/devices/$name") ?: return@mapNotNull null
+                try {
+                    decode(raw, passNow)
+                } catch (e: BadPassphraseException) {
+                    throw e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            }
 
         // 3. Слияние: по каждой записи — самая свежая версия.
         val merged = HashMap<String, SyncRecord>(local)
@@ -165,16 +180,24 @@ class SyncEngine(
             val files = HashMap<String, File>()
             var ok = true
             for ((name, sha) in r.blobs) {
+                if (!isSafeBlobName(name) || !SHA256_RE.matches(sha)) { ok = false; break }
                 val have = localFiles[sha]
                 if (have != null && have.exists()) { files[name] = have; continue }
                 val f = File(tempDir, sha)
                 if (!f.exists()) {
                     val downloaded = store.read("$ROOT/blobs/$sha")
                     if (downloaded == null) { ok = false; break }
-                    val pass = passphrase()
                     val plain = if (SyncCrypto.isEncrypted(downloaded)) {
-                        runCatching { SyncCrypto.decrypt(downloaded, pass) }.getOrNull() ?: run { ok = false; break }
+                        try {
+                            SyncCrypto.decrypt(downloaded, passNow)
+                        } catch (e: BadPassphraseException) {
+                            throw e
+                        } catch (_: Exception) {
+                            ok = false; break
+                        }
                     } else downloaded
+                    val actualSha = MessageDigest.getInstance("SHA-256").digest(plain).joinToString("") { "%02x".format(it) }
+                    if (actualSha != sha) { ok = false; break }
                     f.writeBytes(plain)
                 }
                 files[name] = f
@@ -249,12 +272,17 @@ class SyncEngine(
     companion object {
         const val ROOT = "Nastavnik"
         const val TOMBSTONE_MS = 90L * 24 * 3600 * 1000
+        private val SHA256_RE = Regex("^[0-9a-f]{64}$")
         private val reader = Json { ignoreUnknownKeys = true }
+
+        private fun isSafeBlobName(name: String): Boolean =
+            name.isNotEmpty() && '/' !in name && '\\' !in name && name != "." && name != ".."
 
         /** Снимок устройства из `devices/<id>.json.gz`. */
         fun decode(b: ByteArray, passphrase: String = ""): DeviceSnapshot {
             val raw = if (SyncCrypto.isEncrypted(b)) SyncCrypto.decrypt(b, passphrase) else b
-            return reader.decodeFromString(DeviceSnapshot.serializer(), GZIPInputStream(ByteArrayInputStream(raw)).readBytes().decodeToString())
+            val text = GZIPInputStream(ByteArrayInputStream(raw)).use { it.readBytes() }.decodeToString()
+            return reader.decodeFromString(DeviceSnapshot.serializer(), text)
         }
 
         /** Какая версия записи свежее (при равенстве — удаление, потом по устройству — одинаково везде). */

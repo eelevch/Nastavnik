@@ -1,6 +1,9 @@
 package app.nastavnik.ai
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -84,11 +87,14 @@ class OpenAiClient(
 
     override suspend fun listModels(apiKey: String): List<String> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() && keyRequired) throw AiErrors.noKey(provider)
+        var handle: kotlinx.coroutines.DisposableHandle? = null
         try {
             val b = Request.Builder().url("$base/models")
             if (apiKey.isNotBlank()) b.header("authorization", "Bearer $apiKey")
             val req = b.get().build()
-            http.newCall(req).execute().use { resp ->
+            val call = http.newCall(req)
+            handle = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
+            call.execute().use { resp ->
                 if (!resp.isSuccessful) throw HttpCalls.errorFromResponse(resp, provider)
                 val obj = runCatching { HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject }.getOrNull()
                     ?: throw AiErrors.badResponse()
@@ -97,9 +103,12 @@ class OpenAiClient(
         } catch (e: AiException) {
             throw e
         } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             throw AiErrors.fromIo(e)
         } catch (e: IllegalArgumentException) {
             throw AiErrors.badBaseUrl(base)
+        } finally {
+            handle?.dispose()
         }
     }
 
@@ -156,9 +165,11 @@ class OpenAiClient(
             return buildJsonObject {
                 put("model", request.modelId.trim())
                 put("messages", buildJsonArray {
-                    addJsonObject {
-                        put("role", "system")
-                        put("content", request.system)
+                    if (request.system.isNotBlank()) {
+                        addJsonObject {
+                            put("role", "system")
+                            put("content", request.system)
+                        }
                     }
                     turns.forEachIndexed { i, t ->
                         addJsonObject {

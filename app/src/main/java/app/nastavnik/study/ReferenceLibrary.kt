@@ -48,12 +48,16 @@ class ReferenceLibrary(private val app: NastavnikApp) {
         prefs.edit().putString("pin.$notebookId", id).putBoolean("open.$notebookId", expanded).apply()
     }
 
+    fun trimCache() {
+        pageCache.evictAll()
+    }
+
     private var cleaned = false
     private fun clearOrphans() {
         if (cleaned) return
         cleaned = true
         // Вызывается в той же последовательной очереди, что и импорт.
-        dir.listFiles()?.filter { it.name.startsWith(".import-") }?.forEach { it.deleteRecursively() }
+        dir.listFiles()?.filter { it.name.startsWith(".import-") || it.name.startsWith(".stale-") }?.forEach { it.deleteRecursively() }
     }
 
     private fun local(id: String): ReferenceBook? {

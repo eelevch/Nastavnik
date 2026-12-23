@@ -42,7 +42,7 @@ class Notebooks(private val context: Context) {
     }
 
     fun defaultTitle(now: Long = System.currentTimeMillis()): String =
-        "Тетрадь · " + SimpleDateFormat("d MMMM", Locale("ru")).format(Date(now))
+        "Тетрадь · " + SimpleDateFormat("d MMMM", Locale.forLanguageTag("ru")).format(Date(now))
 
     /** Быстрое получение уже декодированной подложки из кэша памяти без блокировки UI-потока. */
     fun cachedBackground(
@@ -101,22 +101,32 @@ class Notebooks(private val context: Context) {
     /** Превью первой страницы для списка тетрадей (пишется атомарно через .tmp). */
     suspend fun saveThumb(meta: NotebookMeta, first: InkPage) {
         val bmp = render(meta.id, first, 260_000)
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val target = store.thumb(meta.id)
-                target.parentFile?.mkdirs()
-                val tmp = File(target.parentFile, "${target.name}.tmp")
-                FileOutputStream(tmp).use { bmp.compress(Bitmap.CompressFormat.JPEG, 82, it) }
-                tmp.renameTo(target)
+        try {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val target = store.thumb(meta.id)
+                    target.parentFile?.mkdirs()
+                    val tmp = File(target.parentFile, "${target.name}.tmp")
+                    try {
+                        FileOutputStream(tmp).use { bmp.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+                        if (!tmp.renameTo(target)) {
+                            target.delete()
+                            tmp.renameTo(target)
+                        }
+                    } finally {
+                        tmp.delete()
+                    }
+                }
             }
+        } finally {
+            bmp.recycle()
         }
-        bmp.recycle()
     }
 
     // ---------------- импорт ----------------
 
     suspend fun importImages(uris: List<Uri>, title: String? = null): NotebookMeta? =
-        createFrom(title ?: ("Фото · " + SimpleDateFormat("d MMMM, HH:mm", Locale("ru")).format(Date()))) {
+        createFrom(title ?: ("Фото · " + SimpleDateFormat("d MMMM, HH:mm", Locale.forLanguageTag("ru")).format(Date()))) {
             prepareImages(it, uris)
         }
 
@@ -217,6 +227,7 @@ class Notebooks(private val context: Context) {
             if (k < 1f) decoder.setTargetSize((w * k).toInt().coerceAtLeast(1), (h * k).toInt().coerceAtLeast(1))
         }
         try {
+            if (bmp.width <= 0 || bmp.height <= 0) return@runCatching null
             val page = InkPage(store.newId(), Paper.BLANK, null, PAGE_W * bmp.height / bmp.width)
             withName(page) to ImageUtils.toJpeg(bmp, 88)
         } finally {

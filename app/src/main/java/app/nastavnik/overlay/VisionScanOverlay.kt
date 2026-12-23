@@ -133,7 +133,8 @@ class VisionScanOverlay(
         }
         private val tracePath = Path()
         private val box = RectF()
-        private var beamW = -1
+        private val beamMatrix = android.graphics.Matrix()
+        private var beamShader: LinearGradient? = null
 
         init {
             applyPalette()
@@ -158,7 +159,17 @@ class VisionScanOverlay(
             bracketPaint.color = withAlpha(stops.midArgb, 0.72f)
             beamLinePaint.color = withAlpha(stops.sparkArgb, 0.92f)
             tracePaint.color = withAlpha(stops.sparkArgb, 0.65f)
-            beamW = -1
+            val beamH = (92f * density).coerceAtLeast(1f)
+            beamShader = LinearGradient(
+                0f,
+                -beamH,
+                0f,
+                0f,
+                intArrayOf(Color.TRANSPARENT, withAlpha(stops.haloArgb, 0.18f), withAlpha(stops.sparkArgb, 0.34f)),
+                floatArrayOf(0f, 0.72f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            beamPaint.shader = beamShader
         }
 
         override fun onAttachedToWindow() {
@@ -206,17 +217,12 @@ class VisionScanOverlay(
             val scanY = m + sweep * (h - 2f * m)
 
             if (style == MentorVisionStyle.AURORA_SCAN) {
-                val beamH = 92f * density
+                val beamH = (92f * density).coerceAtLeast(1f)
                 val top = (scanY - beamH).coerceAtLeast(0f)
-                beamPaint.shader = LinearGradient(
-                    0f,
-                    top,
-                    0f,
-                    scanY,
-                    intArrayOf(Color.TRANSPARENT, withAlpha(stops.haloArgb, 0.18f), withAlpha(stops.sparkArgb, 0.34f)),
-                    floatArrayOf(0f, 0.72f, 1f),
-                    Shader.TileMode.CLAMP,
-                )
+                val scaleY = ((scanY - top) / beamH).coerceAtLeast(0.01f)
+                beamMatrix.setScale(1f, scaleY)
+                beamMatrix.postTranslate(0f, scanY)
+                beamShader?.setLocalMatrix(beamMatrix)
                 canvas.drawRect(m, top, w - m, scanY, beamPaint)
                 canvas.drawLine(m, scanY, w - m, scanY, beamLinePaint)
             } else if (style == MentorVisionStyle.SUBTLE) {

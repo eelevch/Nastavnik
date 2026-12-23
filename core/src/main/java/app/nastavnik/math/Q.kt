@@ -25,13 +25,17 @@ class Q private constructor(val num: BigInteger, val den: BigInteger) : Comparab
 
     fun abs(): Q = if (num.signum() < 0) -this else this
 
-    fun pow(exp: Int): Q = when {
-        exp == 0 -> ONE
-        exp > 0 -> Q(num.pow(exp), den.pow(exp))
-        else -> {
-            require(!isZero) { "Ноль в отрицательной степени" }
-            val pos = -exp
-            of(den.pow(pos), num.pow(pos))
+    fun pow(exp: Int): Q {
+        val e = exp.toLong()
+        require(kotlin.math.abs(e) <= 10_000L) { "Слишком большая степень: $exp" }
+        return when {
+            exp == 0 -> ONE
+            exp > 0 -> Q(num.pow(exp), den.pow(exp))
+            else -> {
+                require(!isZero) { "Ноль в отрицательной степени" }
+                val pos = (-e).toInt()
+                of(den.pow(pos), num.pow(pos))
+            }
         }
     }
 

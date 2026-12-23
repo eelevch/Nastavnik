@@ -5,6 +5,7 @@
 package app.nastavnik.schedule
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -81,9 +82,13 @@ class SiriusClient(
             val offset = ChronoUnit.WEEKS.between(baseDate.with(DayOfWeek.MONDAY), target)
             if (offset !in -104L..104L) throw IOException("Расписание доступно в пределах двух лет")
             val method = if (offset >= 0) "addWeek" else "minusWeek"
-            repeat(kotlin.math.abs(offset).toInt()) { data = state.call(method, JsonArray(emptyList())) }
+            repeat(kotlin.math.abs(offset).toInt()) {
+                ensureActive()
+                data = state.call(method, JsonArray(emptyList()))
+            }
             var week = target
             repeat(count.coerceAtLeast(0)) { i ->
+                ensureActive()
                 if (i > 0) {
                     data = state.call("addWeek", JsonArray(emptyList()))
                     week = week.plusWeeks(1)
@@ -227,8 +232,13 @@ internal object EventParser {
             items.forEachIndexed { i, e -> (e as? JsonObject)?.let { lesson(it, group, "$key:$i") }?.let(lessons::add) }
         }
         val end = weekStart.plusDays(6)
-        val inWeek = lessons.filter { val d = LocalDate.parse(it.date); !d.isBefore(weekStart) && !d.isAfter(end) }
-        return Week(group, weekStart.toString(), inWeek.sortedWith(compareBy({ it.date }, { it.start }, { it.pair ?: Int.MAX_VALUE }, { it.discipline })), loadedAt)
+        val inWeek = lessons.filter { val d = it.dayOrNull ?: return@filter false; !d.isBefore(weekStart) && !d.isAfter(end) }
+        return Week(
+            group,
+            weekStart.toString(),
+            inWeek.sortedWith(compareBy({ it.date }, { it.startTime ?: java.time.LocalTime.MAX }, { it.start }, { it.pair ?: Int.MAX_VALUE }, { it.discipline })),
+            loadedAt,
+        )
     }
 
     private fun JsonObject.str(k: String): String? = (this[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }

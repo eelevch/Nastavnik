@@ -55,7 +55,7 @@ fun UsageSection(model: String) {
     val context = LocalContext.current
     val repo = context.app.settings
     val usage = context.app.usage
-    var limit by remember { mutableStateOf(repo.dailyLimitUsd()) }
+    var limit by remember { androidx.compose.runtime.mutableFloatStateOf(repo.dailyLimitUsd()) }
     val log = remember { usage.log() }
     val day = Streaks.day(System.currentTimeMillis())
     val today = UsageLog.today(log, day)
@@ -147,7 +147,10 @@ fun BackupSection() {
         status = "Сохраняю…" to Tone.INFO
         scope.launch {
             status = runCatching {
-                val n = context.contentResolver.openOutputStream(uri)!!.use { Backup.write(context.app, it) }
+                val n = withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { Backup.write(context.app, it) }
+                        ?: error("Не удалось открыть выбранный файл для записи")
+                }
                 "Готово: в копии $n ${ruPlural(n, "файл", "файла", "файлов")}. API-ключи в неё не попадают." to Tone.OK
             }.getOrElse { "Не получилось сохранить: ${it.message}" to Tone.ERROR }
         }
@@ -198,9 +201,9 @@ fun UpdateSection() {
     if (!BuildConfig.SELF_UPDATE) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val updater = remember { Updater(context.applicationContext) }
+    val updater = context.app.updater
     var status by remember { mutableStateOf<Pair<String, Tone>?>(null) }
-    var found by remember { mutableStateOf<UpdateInfo?>(null) }
+    var found by remember { mutableStateOf<UpdateInfo?>(context.app.availableUpdate.value) }
     var checking by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(-1f) }
     SectionCard("Обновления") {
@@ -209,7 +212,7 @@ fun UpdateSection() {
         when {
             progress >= 0f -> {
                 Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Brand.Line)) {
-                    Box(Modifier.fillMaxWidth(progress).height(6.dp).clip(CircleShape).background(Brand.Accent))
+                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(6.dp).clip(CircleShape).background(Brand.Accent))
                 }
                 Text("Скачиваю… ${(progress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
             }
@@ -244,6 +247,7 @@ fun UpdateSection() {
                     runCatching { updater.check() }
                         .onSuccess { info ->
                             found = info
+                            context.app.availableUpdate.value = info
                             status = if (info == null) "Стоит последняя версия." to Tone.OK else null
                         }
                         .onFailure { status = "Не удалось проверить: ${it.message}" to Tone.ERROR }

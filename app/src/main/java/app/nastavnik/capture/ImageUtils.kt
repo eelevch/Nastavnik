@@ -31,8 +31,9 @@ object ImageUtils {
         val padded = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
         padded.copyPixelsFromBuffer(buffer)
         if (paddedWidth == image.width) return padded
-        val exact = Bitmap.createBitmap(padded, 0, 0, image.width, image.height).copy(Bitmap.Config.ARGB_8888, false)
-        padded.recycle()
+        val sub = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
+        val exact = if (sub === padded) padded.copy(Bitmap.Config.ARGB_8888, false) else sub
+        if (exact !== padded) padded.recycle()
         return exact
     }
 
@@ -88,7 +89,11 @@ object ImageUtils {
      */
     fun prepare(full: Bitmap, cropRect: Rect, numberLines: Boolean = false): Prepared {
         val cropped = crop(full, cropRect)
-        val used = if (cropped === full) Rect(0, 0, full.width, full.height) else Rect(cropRect).apply { intersect(0, 0, full.width, full.height) }
+        val used = if (cropped === full) {
+            Rect(0, 0, full.width, full.height)
+        } else {
+            Rect(cropRect).also { if (!it.intersect(0, 0, full.width, full.height)) it.set(0, 0, full.width, full.height) }
+        }
         var k = scaleFactor(cropped.width, cropped.height)
         // Поле с номерами тоже идёт в 1,15 Мп: иначе Claude уменьшит снимок сам и пиксели разъедутся.
         if (numberLines) while (k > 0.2f && (cropped.width * k + GUTTER) * (cropped.height * k) > MAX_PIXELS) k *= 0.99f

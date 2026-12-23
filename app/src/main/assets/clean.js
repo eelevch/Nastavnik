@@ -231,7 +231,10 @@
     return new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); });
   }
 
+  var renderSeq = 0;
+
   function render(note, mode) {
+    var seq = ++renderSeq;
     errorEl.hidden = true;
     document.body.className = mode === 'export' ? 'export' : 'preview';
     pagesEl.style.zoom = 1;
@@ -244,14 +247,17 @@
     }
     var fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
     fontsReady.then(nextFrame).then(function () {
+      if (seq !== renderSeq) return;
       try {
         paginate(nodes);
         staging.innerHTML = '';
         var n = footers(note || {});
         fitPreview();
-        return nextFrame().then(function () { notify('onRendered', n); });
+        return nextFrame().then(function () {
+          if (seq === renderSeq) notify('onRendered', n);
+        });
       } catch (e) {
-        showError(e);
+        if (seq === renderSeq) showError(e);
       }
     });
   }

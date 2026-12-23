@@ -18,6 +18,16 @@
     --error-text: #c8333a;
     --code-bg: #f1efea;
   }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --text: #ececf1;
+      --muted: #9a9aa6;
+      --user-bg: #27272e;
+      --error-bg: #3b1c20;
+      --error-text: #ff7b82;
+      --code-bg: #27272e;
+    }
+  }
   html, body { margin: 0; padding: 0; background: transparent; color: var(--text); }
   body {
     font-family: "Onest", "Roboto", "Noto Sans", sans-serif;
@@ -117,7 +127,7 @@
     var html = '';
     if (m.role === 'user' && m.hadImage) html += '<div class="shot">📷 со снимком экрана</div>';
     if (isBot && m.streaming && !m.text) {
-      html += '<span class="thinking">' + (m.status || 'Наставник думает…') + '</span>';
+      html += '<span class="thinking">' + Rich.escape(m.status || 'Наставник думает…') + '</span>';
     } else if (m.role === 'user') {
       html += Rich.escape(m.text).replace(/\n/g, '<br>');
     } else {

@@ -126,6 +126,9 @@ fun ProviderEditor(onChanged: () -> Unit) {
         AuthMode.entries.forEach { m ->
             RadioRow(s.authMode == m, m.label) { repo.setAuthMode(m) }
         }
+        if (base.trim().lowercase().startsWith("http://")) {
+            LocalHttpOptInRow(repo)
+        }
         if (insecure(base)) InsecureWarning()
     }
 
@@ -150,6 +153,9 @@ fun ProviderEditor(onChanged: () -> Unit) {
             label = "Адрес, обычно заканчивается на /v1",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         )
+        if (base.trim().lowercase().startsWith("http://")) {
+            LocalHttpOptInRow(repo)
+        }
         if (insecure(base)) InsecureWarning()
         Text(
             "Подойдёт любой сервис с OpenAI-совместимым API (/chat/completions): вставь его адрес и ключ. " +
@@ -226,6 +232,23 @@ fun ProviderEditor(onChanged: () -> Unit) {
 
     if (!repo.secureStorageOk) {
         StatusLine("Зашифрованное хранилище недоступно: ключ сохранится только до перезапуска приложения.", Tone.ERROR)
+    }
+}
+
+@Composable
+private fun LocalHttpOptInRow(repo: app.nastavnik.data.SettingsRepo) {
+    var allowed by remember { mutableStateOf(repo.allowInsecureLocalProxy()) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) {
+            FieldLabel(
+                "Разрешить локальный HTTP-прокси",
+                "Для локального прокси (127.0.0.1 / localhost / *.local) без TLS.",
+            )
+        }
+        AppSwitch(allowed) {
+            allowed = it
+            repo.setAllowInsecureLocalProxy(it)
+        }
     }
 }
 

@@ -35,7 +35,8 @@ class ScheduleRepo(private val context: Context, private val settings: SettingsR
     /** Неделя из кеша (с фильтром по преподавателю языка) или null. */
     suspend fun cached(monday: LocalDate, group: String = this.group): Week? = withContext(Dispatchers.IO) {
         if (group.isBlank()) return@withContext null
-        val f = File(dir(group), "$monday.json")
+        val normMonday = ScheduleText.monday(monday)
+        val f = File(dir(group), "$normMonday.json")
         if (!f.exists()) return@withContext null
         runCatching { json.decodeFromString(Week.serializer(), f.readText()) }.getOrNull()?.let { w ->
             w.copy(lessons = ScheduleText.forLanguageTeacher(w.lessons, settings.languageTeacher()))
@@ -56,9 +57,13 @@ class ScheduleRepo(private val context: Context, private val settings: SettingsR
     /** Положить неделю в кеш (так же делает загрузка с сайта). */
     suspend fun store(w: Week) = withContext(Dispatchers.IO) {
         val d = dir(w.group).apply { mkdirs() }
+        val dst = File(d, "${w.start}.json")
         val tmp = File(d, "${w.start}.json.tmp")
         tmp.writeText(json.encodeToString(Week.serializer(), w))
-        tmp.renameTo(File(d, "${w.start}.json"))
+        if (!tmp.renameTo(dst)) {
+            dst.delete()
+            tmp.renameTo(dst)
+        }
         _version.value++
     }
 
@@ -72,9 +77,12 @@ class ScheduleRepo(private val context: Context, private val settings: SettingsR
 
     /** Все преподаватели иностранного языка в кеше — для выбора своего. */
     suspend fun languageTeachers(monday: LocalDate): List<String> = withContext(Dispatchers.IO) {
+        val g = group
+        if (g.isBlank()) return@withContext emptyList()
+        val normMonday = ScheduleText.monday(monday)
         // Эта и следующая неделя — английский может стоять не каждую неделю.
-        listOf(monday, monday.plusWeeks(1)).flatMap { m ->
-            val f = File(dir(group), "$m.json")
+        listOf(normMonday, normMonday.plusWeeks(1)).flatMap { m ->
+            val f = File(dir(g), "$m.json")
             runCatching { json.decodeFromString(Week.serializer(), f.readText()) }.getOrNull()?.lessons.orEmpty()
         }.filter { ScheduleText.isForeignLanguage(it.discipline) }.flatMap { it.teachers }.filter { it.isNotBlank() }.distinct().sorted()
     }

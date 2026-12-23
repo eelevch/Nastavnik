@@ -10,6 +10,8 @@ import app.nastavnik.app
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
@@ -17,22 +19,34 @@ import kotlinx.coroutines.launch
  * даже если студент не открывал приложение. Только на устройстве, где вход в ЛКС; уведомление о новых — как обычно.
  */
 class GradesJob : JobService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
+    @Volatile private var stopped = false
 
     override fun onStartJob(params: JobParameters?): Boolean {
         val app = applicationContext.app
         if (!app.settings.lksConfigured) return false
-        job = CoroutineScope(Dispatchers.IO).launch {
+        stopped = false
+        job = serviceScope.launch {
             runCatching { app.grades.refreshLks(force = true) }
             runCatching { if (app.sync.configured) app.sync.now() }
-            jobFinished(params, false)
+            if (!stopped && params != null) {
+                runCatching { jobFinished(params, false) }
+            }
         }
         return true
     }
 
     override fun onStopJob(params: JobParameters?): Boolean {
+        stopped = true
         job?.cancel()
         return true
+    }
+
+    override fun onDestroy() {
+        stopped = true
+        serviceScope.cancel()
+        super.onDestroy()
     }
 
     companion object {

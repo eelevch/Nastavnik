@@ -7,6 +7,9 @@ import android.provider.Settings
 import app.nastavnik.BuildConfig
 import app.nastavnik.notes.NoteApps
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -38,33 +41,56 @@ class Updater(private val context: Context) {
     /** Скачать APK в кэш; [progress] — доля от 0 до 1. Старые APK из кэша предварительно удаляются. */
     suspend fun download(info: UpdateInfo, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "export").apply { mkdirs() }
-        dir.listFiles()?.filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) }?.forEach { it.delete() }
+        dir.listFiles()?.filter {
+            it.isFile && (it.name.endsWith(".apk", ignoreCase = true) || it.name.endsWith(".apk.part", ignoreCase = true))
+        }?.forEach { it.delete() }
         val file = File(dir, "nastavnik-${info.build}.apk")
-        http.newCall(Request.Builder().url(info.apkUrl).build()).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("Не удалось скачать: ${resp.code}")
-            val body = resp.body ?: throw IOException("Пустой ответ")
-            val total = body.contentLength().takeIf { it > 0 } ?: info.sizeBytes
-            body.byteStream().use { input ->
-                file.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    var done = 0L
-                    var lastReportAt = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        done += n
-                        val now = android.os.SystemClock.uptimeMillis()
-                        if (total > 0 && (now - lastReportAt >= 60L || done >= total)) {
-                            lastReportAt = now
-                            val frac = (done.toFloat() / total).coerceIn(0f, 1f)
-                            withContext(Dispatchers.Main.immediate) { progress(frac) }
+        val part = File(dir, "nastavnik-${info.build}.apk.part")
+        val call = http.newCall(Request.Builder().url(info.apkUrl).build())
+        val handle = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("Не удалось скачать: ${resp.code}")
+                val body = resp.body ?: throw IOException("Пустой ответ")
+                val exactLen = body.contentLength()
+                val total = exactLen.takeIf { it > 0 } ?: info.sizeBytes
+                var done = 0L
+                body.byteStream().use { input ->
+                    part.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        var lastReportAt = 0L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            done += n
+                            val now = android.os.SystemClock.uptimeMillis()
+                            if (total > 0 && (now - lastReportAt >= 60L || done >= total)) {
+                                lastReportAt = now
+                                val frac = (done.toFloat() / total).coerceIn(0f, 1f)
+                                withContext(Dispatchers.Main.immediate) { progress(frac) }
+                            }
                         }
+                        out.fd.sync()
                     }
                 }
+                if (exactLen > 0 && done != exactLen) {
+                    throw IOException("Скачивание прервано ($done из $exactLen байт)")
+                }
+                if (!part.renameTo(file)) {
+                    file.delete()
+                    if (!part.renameTo(file)) throw IOException("Не удалось сохранить файл обновления")
+                }
             }
+            file
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw e
+        } finally {
+            handle.dispose()
+            if (part.exists()) part.delete()
         }
-        file
     }
 
     /** Можно ли ставить APK: Android спрашивает разрешение один раз для каждого приложения. */

@@ -34,8 +34,8 @@ class NetworkPolicy(
                 throw IOException("Незащищённое HTTP-соединение запрещено для внешних хостов: $host")
             }
             val allowed = allowInsecureLocal()
-            val trusted = trustedProxyHosts()
-            val hostAllowed = trusted.isEmpty() || host in trusted
+            val trusted = trustedProxyHosts().map { it.lowercase().trim().removePrefix("[").removeSuffix("]") }.toSet()
+            val hostAllowed = trusted.isEmpty() || host.trim().removePrefix("[").removeSuffix("]") in trusted
             if (!allowed || !hostAllowed) {
                 throw IOException("Подключение к локальному прокси по HTTP ($host) запрещено политикой безопасности. Включите разрешение в настройках.")
             }
@@ -67,7 +67,7 @@ class NetworkPolicy(
             val h = host.lowercase().trim().removePrefix("[").removeSuffix("]")
             if (h == "localhost" || h == "127.0.0.1" || h == "::1") return true
             if (h.endsWith(".local") || h.endsWith(".internal")) return true
-            if (h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")) return true
+            if (':' in h && (h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd"))) return true
 
             // IPv4: 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
             val parts = h.split('.')

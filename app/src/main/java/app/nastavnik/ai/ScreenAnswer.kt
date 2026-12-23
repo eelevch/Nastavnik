@@ -423,8 +423,11 @@ object ScreenAnswerParser {
         }
         var effective = mode
         // Модель перепутала систему: прислала пиксели вместо долей от 1000.
-        if (mode != CoordMode.PIXELS_XY && maxOf(x0, x1) > 1000.5f && maxOf(x0, x1) <= imageW + 1) {
-            if (mode == CoordMode.NORM_YX) { x0 = v[0]; y0 = v[1]; x1 = v[2]; y1 = v[3] }
+        if (mode != CoordMode.PIXELS_XY &&
+            (maxOf(v[0], v[2]) > 1000.5f || maxOf(v[1], v[3]) > 1000.5f) &&
+            maxOf(v[0], v[2]) <= imageW + 1 && maxOf(v[1], v[3]) <= imageH + 1
+        ) {
+            x0 = v[0]; y0 = v[1]; x1 = v[2]; y1 = v[3]
             effective = CoordMode.PIXELS_XY
         }
         val (sx, sy) = if (effective == CoordMode.PIXELS_XY) imageW.toFloat() to imageH.toFloat() else 1000f to 1000f

@@ -129,6 +129,7 @@ internal fun InfiniteCanvasHud(
                 // Интерактивная мини-карта содержимого и закладок
                 InfiniteMiniMap(
                     page = p,
+                    contentBounds = contentBounds,
                     viewport = vp,
                     bookmarks = bookmarks,
                     modifier = Modifier
@@ -317,12 +318,13 @@ private fun HudMiniChip(text: String, modifier: Modifier = Modifier, accent: Boo
 @Composable
 private fun InfiniteMiniMap(
     page: app.nastavnik.ink.InkPage,
+    contentBounds: FloatArray?,
     viewport: RectF?,
     bookmarks: List<CanvasBookmark>,
     modifier: Modifier,
     onNavigate: (Float, Float) -> Unit,
 ) {
-    val cb = page.contentBounds()
+    val cb = contentBounds
     val world = remember(cb, viewport, bookmarks) {
         var l = cb?.get(0) ?: 0f
         var t = cb?.get(1) ?: 0f
@@ -342,27 +344,29 @@ private fun InfiniteMiniMap(
     val inkColor = Brand.Ink.copy(alpha = 0.55f)
     val accent = Brand.Accent
     val nav by rememberUpdatedState(onNavigate)
+    val currentWorld by rememberUpdatedState(world)
 
     fun mapPoint(pos: Offset, w: Float, h: Float): Pair<Float, Float> {
-        val sx = w / world.width().coerceAtLeast(1f)
-        val sy = h / world.height().coerceAtLeast(1f)
-        val s = minOf(sx, sy)
-        val ox = (w - world.width() * s) * 0.5f
-        val oy = (h - world.height() * s) * 0.5f
-        val px = world.left + (pos.x - ox) / s
-        val py = world.top + (pos.y - oy) / s
+        val wr = currentWorld
+        val sx = w / wr.width().coerceAtLeast(1f)
+        val sy = h / wr.height().coerceAtLeast(1f)
+        val s = minOf(sx, sy).coerceAtLeast(1e-5f)
+        val ox = (w - wr.width() * s) * 0.5f
+        val oy = (h - wr.height() * s) * 0.5f
+        val px = wr.left + (pos.x - ox) / s
+        val py = wr.top + (pos.y - oy) / s
         return px to py
     }
 
     Canvas(
         modifier
-            .pointerInput(world) {
+            .pointerInput(Unit) {
                 detectTapGestures { pos ->
                     val (px, py) = mapPoint(pos, size.width.toFloat(), size.height.toFloat())
                     nav(px, py)
                 }
             }
-            .pointerInput(world) {
+            .pointerInput(Unit) {
                 detectDragGestures { change, _ ->
                     change.consume()
                     val (px, py) = mapPoint(change.position, size.width.toFloat(), size.height.toFloat())

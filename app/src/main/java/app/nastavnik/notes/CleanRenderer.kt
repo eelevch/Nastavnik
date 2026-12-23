@@ -27,6 +27,9 @@ object WebViews {
         webView.webViewClient = object : WebViewClient() {
             // Ссылки из ответа модели никуда не ведут: не открываем чужие страницы внутри приложения.
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+
+            // Сбой рендерера WebView не должен убивать весь процесс приложения.
+            override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean = true
         }
     }
 }

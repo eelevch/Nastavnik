@@ -167,7 +167,8 @@ fun NotebooksScreen(
                     PaperChoice(p) {
                         scope.launch {
                             val subj = newNotebookSubject.trim()
-                            val (m, _) = withContext(Dispatchers.IO) { nbs.store.create(nbs.defaultTitle(), p, subject = subj) }
+                            val inf = context.app.settings.defaultInfiniteCanvas()
+                            val (m, _) = withContext(Dispatchers.IO) { nbs.store.create(nbs.defaultTitle(), p, subject = subj, infinite = inf) }
                             onOpen(m.id)
                         }
                     }
@@ -293,7 +294,8 @@ internal fun PaperPreview(p: Paper) {
     }
 }
 
-private val dateFmt = SimpleDateFormat("d MMMM, HH:mm", Locale("ru"))
+private val dateFmt: SimpleDateFormat
+    get() = SimpleDateFormat("d MMMM, HH:mm", Locale.forLanguageTag("ru"))
 
 @Composable
 private fun NotebookCard(
@@ -316,7 +318,7 @@ private fun NotebookCard(
         value = withContext(Dispatchers.IO) {
             val f = nbs.store.thumb(m.id)
             if (!f.exists()) runCatching { nbs.store.loadPages(m).firstOrNull()?.let { nbs.saveThumb(m, it) } }
-            f.takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
+            f.takeIf { it.exists() }?.let { runCatching { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }.getOrNull() }
         }
     }
     Column(
@@ -467,7 +469,14 @@ private fun NotebookCard(
             text = { Text("«${m.title}» и все её страницы удалятся без возможности вернуть.", color = MaterialTheme.colorScheme.onSurfaceVariant) },
             confirmButton = {
                 InkButton("Удалить", danger = true) {
-                    scope.launch { withContext(Dispatchers.IO) { nbs.store.delete(m.id) }; onChanged() }
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            nbs.store.delete(m.id)
+                            nbs.forget(m.id)
+                        }
+                        context.app.sync.soon()
+                        onChanged()
+                    }
                     confirm = false
                 }
             },

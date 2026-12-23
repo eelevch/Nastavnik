@@ -109,6 +109,7 @@ data class Textbook(
 object Homeworks {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; isLenient = true; coerceInputValues = true }
     private val lock = Mutex()
+    private val bookMapLock = Any()
     private val _version = MutableStateFlow(0)
     /** Растёт при каждом изменении — экраны перечитывают. */
     val version: StateFlow<Int> = _version
@@ -407,17 +408,17 @@ object Homeworks {
     // ---------------- тетрадь ----------------
 
     /** Тетрадь ДЗ предмета («ДЗ · Матанализ») — одна на предмет. */
-    private fun notebookFor(c: Context, subject: String): Long {
+    private fun notebookFor(c: Context, subject: String): Long = synchronized(bookMapLock) {
         val map = File(dir(c), "notebooks.json")
         val ser = MapSerializer(String.serializer(), Long.serializer())
         val known: MutableMap<String, Long> = runCatching { json.decodeFromString(ser, map.readText()) }.getOrDefault(emptyMap()).toMutableMap()
         val store = c.app.notebooks.store
-        known[subject]?.takeIf { store.meta(it) != null }?.let { return it }
+        known[subject]?.takeIf { store.meta(it) != null }?.let { return@synchronized it }
         val (m, first) = store.create("ДЗ · $subject", Paper.GRID)
         store.savePage(m.id, first)
         known[subject] = m.id
         write(map, json.encodeToString(ser, known.toMap()))
-        return m.id
+        m.id
     }
 
     /**
@@ -434,41 +435,47 @@ object Homeworks {
         val w = 1600
         val h = (w * 1.414f).toInt()
         val bg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bg)
-        canvas.drawColor(Color.WHITE)
-        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2563EB.toInt(); textSize = 44f; isFakeBoldText = true }
-        canvas.drawText("${hw.subject} · ${t.label}", 70f, 90f, label)
-        var y = 120f
-        condition(File(hw.source), t.parts, w - 140)?.let { cond ->
-            val maxH = h * 0.45f
-            val k = minOf(1f, maxH / cond.height)
-            val dst = android.graphics.RectF(70f, y, 70f + cond.width * k, y + cond.height * k)
-            canvas.drawBitmap(cond, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
-            y = dst.bottom
-            cond.recycle()
-        } ?: run {
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF16161A.toInt(); textSize = 38f }
-            (t.text.ifBlank { "Условие — в учебнике (${t.label})" }).chunked(70).take(8).forEach { line -> y += 50f; canvas.drawText(line, 70f, y, p) }
+        try {
+            val canvas = Canvas(bg)
+            canvas.drawColor(Color.WHITE)
+            val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2563EB.toInt(); textSize = 44f; isFakeBoldText = true }
+            canvas.drawText("${hw.subject} · ${t.label}", 70f, 90f, label)
+            var y = 120f
+            condition(File(hw.source), t.parts, w - 140)?.let { cond ->
+                try {
+                    val maxH = h * 0.45f
+                    val k = minOf(1f, maxH / cond.height.coerceAtLeast(1))
+                    val dst = android.graphics.RectF(70f, y, 70f + cond.width * k, y + cond.height * k)
+                    canvas.drawBitmap(cond, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+                    y = dst.bottom
+                } finally {
+                    cond.recycle()
+                }
+            } ?: run {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF16161A.toInt(); textSize = 38f }
+                (t.text.ifBlank { "Условие — в учебнике (${t.label})" }).chunked(70).take(8).forEach { line -> y += 50f; canvas.drawText(line, 70f, y, p) }
+            }
+            y += 30f
+            val line = Paint().apply { color = 0xFFDCE1EA.toInt(); strokeWidth = 2f }
+            canvas.drawLine(40f, y, w - 40f, y, Paint().apply { color = 0xFF2563EB.toInt(); strokeWidth = 3f })
+            // Клетка под решение.
+            val step = 50f
+            var gy = y + step
+            while (gy < h) { canvas.drawLine(0f, gy, w.toFloat(), gy, line); gy += step }
+            var gx = 0f
+            while (gx < w) { canvas.drawLine(gx, y + 3f, gx, h.toFloat(), line); gx += step }
+            val pageId = store.newId()
+            val name = NotebookStore.backgroundName(pageId)
+            store.background(nb, name).outputStream().use { bg.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+            val page = InkPage(pageId, Paper.BLANK, name, PAGE_W * h / w)
+            store.savePage(nb, page)
+            store.addPage(meta, page)
+            c.app.notebooks.forget(nb)
+            update(c, hwId, taskId) { it.copy(notebookId = nb, pageId = pageId) }
+            Result.success(nb to pageId)
+        } finally {
+            bg.recycle()
         }
-        y += 30f
-        val line = Paint().apply { color = 0xFFDCE1EA.toInt(); strokeWidth = 2f }
-        canvas.drawLine(40f, y, w - 40f, y, Paint().apply { color = 0xFF2563EB.toInt(); strokeWidth = 3f })
-        // Клетка под решение.
-        val step = 50f
-        var gy = y + step
-        while (gy < h) { canvas.drawLine(0f, gy, w.toFloat(), gy, line); gy += step }
-        var gx = 0f
-        while (gx < w) { canvas.drawLine(gx, y + 3f, gx, h.toFloat(), line); gx += step }
-        val pageId = store.newId()
-        val name = NotebookStore.backgroundName(pageId)
-        store.background(nb, name).outputStream().use { bg.compress(Bitmap.CompressFormat.JPEG, 88, it) }
-        bg.recycle()
-        val page = InkPage(pageId, Paper.BLANK, name, PAGE_W * h / w)
-        store.savePage(nb, page)
-        store.addPage(meta, page)
-        c.app.notebooks.forget(nb)
-        update(c, hwId, taskId) { it.copy(notebookId = nb, pageId = pageId) }
-        Result.success(nb to pageId)
     }
 
     // ---------------- проверка ----------------

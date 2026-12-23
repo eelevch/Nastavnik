@@ -291,26 +291,29 @@ private fun BookCarousel(
     onRename: (ReferenceBook) -> Unit,
     onRemove: (ReferenceBook) -> Unit,
 ) {
+    if (books.isEmpty()) return
     val scope = rememberCoroutineScope()
     // Стартуем в центре повторяющейся последовательности. По краям возвращаемся
     // к той же книге в середине без видимой прокрутки и без копирования обложек.
     val cyclic = books.size >= 3
     val start = if (cyclic) books.size * 5 else 0
     val total = if (cyclic) books.size * 11 else books.size
-    val pager = rememberPagerState(initialPage = start + books.indexOfFirst { it.id == selected }.coerceAtLeast(0)) { total }
-    val position = pager.currentPage.coerceIn(0, total - 1)
+    val lastPage = (total - 1).coerceAtLeast(0)
+    val pager = rememberPagerState(initialPage = (start + books.indexOfFirst { it.id == selected }.coerceAtLeast(0)).coerceIn(0, lastPage)) { total }
+    val position = pager.currentPage.coerceIn(0, lastPage)
     val index = position % books.size
     val book = books[index]
     val current = library.currentPage(book)
-    LaunchedEffect(pager.settledPage) {
-        val settled = pager.settledPage
+    LaunchedEffect(pager.settledPage, books.size) {
+        if (books.isEmpty()) return@LaunchedEffect
+        val settled = pager.settledPage.coerceIn(0, lastPage)
         onFocus(books[settled % books.size])
         if (cyclic && (settled < books.size || settled >= total - books.size)) {
-            pager.scrollToPage(start + settled % books.size)
+            pager.scrollToPage((start + settled % books.size).coerceIn(0, lastPage))
         }
     }
     fun go(page: Int) {
-        scope.launch { pager.animateScrollToPage(page.coerceIn(0, total - 1)) }
+        scope.launch { pager.animateScrollToPage(page.coerceIn(0, lastPage)) }
     }
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -361,7 +364,7 @@ private fun BookCarousel(
                     listOf(Color.Black.copy(.14f), Color.White.copy(.1f), Color.Black.copy(.09f), Color.Transparent))))
                 if (item.pages > 1) {
                     Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Brand.Line)) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth((library.currentPage(item) + 1f) / item.pages).background(Brand.Accent))
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(((library.currentPage(item) + 1f) / item.pages.coerceAtLeast(1)).coerceIn(0f, 1f)).background(Brand.Accent))
                     }
                 }
             }

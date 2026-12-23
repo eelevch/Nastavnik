@@ -95,7 +95,7 @@ fun InAppUpdateBanner(modifier: Modifier = Modifier) {
 
                 if (progress >= 0f) {
                     Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Brand.Line)) {
-                        Box(Modifier.fillMaxWidth(progress).height(6.dp).clip(CircleShape).background(Brand.Accent))
+                        Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(6.dp).clip(CircleShape).background(Brand.Accent))
                     }
                     Text("Скачиваю… ${(progress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft)
                 } else {

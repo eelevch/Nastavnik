@@ -2,6 +2,9 @@ package app.nastavnik.ai
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -232,8 +235,10 @@ class GigaChatClient(
                     } catch (_: IllegalArgumentException) {
                         throw AiErrors.badRequest("Некорректные символы в токене GigaChat.")
                     }
+                    val call = http.newCall(req)
+                    val handle = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
                     try {
-                        http.newCall(req).execute().use { resp ->
+                        call.execute().use { resp ->
                             if (!resp.isSuccessful) throw errorFromGigaChatResponse(resp)
                             val obj = runCatching { HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject }.getOrNull()
                                 ?: throw AiErrors.badResponse()
@@ -244,7 +249,10 @@ class GigaChatClient(
                     } catch (e: AiException) {
                         throw e
                     } catch (e: IOException) {
+                        currentCoroutineContext().ensureActive()
                         throw AiErrors.fromIo(e)
+                    } finally {
+                        handle.dispose()
                     }
                 }
             }
@@ -276,6 +284,8 @@ class GigaChatClient(
             if (!raw.lowercase().contains("quota_exceeded")) {
                 return AiException(AiException.Kind.RATE_LIMIT, BUSY_429_MESSAGE, 429)
             }
+            val retryAfter = resp.header("retry-after")?.toDoubleOrNull()?.toLong()
+            return AiErrors.fromHttp(429, "quota_exceeded", raw.take(200).ifBlank { null }, retryAfter, provider)
         }
         return HttpCalls.errorFromResponse(resp, provider)
     }
@@ -314,8 +324,10 @@ class GigaChatClient(
             } catch (_: IllegalArgumentException) {
                 throw AiErrors.badRequest("Ключ GigaChat содержит недопустимые символы.")
             }
+            val call = http.newCall(req)
+            val handle = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
             try {
-                http.newCall(req).execute().use { resp ->
+                call.execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         if (resp.code == 429) {
@@ -345,7 +357,10 @@ class GigaChatClient(
             } catch (e: AiException) {
                 throw e
             } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
                 throw AiErrors.fromIo(e)
+            } finally {
+                handle.dispose()
             }
         }
     }
@@ -369,8 +384,10 @@ class GigaChatClient(
                         .header("Authorization", "Bearer $token")
                         .post(multipart)
                         .build()
+                    val call = http.newCall(req)
+                    val handle = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
                     try {
-                        http.newCall(req).execute().use { resp ->
+                        call.execute().use { resp ->
                             if (!resp.isSuccessful) throw errorFromGigaChatResponse(resp)
                             val body = resp.body?.string().orEmpty()
                             val obj = runCatching { HttpCalls.json.parseToJsonElement(body).jsonObject }.getOrNull()
@@ -382,7 +399,10 @@ class GigaChatClient(
                     } catch (e: AiException) {
                         throw e
                     } catch (e: IOException) {
+                        currentCoroutineContext().ensureActive()
                         throw AiErrors.fromIo(e)
+                    } finally {
+                        handle.dispose()
                     }
                 }
                 uploaded
