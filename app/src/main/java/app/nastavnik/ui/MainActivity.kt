@@ -430,7 +430,6 @@ class MainActivity : ComponentActivity() {
                         SCREEN_SEARCH -> SearchScreen(
                             onBack = home,
                             onOpenNotebook = openNotebook,
-                            onHistory = home,
                         )
                         SCREEN_PROGRESS -> ProgressScreen(onBack = home)
                         else -> if (BuildConfig.MASS) {

@@ -20,13 +20,16 @@ class ReferenceLibraryTest {
 
     @Test fun pdfPersistsAfterSourceIsGoneAndRemembersReadingPosition() = runBlocking<Unit> {
         val file = File.createTempFile("example", ".pdf", app.cacheDir)
-        PdfDocument().use { pdf ->
+        val pdf = PdfDocument()
+        try {
             repeat(4) { i ->
                 val page = pdf.startPage(PdfDocument.PageInfo.Builder(300, 400, i + 1).create())
                 page.canvas.drawColor(if (i == 3) Color.BLUE else Color.WHITE)
                 pdf.finishPage(page)
             }
             file.outputStream().use { pdf.writeTo(it) }
+        } finally {
+            pdf.close()
         }
         val lib = app.references
         val id = app.notebooks.store.newId()
