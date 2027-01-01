@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Дымовые тесты на эмуляторе: запускает androidTest и печатает нужную часть logcat в лог CI.
+# Дымовые тесты на эмуляторе: запускает androidTest, отслеживает падение раннера и печатает logcat в лог CI.
 set -u
 adb logcat -c || true
 # Скриншоты печатаются в журнал — буфер побольше, чтобы ранние тесты не вытеснялись.
@@ -12,7 +12,7 @@ logpid=$!
 
 export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx2048m"
 
-args=("-Pandroid.testInstrumentationRunnerArguments.timeout_msec=300000")
+args=("-Pandroid.testInstrumentationRunnerArguments.timeout_msec=180000")
 if [[ -n "${SHARD_INDEX:-}" ]]; then
     args+=("-Pandroid.testInstrumentationRunnerArguments.numShards=${SHARD_COUNT:?}"
            "-Pandroid.testInstrumentationRunnerArguments.shardIndex=$SHARD_INDEX")
@@ -20,8 +20,29 @@ fi
 # Show the running test even if Gradle hangs and Actions terminates the job.
 adb logcat -v brief TestRunner:I AndroidRuntime:E '*:S' &
 progress=$!
-./gradlew --no-daemon :app:connectedSiriusReleaseAndroidTest "${args[@]}"
+
+./gradlew --no-daemon :app:connectedSiriusReleaseAndroidTest "${args[@]}" &
+gradle_pid=$!
+
+# Fail fast if AndroidJUnitRunner crashes on startup instead of hanging until job timeout.
+runner_crashed=0
+while kill -0 "$gradle_pid" 2>/dev/null; do
+    if grep -qE "AndroidJUnitRunner\.onCreate|java\.lang\.NoClassDefFoundError: Failed resolution of: Landroidx/(tracing|test)/" smoke-logcat.txt 2>/dev/null; then
+        echo "::error::AndroidJUnitRunner crashed during instrumentation startup — aborting early!"
+        runner_crashed=1
+        kill "$gradle_pid" 2>/dev/null || true
+        sleep 2
+        kill -9 "$gradle_pid" 2>/dev/null || true
+        break
+    fi
+    sleep 5
+done
+
+wait "$gradle_pid"
 code=$?
+if [[ "$runner_crashed" -eq 1 ]]; then
+    code=1
+fi
 
 sleep 2
 kill "$progress" "$logpid" 2>/dev/null || true
