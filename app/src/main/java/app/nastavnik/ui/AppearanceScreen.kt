@@ -522,7 +522,7 @@ fun MascotStyleCard(
         demoMode == MascotDemoMode.SPEAKING ||
         demoMode == MascotDemoMode.READING
     LaunchedEffect(needClock) {
-        if (!needClock) {
+        if (!needClock || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
             stageTimeSec = 0f
         } else {
             val start = withFrameNanos { it }

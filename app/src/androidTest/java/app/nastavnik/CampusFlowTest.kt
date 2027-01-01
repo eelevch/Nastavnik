@@ -142,7 +142,7 @@ class CampusFlowTest {
             screenshot("live_notification")
             // Закрыть шторку наверняка: «Назад» и жест на планшете её не всегда закрывают.
             device.executeShellCommand("cmd statusbar collapse")
-            assertNotNull("шторка не закрылась", device.wait(Until.findObject(By.desc("Учёба")), 8000))
+            assertNotNull("шторка не закрылась", device.wait(Until.findObject(By.desc("Сегодня")), 8000))
             SystemClock.sleep(500)
 
         } finally {

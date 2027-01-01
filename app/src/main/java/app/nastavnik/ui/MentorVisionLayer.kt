@@ -123,7 +123,7 @@ fun MentorVisionLayer(
 
     var timeSec by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(anyActive) {
-        if (!anyActive) {
+        if (!anyActive || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
             timeSec = 0f
             return@LaunchedEffect
         }

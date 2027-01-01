@@ -384,6 +384,7 @@ fun NastavnikTheme(appearance: Appearance = Appearance(), content: @Composable (
         val isWeak = remember(context) { app.nastavnik.data.DeviceProfile.isWeakDevice(context) }
         if (!isWeak) {
             LaunchedEffect(Unit) {
+                if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
                 val start = withFrameNanos { it }
                 while (true) {
                     withFrameNanos { now -> Brand.phase = ((now - start) / 28e9f) % 1f }

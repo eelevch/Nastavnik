@@ -118,9 +118,10 @@ fun MascotIcon(
     val haloColor by animateColorAsState(Color(stops.haloArgb), colorSpec, label = "mascotHalo")
     val sparkColor by animateColorAsState(Color(stops.sparkArgb), colorSpec, label = "mascotSpark")
 
-    // Непрерывный таймер (120 FPS) без сброса фазы.
+    // Непрерывный таймер (120 FPS) без сброса фазы; при отключённых системных анимациях не крутим цикл.
     var timeSec by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         val start = withFrameNanos { it }
         while (true) {
             withFrameNanos { now -> timeSec = (now - start) / 1_000_000_000f }
@@ -536,6 +537,7 @@ private fun CustomSpriteMascot(
 ) {
     var timeSec by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         val start = withFrameNanos { it }
         while (true) {
             withFrameNanos { now -> timeSec = (now - start) / 1_000_000_000f }

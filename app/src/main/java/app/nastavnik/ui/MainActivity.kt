@@ -673,7 +673,7 @@ class MainActivity : ComponentActivity() {
                 runCatching { StudyWidget.refresh(this@MainActivity) }
                 runCatching { app.grades.refresh(); app.grades.refreshLks() }
                 runCatching { LessonQuiet.update(this@MainActivity) }
-                runCatching { TelegramMetrics.reportAppOpen(this@MainActivity, app.appScope) }
+                runCatching { TelegramMetrics.reportAppOpen(this@MainActivity, app.appScope, app.http) }
             }
         }
         app.checkUpdateInBackground()
