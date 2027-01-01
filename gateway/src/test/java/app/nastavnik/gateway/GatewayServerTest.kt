@@ -173,4 +173,126 @@ class GatewayServerTest {
             assertTrue(body.contains("[DONE]"))
         }
     }
+
+    @Test
+    fun spoofedXForwardedForCannotBypassDeviceRateLimit() {
+        val limitedFile = File.createTempFile("gw-rl-", ".db")
+        val limitedStore = QuotaStore(limitedFile.absolutePath, clock = { nowInstant })
+        val cfg = GatewayConfig(
+            host = "127.0.0.1",
+            port = 0,
+            dbPath = limitedFile.absolutePath,
+            upstreamBaseUrl = upstream.url("/v1").toString().trimEnd('/'),
+            deviceRegPerIpHour = 2,
+            trustedProxies = emptySet(),
+        )
+        val srv = GatewayServer(cfg, limitedStore, onLog = {})
+        srv.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${srv.boundPort}/v1/device"
+            repeat(2) { i ->
+                val req = Request.Builder().url(baseUrl)
+                    .header("X-Forwarded-For", "198.51.100.$i")
+                    .post("{}".toRequestBody(jsonMedia))
+                    .build()
+                client.newCall(req).execute().use { assertEquals(200, it.code) }
+            }
+            val third = Request.Builder().url(baseUrl)
+                .header("X-Forwarded-For", "203.0.113.99")
+                .post("{}".toRequestBody(jsonMedia))
+                .build()
+            client.newCall(third).execute().use { assertEquals(429, it.code) }
+        } finally {
+            srv.close()
+            limitedStore.close()
+            limitedFile.delete()
+            File(limitedFile.absolutePath + "-wal").delete()
+            File(limitedFile.absolutePath + "-shm").delete()
+        }
+    }
+
+    @Test
+    fun trustedProxyUsesRightmostUntrustedXForwardedFor() {
+        val limitedFile = File.createTempFile("gw-proxy-", ".db")
+        val limitedStore = QuotaStore(limitedFile.absolutePath, clock = { nowInstant })
+        val cfg = GatewayConfig(
+            host = "127.0.0.1",
+            port = 0,
+            dbPath = limitedFile.absolutePath,
+            upstreamBaseUrl = upstream.url("/v1").toString().trimEnd('/'),
+            deviceRegPerIpHour = 1,
+            trustedProxies = setOf("127.0.0.1"),
+        )
+        val srv = GatewayServer(cfg, limitedStore, onLog = {})
+        srv.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${srv.boundPort}/v1/device"
+            // Клиент подменяет левый IP, но реальный крайний hop — 198.51.100.7
+            val r1 = Request.Builder().url(baseUrl)
+                .header("X-Forwarded-For", "1.1.1.1, 198.51.100.7")
+                .post("{}".toRequestBody(jsonMedia))
+                .build()
+            client.newCall(r1).execute().use { assertEquals(200, it.code) }
+
+            val r2 = Request.Builder().url(baseUrl)
+                .header("X-Forwarded-For", "2.2.2.2, 198.51.100.7")
+                .post("{}".toRequestBody(jsonMedia))
+                .build()
+            client.newCall(r2).execute().use { assertEquals(429, it.code) }
+        } finally {
+            srv.close()
+            limitedStore.close()
+            limitedFile.delete()
+            File(limitedFile.absolutePath + "-wal").delete()
+            File(limitedFile.absolutePath + "-shm").delete()
+        }
+    }
+
+    @Test
+    fun stripsCostAmplifyingParamsAndRefundsQuotaOnUpstream5xx() {
+        val token = register()
+
+        // 1. Upstream возвращает 502 -> квота на фото (1/день) возвращается и не утекает сырое тело ошибки.
+        upstream.enqueue(MockResponse().setResponseCode(502).setBody("""{"error":{"message":"internal upstream secret org_123"}}"""))
+        val imgReq = """{"model":"nastavnik-auto","n":20,"logprobs":true,"tools":[{"type":"function"}],"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AA=="}},{"type":"text","text":"реши"}]}]}"""
+        client.newCall(
+            Request.Builder().url(url("/v1/chat/completions")).header("Authorization", "Bearer $token")
+                .post(imgReq.toRequestBody(jsonMedia)).build(),
+        ).execute().use { resp ->
+            assertEquals(502, resp.code)
+            val body = resp.body!!.string()
+            assertFalse("Raw upstream error leaked!", body.contains("org_123"))
+        }
+        val firstForwarded = Json.parseToJsonElement(upstream.takeRequest().body.readUtf8()).jsonObject
+        assertFalse("Field 'n' must be stripped", "n" in firstForwarded)
+        assertFalse("Field 'tools' must be stripped", "tools" in firstForwarded)
+        assertFalse("Field 'logprobs' must be stripped", "logprobs" in firstForwarded)
+
+        // 2. Повторная попытка проходит, т.к. квота была возвращена после 502!
+        upstream.enqueue(MockResponse().setResponseCode(200).setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        client.newCall(
+            Request.Builder().url(url("/v1/chat/completions")).header("Authorization", "Bearer $token")
+                .post(imgReq.toRequestBody(jsonMedia)).build(),
+        ).execute().use { resp ->
+            assertEquals(200, resp.code)
+        }
+    }
+
+    @Test
+    fun quotaStoreEvictsStaleIpBucketsToPreventOom() {
+        val f = File.createTempFile("gw-evict-", ".db")
+        val s = QuotaStore(f.absolutePath, clock = { nowInstant }, maxIpBuckets = 16)
+        try {
+            repeat(50) { i -> s.registerDevice("10.0.0.$i", maxPerHour = 5) }
+            assertTrue("IP bucket map must stay bounded, got ${s.trackedIpBucketCount}", s.trackedIpBucketCount <= 16)
+            nowInstant = nowInstant.plusSeconds(3700)
+            s.registerDevice("10.0.1.1", maxPerHour = 5)
+            assertTrue("Stale IP buckets should be pruned after 1 hour", s.trackedIpBucketCount <= 16)
+        } finally {
+            s.close()
+            f.delete()
+            File(f.absolutePath + "-wal").delete()
+            File(f.absolutePath + "-shm").delete()
+        }
+    }
 }

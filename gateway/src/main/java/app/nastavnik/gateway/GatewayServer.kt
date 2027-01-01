@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -18,10 +19,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.time.Instant
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /**
@@ -41,8 +44,16 @@ class GatewayServer(
 ) : AutoCloseable {
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val executor = Executors.newCachedThreadPool()
-    private val server: HttpServer = HttpServer.create(InetSocketAddress(config.host, config.port), 0).apply {
+    private val executor = ThreadPoolExecutor(
+        minOf(8, config.maxConcurrentRequests),
+        config.maxConcurrentRequests,
+        60L,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(config.maxConcurrentRequests * 2),
+        { r -> Thread(r, "gateway-http").apply { isDaemon = true } },
+        ThreadPoolExecutor.CallerRunsPolicy(),
+    )
+    private val server: HttpServer = HttpServer.create(InetSocketAddress(config.host, config.port), 128).apply {
         executor = this@GatewayServer.executor
         createContext("/healthz") { handleSafe(it, ::handleHealth) }
         createContext("/v1/device") { handleSafe(it, ::handleDevice) }
@@ -69,8 +80,10 @@ class GatewayServer(
         } catch (e: Exception) {
             val ms = (System.nanoTime() - started) / 1_000_000L
             onLog("ts=${Instant.now()} path=${ex.requestURI.path} status=500 err=${e.javaClass.simpleName} ms=$ms")
-            runCatching {
-                sendJson(ex, 500, errorJson("server_error", "Внутренняя ошибка шлюза"))
+            if (ex.responseCode < 0) {
+                runCatching {
+                    sendJson(ex, 500, errorJson("server_error", "Внутренняя ошибка шлюза"))
+                }
             }
         } finally {
             runCatching { ex.close() }
@@ -85,15 +98,25 @@ class GatewayServer(
         sendJson(ex, 200, """{"status":"ok"}""")
     }
 
+    internal fun resolveClientIp(ex: HttpExchange): String {
+        val remoteIp = ex.remoteAddress?.address?.hostAddress?.trim().orEmpty()
+        if (remoteIp.isNotEmpty() && remoteIp in config.trustedProxies) {
+            val xff = ex.requestHeaders.getFirst("X-Forwarded-For").orEmpty()
+            val hops = xff.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            // Идём справа налево, пропуская доверенные прокси, чтобы поддельный левый X-Forwarded-For не обходил лимит.
+            val clientHop = hops.asReversed().firstOrNull { it !in config.trustedProxies }
+            if (!clientHop.isNullOrBlank()) return clientHop
+        }
+        return remoteIp.ifBlank { "unknown" }
+    }
+
     private fun handleDevice(ex: HttpExchange) {
         val started = System.nanoTime()
         if (ex.requestMethod != "POST") {
             sendJson(ex, 405, errorJson("method_not_allowed", "Use POST"))
             return
         }
-        val ip = ex.requestHeaders.getFirst("X-Forwarded-For")?.substringBefore(',')?.trim()
-            ?: ex.remoteAddress?.address?.hostAddress
-            ?: "unknown"
+        val ip = resolveClientIp(ex)
         val token = store.registerDevice(ip, config.deviceRegPerIpHour)
         val ms = (System.nanoTime() - started) / 1_000_000L
         if (token == null) {
@@ -163,6 +186,24 @@ class GatewayServer(
             return
         }
 
+        val messages = payload["messages"] as? JsonArray
+        if (messages == null || messages.isEmpty()) {
+            onLog("ts=${Instant.now()} path=/v1/chat/completions status=400 reason=missing_messages")
+            sendJson(ex, 400, errorJson("invalid_request", "Поле messages обязательно"))
+            return
+        }
+        if (messages.size > config.maxMessages) {
+            onLog("ts=${Instant.now()} path=/v1/chat/completions status=400 reason=too_many_messages count=${messages.size}")
+            sendJson(ex, 400, errorJson("invalid_request", "Слишком длинный диалог (максимум ${config.maxMessages} сообщений)"))
+            return
+        }
+        val textChars = countPromptChars(messages)
+        if (textChars > config.maxPromptChars) {
+            onLog("ts=${Instant.now()} path=/v1/chat/completions status=400 reason=prompt_too_long chars=$textChars")
+            sendJson(ex, 400, errorJson("invalid_request", "Слишком длинный текст запроса"))
+            return
+        }
+
         val imageCount = countImages(payload)
         if (imageCount > config.maxImages) {
             onLog("ts=${Instant.now()} path=/v1/chat/completions status=400 reason=too_many_images count=$imageCount")
@@ -204,10 +245,33 @@ class GatewayServer(
             reqBuilder.header("Authorization", "Bearer ${config.upstreamApiKey}")
         }
 
-        upstreamClient.newCall(reqBuilder.build()).execute().use { resp ->
+        val response = try {
+            upstreamClient.newCall(reqBuilder.build()).execute()
+        } catch (e: IOException) {
+            store.refund(token, kind, quota.dayUtc)
+            val ms = (System.nanoTime() - started) / 1_000_000L
+            onLog("ts=${Instant.now()} path=/v1/chat/completions status=502 kind=${kind.name.lowercase()} model=$targetModel err=${e.javaClass.simpleName} ms=$ms")
+            sendJson(ex, 502, errorJson("upstream_unavailable", "Сервис ИИ временно недоступен. Попробуйте ещё раз через несколько секунд."))
+            return
+        }
+
+        response.use { resp ->
             val code = resp.code
             val ms = (System.nanoTime() - started) / 1_000_000L
             onLog("ts=${Instant.now()} path=/v1/chat/completions status=$code kind=${kind.name.lowercase()} model=$targetModel stream=$stream images=$imageCount ms=$ms")
+
+            // Если upstream упал с 5xx или перегружен (429), возвращаем списанную квоту пользователю.
+            if (code >= 500 || code == 429) {
+                store.refund(token, kind, quota.dayUtc)
+                val outCode = if (code == 429) 429 else 502
+                val msg = if (code == 429) {
+                    "Сервис ИИ временно перегружен. Повторите запрос чуть позже."
+                } else {
+                    "Сервис ИИ временно недоступен. Квота за этот запрос возвращена."
+                }
+                sendJson(ex, outCode, errorJson("upstream_error", msg))
+                return
+            }
 
             val respBody = resp.body
             if (stream && code in 200..299 && respBody != null) {
@@ -215,16 +279,21 @@ class GatewayServer(
                 ex.responseHeaders.set("Cache-Control", "no-cache")
                 ex.sendResponseHeaders(code, 0)
                 val out = ex.responseBody
-                respBody.byteStream().use { inp ->
-                    val buf = ByteArray(4096)
-                    while (true) {
-                        val n = inp.read(buf)
-                        if (n <= 0) break
-                        out.write(buf, 0, n)
-                        out.flush()
+                try {
+                    respBody.byteStream().use { inp ->
+                        val buf = ByteArray(4096)
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            out.flush()
+                        }
                     }
+                } catch (_: IOException) {
+                    // Клиент оборвал SSE-соединение — тихо завершаем стрим без повторной отправки заголовков.
+                } finally {
+                    runCatching { out.close() }
                 }
-                out.close()
             } else {
                 val bytes = respBody?.bytes() ?: ByteArray(0)
                 val ct = resp.header("Content-Type") ?: "application/json; charset=utf-8"
@@ -236,17 +305,40 @@ class GatewayServer(
     }
 
     private fun rewritePayload(src: JsonObject, targetModel: String, maxTokensCap: Int): String {
-        val map = LinkedHashMap(src)
+        val map = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>()
+        // Пропускаем только белый список безопасных параметров chat/completions (защита от n>1, tools, logprobs и т.д.).
+        for (key in ALLOWED_REQUEST_FIELDS) {
+            src[key]?.let { map[key] = it }
+        }
         map["model"] = JsonPrimitive(targetModel)
         val reqMax = src["max_tokens"]?.jsonPrimitive?.intOrNull
-        if (reqMax == null || reqMax > maxTokensCap) {
-            map["max_tokens"] = JsonPrimitive(maxTokensCap)
-        }
+        map["max_tokens"] = JsonPrimitive(if (reqMax == null || reqMax <= 0) maxTokensCap else minOf(reqMax, maxTokensCap))
         val reqMaxComp = src["max_completion_tokens"]?.jsonPrimitive?.intOrNull
-        if (reqMaxComp != null && reqMaxComp > maxTokensCap) {
-            map["max_completion_tokens"] = JsonPrimitive(maxTokensCap)
+        if (reqMaxComp != null) {
+            map["max_completion_tokens"] = JsonPrimitive(reqMaxComp.coerceIn(1, maxTokensCap))
         }
         return JsonObject(map).toString()
+    }
+
+    private fun countPromptChars(messages: JsonArray): Int {
+        var chars = 0
+        for (msgEl in messages) {
+            val content = (msgEl as? JsonObject)?.get("content") ?: continue
+            when (content) {
+                is JsonPrimitive -> chars += content.contentOrNull?.length ?: 0
+                is JsonArray -> {
+                    for (partEl in content) {
+                        val part = partEl as? JsonObject ?: continue
+                        val type = part["type"]?.jsonPrimitive?.contentOrNull
+                        if (type == "text" || type == "input_text") {
+                            chars += part["text"]?.jsonPrimitive?.contentOrNull?.length ?: 0
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        return chars
     }
 
     private fun countImages(payload: JsonObject): Int {
@@ -255,7 +347,7 @@ class GatewayServer(
         for (msgEl in messages) {
             val content = (msgEl as? JsonObject)?.get("content") as? JsonArray ?: continue
             for (partEl in content) {
-                val type = (partEl as? JsonObject)?.get("type")?.jsonPrimitive?.content
+                val type = (partEl as? JsonObject)?.get("type")?.jsonPrimitive?.contentOrNull
                 if (type == "image_url" || type == "input_image" || type == "image") {
                     count++
                 }
@@ -299,6 +391,17 @@ class GatewayServer(
     companion object {
         const val AUTO_MODEL = "nastavnik-auto"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+        private val ALLOWED_REQUEST_FIELDS = setOf(
+            "messages",
+            "temperature",
+            "top_p",
+            "stream",
+            "stop",
+            "frequency_penalty",
+            "presence_penalty",
+            "response_format",
+            "seed",
+        )
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
