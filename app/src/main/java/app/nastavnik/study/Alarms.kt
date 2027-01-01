@@ -10,9 +10,9 @@ import android.content.Intent
 import android.os.Build
 import app.nastavnik.app
 import app.nastavnik.schedule.Lesson
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -111,12 +111,15 @@ object Alarms {
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        val appCtx = context.applicationContext
+        appCtx.app.appScope.launch(Dispatchers.IO) {
             try {
-                when (intent.action) {
-                    Alarms.ACTION_LESSON -> runCatching { Alarms.onLesson(context) }
-                    LiveNotifications.ACTION_LIVE -> runCatching { LiveNotifications.updateLesson(context) }
-                    LessonQuiet.ACTION -> runCatching { LessonQuiet.update(context) }
+                withTimeoutOrNull(8_000L) {
+                    when (intent.action) {
+                        Alarms.ACTION_LESSON -> runCatching { Alarms.onLesson(appCtx) }
+                        LiveNotifications.ACTION_LIVE -> runCatching { LiveNotifications.updateLesson(appCtx) }
+                        LessonQuiet.ACTION -> runCatching { LessonQuiet.update(appCtx) }
+                    }
                 }
             } finally {
                 pending.finish()

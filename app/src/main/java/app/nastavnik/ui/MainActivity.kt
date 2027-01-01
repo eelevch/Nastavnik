@@ -252,7 +252,6 @@ class MainActivity : ComponentActivity() {
                                 SCREEN_TEXTBOOK_PICKER -> go(SCREEN_SUBJECT)
                                 SCREEN_SUBJECT, SCREEN_PROGRAM -> home()
                                 SCREEN_LKS -> go(SCREEN_GRADES)
-                                SCREEN_LOCK_SETUP -> go(SCREEN_SETTINGS)
                                 SCREEN_SETTINGS_ADVANCED -> go(SCREEN_SETTINGS)
                                 SCREEN_PROFILE -> {
                                     profileDirectDiagnostic = false
@@ -419,8 +418,6 @@ class MainActivity : ComponentActivity() {
                             go = go,
                             onRunDiagnostic = startDiagnosticFromSettings,
                         )
-                        SCREEN_EVENING -> EveningScreen(resumeTick, onBack = home, go = go)
-                        SCREEN_LOCK_SETUP -> StudyLockSetupScreen(onBack = { go(SCREEN_SETTINGS) }, onDone = { go(SCREEN_EVENING) })
                         SCREEN_REMINDERS -> RemindersScreen(onBack = home)
                         SCREEN_HOMEWORK -> HomeworkScreen(
                             resumeTick, onBack = home, openNotebook = openNotebook,
@@ -847,9 +844,7 @@ class MainActivity : ComponentActivity() {
         const val SCREEN_VIEWER = "viewer"
         const val SCREEN_GRADES = "grades"
         const val SCREEN_LKS = "lks"
-        const val SCREEN_EVENING = "evening"
         const val SCREEN_HOMEWORK = "homework"
-        const val SCREEN_LOCK_SETUP = "lock_setup"
         const val SCREEN_REMINDERS = "reminders"
         const val SCREEN_PRACTICE = "practice"
         const val SCREEN_MAP = "map"

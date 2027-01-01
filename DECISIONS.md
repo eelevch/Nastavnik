@@ -1861,3 +1861,18 @@
 - Перед сменой страницы редактор снимает копию правок. Запись завершается в очереди приложения и переживает закрытие экрана. Повреждённая тетрадь не заменяется пустой при чтении.
 
 Сборки обеих редакций имеют номер 20200. Для прямого обновления с 2.1.8 используется прежняя тестовая подпись. Закрытого релизного ключа в репозитории нет.
+
+
+## 2.5.1 · 2 января 2027 · Стабилизация CI, аудит безопасности, `:gateway` и очистка кода
+
+- **CI и инструментальные тесты (`smoke`):** устранён краш `NoClassDefFoundError: androidx.tracing.Trace` в `AndroidJUnitRunner.onCreate` при `testBuildType = "release"` (добавлены `-keep class androidx.tracing.Trace` и `app/proguard-test-rules.pro`), в `smoke.sh` добавлено быстрое прерывание при падении раннера. Обновлён `.github/workflows/build.yml` (убраны 3× дублирующие прогоны на push+PR+tag, единый job `audit`, актуальные Node 24 экшены, сборка `:gateway:installDist`, проверка `assembleSiriusReleaseAndroidTest`), добавлен `.github/dependabot.yml`.
+- **Безопасность приложения:**
+  - `SberStudioConnect` и `LksScreen` переведены на строгие HTTPS-проверки allowlist (включая `browser_fallback_url` у `intent://`, покрыто `WebViewPolicyTest`).
+  - `KeyStoreVault` отключает plaintext fallback в обеих редакциях (с безопасной односторонней миграцией старых записей при чтении) и не держит секреты в `memoryFallback` при успешном шифровании; `tg_bot_token` и `tg_chat_id` перенесены из открытого `settings.xml` в `KeyStoreVault`.
+  - Все сетевые клиенты (`Updater`, `WebDavStore`, `YandexDiskStore`, `SiriusClient`, `LksClient`, `MoodleClient`, `CoverRepo`, `NeuralSpeech`, `TelegramMetrics`) переведены на единый `OkHttpClient` из `NastavnikApp` с `NetworkPolicy`.
+  - `Updates`/`Updater`/`ApkTrust`: убран legacy-домен `touchnotes`, исправлен парсинг SHA-256 с отступами, добавлена загрузка `sha256sums.txt` и fail-closed проверка при наличии контрольных сумм.
+  - `BackupArchive`: добавлены лимиты распаковки (защита от zip-бомб).
+- **Устойчивость Android-клиента:** убран `fallbackToDestructiveMigration` из `AppDatabase`, добавлены таймаут и 15-секундный cooldown в `ScheduleWidget` (защита от BroadcastReceiver ANR), убраны лишние `ACTION_REFRESH` из exported intent-filter, переведены фоновые приёмники на `appScope`/`serviceScope`, добавлен `covers.trimCache()` в `onTrimMemory`, а в *Настройки → Обновления* добавлено копирование отчёта `last_crash.txt` при наличии сбоя.
+- **Очистка мёртвого кода:** удалена неиспользуемая подсистема будильника/сирены/учебного замка (`Wake*`, `Siren*`, `StudyLock*`, `SleepPlan*`, `EveningScreen`, `AlarmShield`, `siren_*.mp3`, `wake_guard.xml`, 3 устаревших канала уведомлений) и устаревшие корневые `HANDOFF.md` и `sha256sums.txt`.
+- **ИИ-шлюз (`:gateway`):** защита от спуфинга `X-Forwarded-For` (`TRUSTED_PROXIES`), allowlist полей OpenAI-запроса (блокировка `n>1`, `tools`, `logprobs`), возврат квоты при 5xx/429/сбое upstream, ограниченный пул потоков, эвикция `ipHits`, non-root `Dockerfile` + `HEALTHCHECK`, условное подключение `:app` в `settings.gradle.kts`.
+- Версия обеих редакций (`sirius` и `mass`) синхронизирована на `2.5.1` (`20501`).

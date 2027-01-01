@@ -18,8 +18,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Центральный координатор всех 4 виджетов рабочего стола «Наставник · Сириус» в стандартном дизайне:
@@ -318,11 +320,13 @@ object AppWidgets {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    internal fun runAsync(receiver: AppWidgetProvider, block: suspend () -> Unit) {
+    internal fun runAsync(receiver: AppWidgetProvider, timeoutMs: Long = 7_500L, block: suspend () -> Unit) {
         val pending = receiver.goAsync()
         scope.launch {
             try {
-                runCatching { block() }
+                withTimeoutOrNull(timeoutMs) {
+                    runCatching { block() }
+                }
             } finally {
                 pending.finish()
             }
@@ -355,8 +359,15 @@ class ScheduleWidget : AppWidgetProvider() {
                 val appCtx = context.applicationContext
                 val sched = appCtx.app.schedule
                 val mon = app.nastavnik.schedule.ScheduleText.monday(LocalDate.now())
-                if (sched.group.isNotBlank() && sched.stale(mon)) {
-                    runCatching { sched.refresh(mon, 2) }
+                val nowMs = System.currentTimeMillis()
+                val prev = lastManualRefreshAt.get()
+                if (sched.group.isNotBlank() && sched.stale(mon) &&
+                    nowMs - prev >= REFRESH_COOLDOWN_MS &&
+                    lastManualRefreshAt.compareAndSet(prev, nowMs)
+                ) {
+                    withTimeoutOrNull(5_500L) {
+                        runCatching { sched.refresh(mon, 2) }
+                    }
                 }
                 val mgr = AppWidgetManager.getInstance(appCtx) ?: return@runAsync
                 AppWidgets.updateSchedule(appCtx, mgr)
@@ -364,6 +375,11 @@ class ScheduleWidget : AppWidgetProvider() {
                 AppWidgets.updateStudy(appCtx, mgr)
             }
         }
+    }
+
+    companion object {
+        private const val REFRESH_COOLDOWN_MS = 15_000L
+        private val lastManualRefreshAt = AtomicLong(0L)
     }
 }
 

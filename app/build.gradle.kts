@@ -18,11 +18,11 @@ android {
         targetSdk = 36
         // Номер сборки GitHub Actions: каждая новая сборка «новее» предыдущей — по нему приложение
         // находит обновление в GitHub Releases и ставит его поверх.
-        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 20500
-        versionCode = maxOf(build, 20500)
-        versionName = "2.5.0"
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 20501
+        versionCode = maxOf(build, 20501)
+        versionName = "2.5.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        testProguardFiles("proguard-rules.pro")
+        testProguardFiles("proguard-rules.pro", "proguard-test-rules.pro")
         buildConfigField("boolean", "STUDENT", "false")
         buildConfigField("boolean", "SELF_UPDATE", "true")
         buildConfigField("String", "APK_NAME", "\"nastavnik.apk\"")
@@ -40,8 +40,8 @@ android {
         create("mass") {
             dimension = "edition"
             applicationIdSuffix = ".mass"
-            versionName = "2.3.0"
-            versionCode = 20300
+            versionName = "2.5.1"
+            versionCode = 20501
             buildConfigField("boolean", "MASS", "true")
             buildConfigField("String", "APK_NAME", "\"nastavnik-mass.apk\"")
             resValue("string", "edition_name", "Наставник")

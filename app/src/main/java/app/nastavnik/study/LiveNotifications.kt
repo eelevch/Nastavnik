@@ -22,6 +22,7 @@ import app.nastavnik.ui.Permissions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -290,6 +291,9 @@ class LiveService : Service() {
         }
     }
 
+    private val serviceScope = CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> },
+    )
     private var job: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -309,7 +313,7 @@ class LiveService : Service() {
         }
         if (!running) {
             running = true
-            job = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
+            job = serviceScope.launch {
                 while (isActive && running) {
                     runCatching { LiveNotifications.updateLesson(this@LiveService) }
                     delay(60_000L)
@@ -323,6 +327,7 @@ class LiveService : Service() {
         starting = false
         running = false
         job?.cancel()
+        serviceScope.cancel()
         super.onDestroy()
     }
 }
