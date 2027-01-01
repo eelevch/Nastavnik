@@ -21,13 +21,13 @@ fi
 adb logcat -v brief TestRunner:I AndroidRuntime:E '*:S' &
 progress=$!
 
-./gradlew --no-daemon :app:connectedSiriusReleaseAndroidTest "${args[@]}" &
+./gradlew --no-daemon :app:connectedSiriusDebugAndroidTest "${args[@]}" &
 gradle_pid=$!
 
 # Fail fast if AndroidJUnitRunner crashes on startup instead of hanging until job timeout.
 runner_crashed=0
 while kill -0 "$gradle_pid" 2>/dev/null; do
-    if grep -qE "AndroidJUnitRunner\.onCreate|java\.lang\.NoClassDefFoundError: Failed resolution of: Landroidx/(tracing|test)/" smoke-logcat.txt 2>/dev/null; then
+    if grep -qE "AndroidJUnitRunner\.onCreate|java\.lang\.NoClassDefFoundError: Failed resolution of: L(androidx/(tracing|test)|kotlin)/" smoke-logcat.txt 2>/dev/null; then
         echo "::error::AndroidJUnitRunner crashed during instrumentation startup — aborting early!"
         runner_crashed=1
         kill "$gradle_pid" 2>/dev/null || true

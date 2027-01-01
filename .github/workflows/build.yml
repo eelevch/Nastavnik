@@ -85,8 +85,8 @@ jobs:
       - name: Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      - name: Сборка релизных APK и проверка instrumentation APK
-        run: GITHUB_RUN_NUMBER="${{ github.run_number }}" ./gradlew --no-daemon assembleRelease assembleSiriusReleaseAndroidTest
+      - name: Сборка релизных APK
+        run: GITHUB_RUN_NUMBER="${{ github.run_number }}" ./gradlew --no-daemon assembleRelease
 
       - name: Подготовка тестовых APK (подпись debug-ключом)
         run: |

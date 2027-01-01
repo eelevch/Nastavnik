@@ -69,9 +69,6 @@
     public <init>(android.content.Context, android.util.AttributeSet);
 }
 
-# AndroidJUnitRunner (testBuildType = "release") calls androidx.tracing.Trace from the app classpath
--keep class androidx.tracing.Trace { *; }
-
 # Strip verbose debug logs in release builds (v and d only, keep i, w, e)
 -assumenosideeffects class android.util.Log {
     public static int v(...);

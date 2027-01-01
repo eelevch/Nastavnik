@@ -290,7 +290,7 @@ export ANTHROPIC_MODEL=gpt-5-codex
 ## Проверка
 
 - `./gradlew :app:testSiriusDebugUnitTest :app:testMassDebugUnitTest :core:test :gateway:test` — юнит-тесты всех модулей (SSE, сборка запроса, ошибки API, `NetworkPolicy`, `SyncCrypto`, `BackupArchive`, `ApkTrust`, WebView-политики, шлюз `:gateway`).
-- `./gradlew :app:connectedSiriusReleaseAndroidTest` — инструментальные тесты на устройстве или эмуляторе (в GitHub Actions запускаются в 3 шардах в job `smoke`).
+- `./gradlew :app:connectedSiriusDebugAndroidTest` — инструментальные тесты на устройстве или эмуляторе (в GitHub Actions запускаются в 3 шардах в job `smoke`).
 - В *Настройках → Обновления* при наличии необработанного сбоя появляется кнопка копирования технического отчёта (`last_crash.txt`, без конспектов и ключей).
 
 ## Устройство проекта

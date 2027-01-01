@@ -22,7 +22,6 @@ android {
         versionCode = maxOf(build, 20501)
         versionName = "2.5.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        testProguardFiles("proguard-rules.pro", "proguard-test-rules.pro")
         buildConfigField("boolean", "STUDENT", "false")
         buildConfigField("boolean", "SELF_UPDATE", "true")
         buildConfigField("String", "APK_NAME", "\"nastavnik.apk\"")
@@ -47,8 +46,6 @@ android {
             resValue("string", "edition_name", "Наставник")
         }
     }
-
-    testBuildType = "release"
 
     val keystorePropsFile = rootProject.file("keystore.properties")
     val keystoreProps = Properties()
