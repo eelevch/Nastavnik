@@ -976,13 +976,22 @@ private fun wipeSberWebSession() {
     }
 }
 
-private fun isAllowedSberWebHost(host: String): Boolean {
-    val h = host.lowercase()
+internal fun isAllowedSberWebHost(host: String): Boolean {
+    val h = host.lowercase().trimEnd('.')
+    if (h.isEmpty()) return false
     return h == "sber.ru" || h.endsWith(".sber.ru") ||
         h == "sberbank.ru" || h.endsWith(".sberbank.ru") ||
         h == "sberid.ru" || h.endsWith(".sberid.ru") ||
         h == "sberdevices.ru" || h.endsWith(".sberdevices.ru") ||
         h == "giga.chat" || h.endsWith(".giga.chat")
+}
+
+internal fun isAllowedSberWebUrl(url: String?): Boolean {
+    val raw = url?.trim().orEmpty()
+    if (raw.isEmpty()) return false
+    val uri = runCatching { java.net.URI(raw) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    return isAllowedSberWebHost(uri.host.orEmpty())
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -1114,8 +1123,12 @@ private fun handleSberNavigation(context: Context, view: WebView, url: String): 
             }.getOrDefault(false)
             if (!launched) {
                 val fallback = parsed.getStringExtra("browser_fallback_url")
-                if (!fallback.isNullOrBlank() && fallback.startsWith("https://", ignoreCase = true)) {
-                    view.loadUrl(fallback)
+                if (isAllowedSberWebUrl(fallback)) {
+                    view.loadUrl(fallback!!)
+                } else if (!fallback.isNullOrBlank() && fallback.startsWith("https://", ignoreCase = true)) {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallback)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
                 }
             }
         }
@@ -1136,9 +1149,11 @@ private fun handleSberNavigation(context: Context, view: WebView, url: String): 
     }
 
     val host = uri.host.orEmpty()
-    if (!isAllowedSberWebHost(host)) {
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    if (scheme != "https" || !isAllowedSberWebHost(host)) {
+        if (scheme == "https") {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
         return true
     }

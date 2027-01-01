@@ -112,7 +112,7 @@ fun InAppUpdateBanner(modifier: Modifier = Modifier) {
                             scope.launch {
                                 runCatching {
                                     val apk = updater.download(u) { progress = it }
-                                    val trust = withContext(Dispatchers.IO) { updater.verify(apk, u.sha256) }
+                                    val trust = updater.verifyUpdate(apk, u)
                                     when (trust) {
                                         is TrustResult.Valid -> updater.install(apk)
                                         is TrustResult.Rejected -> errorText = trust.reason

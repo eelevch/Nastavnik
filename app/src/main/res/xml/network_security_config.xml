@@ -21,11 +21,10 @@
         </trust-anchors>
     </domain-config>
 
-    <!-- Разрешение локального трафика для домашних прокси (только loopback и приватные подсети) -->
+    <!-- Разрешение локального трафика для домашних прокси (loopback и mDNS .local; внешние хосты — строго HTTPS) -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">localhost</domain>
         <domain includeSubdomains="true">127.0.0.1</domain>
-        <domain includeSubdomains="true">10.in-addr.arpa</domain>
         <domain includeSubdomains="true">local</domain>
     </domain-config>
 

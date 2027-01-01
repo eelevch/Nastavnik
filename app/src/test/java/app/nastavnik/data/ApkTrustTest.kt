@@ -139,5 +139,18 @@ class ApkTrustTest {
             requireStrictlyGreaterVersion = true,
         )
         assertTrue("Equal versionCode must be rejected in strict mode", sameVersion is TrustResult.Rejected)
+
+        val missingDigest = ApkTrust.verifyMetadata(
+            apkPackage = "app.nastavnik",
+            expectedPackage = "app.nastavnik",
+            apkVersionCode = 20501,
+            currentVersionCode = 20500,
+            apkCertFingerprints = listOf("AA:BB"),
+            currentCertFingerprints = listOf("AA:BB"),
+            fileDigestSha256 = "112233",
+            expectedDigestSha256 = null,
+            requireExpectedDigest = true,
+        )
+        assertTrue("Missing expected SHA-256 must fail closed when required", missingDigest is TrustResult.Rejected)
     }
 }

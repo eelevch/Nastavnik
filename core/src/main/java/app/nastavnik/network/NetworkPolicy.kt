@@ -51,11 +51,17 @@ class NetworkPolicy(
             "api.openai.com",
             "openrouter.ai",
             "api.github.com",
+            "github.com",
+            "objects.githubusercontent.com",
             "cloud-api.yandex.net",
+            "webdav.yandex.ru",
             "llm.api.cloud.yandex.net",
             "devices.sberbank.ru",
             "giga.chat",
             "lks.siriusuniversity.ru",
+            "schedule.siriusuniversity.ru",
+            "api.fish.audio",
+            "api.telegram.org",
         )
 
         fun isOfficialService(host: String): Boolean {

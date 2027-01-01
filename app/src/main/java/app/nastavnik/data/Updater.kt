@@ -18,8 +18,8 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** Обновление из приложения: проверить GitHub Releases, скачать APK и открыть системный установщик. */
-class Updater(private val context: Context) {
-    private val http = OkHttpClient.Builder()
+class Updater(private val context: Context, client: OkHttpClient? = null) {
+    private val http = (client ?: OkHttpClient()).newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
@@ -105,9 +105,39 @@ class Updater(private val context: Context) {
         }
     }
 
+    /** Получить ожидаемый SHA-256 из метаданных релиза или ассета `sha256sums.txt`. */
+    suspend fun resolveExpectedSha256(info: UpdateInfo): String? = withContext(Dispatchers.IO) {
+        if (!info.sha256.isNullOrBlank()) return@withContext info.sha256
+        val shaUrl = info.sha256Url ?: return@withContext null
+        runCatching {
+            val req = Request.Builder().url(shaUrl).get().build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val raw = resp.body?.byteStream()?.use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    val n = input.read(buf)
+                    if (n <= 0) "" else String(buf, 0, n, Charsets.UTF_8)
+                }.orEmpty()
+                UpdateCheck.extractSha256(raw, BuildConfig.APK_NAME)
+            }
+        }.getOrNull()
+    }
+
     /** Проверка подписи, версии и контрольной суммы скачанного APK перед установкой. */
-    fun verify(apk: File, expectedSha256: String? = null): TrustResult {
-        return ApkTrust.verify(context, apk, expectedDigestSha256 = expectedSha256)
+    fun verify(apk: File, expectedSha256: String? = null, requireExpectedDigest: Boolean = false): TrustResult {
+        return ApkTrust.verify(
+            context,
+            apk,
+            expectedDigestSha256 = expectedSha256,
+            requireExpectedDigest = requireExpectedDigest,
+        )
+    }
+
+    /** Полная проверка скачанного APK: подтягивает `sha256sums.txt` при наличии и проверяет подпись/версию/хеш. */
+    suspend fun verifyUpdate(apk: File, info: UpdateInfo): TrustResult = withContext(Dispatchers.IO) {
+        val expectedSha = resolveExpectedSha256(info)
+        val mustHaveSha = info.sha256 != null || info.sha256Url != null
+        verify(apk, expectedSha256 = expectedSha, requireExpectedDigest = mustHaveSha)
     }
 
     fun install(apk: File) {

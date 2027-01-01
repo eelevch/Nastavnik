@@ -3,8 +3,10 @@ package app.nastavnik.data
 import android.content.Context
 import android.os.Build
 import app.nastavnik.BuildConfig
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -68,13 +70,21 @@ object TelegramMetrics {
      * - при первом запуске: событие новой установки с характеристиками устройства;
      * - при последующих запусках: лаконичный пинг активности (не чаще 1 раза в сутки).
      */
-    fun reportAppOpen(context: Context, scope: CoroutineScope = CoroutineScope(Dispatchers.IO)) {
+    private val fallbackScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
+    )
+
+    fun reportAppOpen(
+        context: Context,
+        scope: CoroutineScope = fallbackScope,
+        client: OkHttpClient? = null,
+    ) {
         scope.launch(Dispatchers.IO) {
             runCatching {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val installId = getInstallId(context)
 
-                // Проверяем токен и чат: берем из настроек или из значений по умолчанию
+                // Проверяем токен и чат: берем из защищённых настроек или из значений по умолчанию
                 val repo = (context.applicationContext as? app.nastavnik.NastavnikApp)?.settings ?: SettingsRepo(context)
                 val settingsToken = repo.telegramBotToken().trim()
                 val settingsChatId = repo.telegramChatId().trim()
@@ -84,6 +94,16 @@ object TelegramMetrics {
                 if (token.isBlank() || chatId.isBlank()) {
                     // Телеметрия не настроена — тихо пропускаем
                     return@launch
+                }
+
+                val activeClient = if (client != null) {
+                    client.newBuilder()
+                        .connectTimeout(15, TimeUnit.SECONDS)
+                        .readTimeout(15, TimeUnit.SECONDS)
+                        .writeTimeout(15, TimeUnit.SECONDS)
+                        .build()
+                } else {
+                    httpClient
                 }
 
                 val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -109,7 +129,7 @@ object TelegramMetrics {
                         appendLine("🆔 <b>ID установки:</b> <code>$safeInstallId</code>")
                         appendLine("⏰ <b>Время:</b> $timeStr")
                     }
-                    if (sendTelegramMessage(token, chatId, message)) {
+                    if (sendTelegramMessage(activeClient, token, chatId, message)) {
                         prefs.edit()
                             .putBoolean(KEY_FIRST_REPORTED, true)
                             .putString(KEY_LAST_DAY, today)
@@ -123,7 +143,7 @@ object TelegramMetrics {
                         appendLine("🆔 <b>ID установки:</b> <code>$safeInstallId</code>")
                         appendLine("⏰ <b>Время:</b> $timeStr")
                     }
-                    if (sendTelegramMessage(token, chatId, message)) {
+                    if (sendTelegramMessage(activeClient, token, chatId, message)) {
                         prefs.edit()
                             .putString(KEY_LAST_DAY, today)
                             .apply()
@@ -141,7 +161,7 @@ object TelegramMetrics {
     /**
      * Прямая отправка сообщения через официальный Telegram Bot API.
      */
-    private fun sendTelegramMessage(token: String, chatId: String, text: String): Boolean {
+    private fun sendTelegramMessage(client: OkHttpClient, token: String, chatId: String, text: String): Boolean {
         return runCatching {
             val url = "https://api.telegram.org/bot$token/sendMessage"
             val form = FormBody.Builder()
@@ -156,7 +176,7 @@ object TelegramMetrics {
                 .post(form)
                 .build()
 
-            httpClient.newCall(request).execute().use { response ->
+            client.newCall(request).execute().use { response ->
                 val ok = response.isSuccessful
                 if (!ok) {
                     android.util.Log.w("TelegramMetrics", "Send failed: code=${response.code} body=${response.body?.string()}")

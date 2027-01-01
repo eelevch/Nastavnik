@@ -35,6 +35,7 @@ import app.nastavnik.program.ProgramCatalog
 import app.nastavnik.session.CleanSession
 import app.nastavnik.study.Alarms
 import app.nastavnik.ui.Palettes
+import app.nastavnik.schedule.SiriusClient
 import app.nastavnik.schedule.ScheduleRepo
 import app.nastavnik.sync.SyncManager
 import app.nastavnik.grades.GradesJob
@@ -66,7 +67,7 @@ class NastavnikApp : Application() {
             },
         )
     }
-    private val http by lazy { ClaudeClient.defaultHttp(networkPolicy) }
+    internal val http by lazy { ClaudeClient.defaultHttp(networkPolicy) }
 
     val claude: ClaudeClient by lazy {
         ClaudeClient(http).apply {
@@ -114,7 +115,7 @@ class NastavnikApp : Application() {
     val programs: ProgramRepo by lazy { ProgramRepo(this) }
 
     /** Кэш и загрузчик обложек учебников (своё фото или обложка ФПУ). */
-    val covers: CoverRepo by lazy { CoverRepo(this) }
+    val covers: CoverRepo by lazy { CoverRepo(this, http) }
 
     /** Статистика точности координат модели и разметка промахов. */
     val coordStats: CoordStats by lazy { CoordStats(this) }
@@ -126,17 +127,17 @@ class NastavnikApp : Application() {
     val clean: CleanSession by lazy { CleanSession(this, appScope) }
 
     /** Расписание своей группы с сайта Сириуса (с кешем). */
-    val schedule: ScheduleRepo by lazy { ScheduleRepo(this, settings) }
+    val schedule: ScheduleRepo by lazy { ScheduleRepo(this, settings, SiriusClient(client = http)) }
 
 
     /** Успеваемость из личного кабинета (Moodle). */
-    val grades: GradesRepo by lazy { GradesRepo(this, settings) }
+    val grades: GradesRepo by lazy { GradesRepo(this, settings, http) }
 
     /** Синхронизация с другими устройствами через облако. */
     val sync: SyncManager by lazy { SyncManager(this) }
 
     /** Обновление приложения прямо из интерфейса. */
-    val updater: Updater by lazy { Updater(this) }
+    val updater: Updater by lazy { Updater(this, http) }
     val availableUpdate = MutableStateFlow<UpdateInfo?>(null)
     @Volatile private var lastUpdateCheckAt = 0L
 
@@ -248,7 +249,7 @@ class NastavnikApp : Application() {
             if (!BuildConfig.MASS) {
                 runCatching { Alarms.rescheduleAll(this@NastavnikApp) }
                 runCatching { GradesJob.schedule(this@NastavnikApp) }
-                runCatching { TelegramMetrics.reportAppOpen(this@NastavnikApp, appScope) }
+                runCatching { TelegramMetrics.reportAppOpen(this@NastavnikApp, appScope, http) }
             }
         }
         checkUpdateInBackground()
@@ -257,6 +258,7 @@ class NastavnikApp : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         runCatching { references.trimCache() }
+        runCatching { covers.trimCache() }
     }
 
     private fun createChannels() {
@@ -286,29 +288,14 @@ class NastavnikApp : Application() {
             },
         )
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_WAKE, "Будильник", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Будильник к первой паре и проверка «Ты встал?». Звук играет сам будильник"
-                setSound(null, null)
-                enableVibration(false)
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                setBypassDnd(true)
-            },
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_LOCK, "Вечерняя учёба", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Предупреждение за 30 минут и замок приложений до вечерней учёбы"
-            },
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_SLEEP, "Сон", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Вечером: когда лечь, чтобы проснуться в конце цикла сна"
-            },
-        )
-        nm.createNotificationChannel(
             NotificationChannel(CHANNEL_LESSONS, "Скоро пара", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Живое уведомление о парах: что и где, отсчёт до конца пары или перемены и полоса"
             },
         )
+        // Удаляем устаревшие каналы удалённого будильника и учебного замка.
+        for (obsolete in listOf("wake", "sleep", "study_lock")) {
+            runCatching { nm.deleteNotificationChannel(obsolete) }
+        }
     }
 
     companion object {
@@ -317,9 +304,6 @@ class NastavnikApp : Application() {
         const val CHANNEL_PERSONAL = "personal"
         const val CHANNEL_LESSONS = "lessons"
         const val CHANNEL_GRADES = "grades"
-        const val CHANNEL_WAKE = "wake"
-        const val CHANNEL_SLEEP = "sleep"
-        const val CHANNEL_LOCK = "study_lock"
     }
 }
 

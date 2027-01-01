@@ -108,9 +108,14 @@ internal object NeuralSpeech {
         return bytes
     }
 
-    suspend fun generate(key: String, text: String, voice: String, model: FishModel): ByteArray =
+    suspend fun generate(key: String, text: String, voice: String, model: FishModel, client: OkHttpClient? = null): ByteArray =
         suspendCancellableCoroutine { continuation ->
-            val call = http.newCall(request(key, text, voice, model))
+            val effectiveHttp = if (client != null) {
+                client.newBuilder().readTimeout(90, TimeUnit.SECONDS).callTimeout(90, TimeUnit.SECONDS).build()
+            } else {
+                http
+            }
+            val call = effectiveHttp.newCall(request(key, text, voice, model))
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) { if (continuation.isActive) continuation.resumeWithException(e) }

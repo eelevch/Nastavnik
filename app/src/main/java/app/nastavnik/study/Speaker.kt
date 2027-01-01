@@ -88,7 +88,7 @@ class Speaker(private val context: Context) {
                         val (used, bytes) = NeuralSpeech.withFreeFallback(model) { requested ->
                             ensureActive()
                             model = requested
-                            NeuralSpeech.generate(key, chunk, voice, requested)
+                            NeuralSpeech.generate(key, chunk, voice, requested, client = app?.http)
                         }
                         if (used != selected) {
                             _problem.value = "${selected.label} вернула HTTP 402. Для этого ответа используется ${used.label}."

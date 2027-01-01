@@ -485,18 +485,22 @@ class SettingsRepo(private val context: Context) {
     fun debugBaseUrl(): String? = prefs.getString(K_DEBUG_BASE_URL, null)?.takeIf { it.isNotBlank() }
     fun setDebugBaseUrl(url: String?) = prefs.edit { putString(K_DEBUG_BASE_URL, url) }
 
-    fun telegramBotToken(): String = prefs.getString(K_TG_BOT_TOKEN, "").orEmpty()
-    fun telegramChatId(): String = prefs.getString(K_TG_CHAT_ID, "").orEmpty()
-    fun setTelegramTelemetry(token: String, chatId: String) = prefs.edit {
-        putString(K_TG_BOT_TOKEN, token)
-        putString(K_TG_CHAT_ID, chatId)
+    fun telegramBotToken(): String = vault.getString(K_TG_BOT_TOKEN).orEmpty()
+    fun telegramChatId(): String = vault.getString(K_TG_CHAT_ID).orEmpty()
+    fun setTelegramTelemetry(token: String, chatId: String) {
+        vault.putString(K_TG_BOT_TOKEN, token.trim().ifEmpty { null })
+        vault.putString(K_TG_CHAT_ID, chatId.trim().ifEmpty { null })
+        prefs.edit {
+            remove(K_TG_BOT_TOKEN)
+            remove(K_TG_CHAT_ID)
+        }
     }
 
     // --- API-ключ ---
 
     /** false, если зашифрованное хранилище не открылось (тогда ключ живёт только до перезапуска). */
     val secureStorageOk: Boolean
-        get() = if (BuildConfig.MASS) vault.secureStorageOk else vault.isAvailable()
+        get() = vault.secureStorageOk && vault.isAvailable()
 
     /** Ключи в памяти (кэш в mass для избежания IPC на каждом кадре, плюс fallback). */
     private val memoryKeys = java.util.concurrent.ConcurrentHashMap<AiProvider, String>()
@@ -504,9 +508,8 @@ class SettingsRepo(private val context: Context) {
     @Volatile private var memorySyncPassword: String? = null
     @Volatile private var memorySyncPassphrase: String? = null
 
-    private val fishVault by lazy { KeyStoreVault(context, allowPlaintextFallback = false) }
-    fun fishKey(): String = fishVault.getString("fish_api_key").orEmpty()
-    fun setFishKey(key: String) = fishVault.putString("fish_api_key", key.trim().ifEmpty { null })
+    fun fishKey(): String = vault.getString("fish_api_key").orEmpty()
+    fun setFishKey(key: String) = vault.putString("fish_api_key", key.trim().ifEmpty { null })
 
     private fun keyName(p: AiProvider) = "${K_API_KEY}_${p.name}"
 
@@ -725,7 +728,8 @@ class SettingsRepo(private val context: Context) {
         }
         val secretKeys = listOf(
             K_GRADES_PASSWORD, K_GRADES_TOKEN, K_LKS_PASSWORD,
-            K_LKS_COOKIES, K_SYNC_PASSWORD, K_SYNC_PASSPHRASE, K_API_KEY
+            K_LKS_COOKIES, K_SYNC_PASSWORD, K_SYNC_PASSPHRASE, K_API_KEY,
+            K_TG_BOT_TOKEN, K_TG_CHAT_ID,
         )
         for (k in secretKeys) {
             val plain = prefs.getString(k, null)

@@ -226,7 +226,7 @@ fun UpdateSection() {
                 scope.launch {
                     runCatching {
                         val apk = updater.download(f) { progress = it }
-                        val trust = withContext(Dispatchers.IO) { updater.verify(apk, f.sha256) }
+                        val trust = updater.verifyUpdate(apk, f)
                         when (trust) {
                             is TrustResult.Valid -> {
                                 updater.install(apk)
@@ -256,5 +256,31 @@ fun UpdateSection() {
             }
         }
         status?.let { (text, tone) -> StatusLine(text, tone) }
+
+        val crashFile = remember { java.io.File(context.filesDir, "last_crash.txt") }
+        var hasCrash by remember { mutableStateOf(crashFile.exists() && crashFile.length() > 0L) }
+        var crashStatus by remember { mutableStateOf<String?>(null) }
+        if (hasCrash) {
+            FieldLabel(
+                "Отчёт о последнем сбое",
+                "Сохранён технический стек ошибки без твоих записей и ключей. Его можно скопировать и отправить разработчику.",
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SoftButton("Скопировать отчёт", icon = R.drawable.ic_paste) {
+                    val text = runCatching { crashFile.readText() }.getOrNull().orEmpty()
+                    if (text.isNotBlank()) {
+                        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Наставник — отчёт о сбое", text))
+                        crashStatus = "Отчёт скопирован в буфер обмена."
+                    }
+                }
+                SoftButton("Очистить") {
+                    runCatching { crashFile.delete() }
+                    hasCrash = false
+                    crashStatus = null
+                }
+            }
+            crashStatus?.let { StatusLine(it, Tone.OK) }
+        }
     }
 }

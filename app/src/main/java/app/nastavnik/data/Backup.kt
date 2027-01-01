@@ -153,9 +153,14 @@ internal object BackupArchive {
         return false
     }
 
+    const val DEFAULT_MAX_ENTRIES = 20_000
+    const val DEFAULT_MAX_ENTRY_BYTES = 256L * 1024 * 1024
+    const val DEFAULT_MAX_TOTAL_BYTES = 1024L * 1024 * 1024
+
     /**
-     * Сначала распаковывает весь архив во временную папку; если архив оборван или повреждён —
-     * временная папка удаляется, а текущие данные пользователя остаются нетронутыми.
+     * Сначала распаковывает весь архив во временную папку; если архив оборван, повреждён
+     * или превышает лимиты распаковки (защита от zip-бомбы) — временная папка удаляется,
+     * а текущие данные пользователя остаются нетронутыми.
      */
     fun restoreFromZip(
         dataDir: File,
@@ -163,6 +168,9 @@ internal object BackupArchive {
         open: () -> InputStream?,
         isMass: Boolean = BuildConfig.MASS,
         beforeSwap: () -> Unit = {},
+        maxEntries: Int = DEFAULT_MAX_ENTRIES,
+        maxEntryBytes: Long = DEFAULT_MAX_ENTRY_BYTES,
+        maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
     ): Boolean {
         if (open()?.let { looksValid(it) } != true) return false
         val staging = File(dataDir, "restore_tmp_${System.currentTimeMillis()}")
@@ -170,17 +178,36 @@ internal object BackupArchive {
             staging.mkdirs()
             val stream = open() ?: return false
             var manifestSeen = false
+            var entryCount = 0
+            var totalBytes = 0L
+            val copyBuf = ByteArray(16 * 1024)
             ZipInputStream(stream).use { zip ->
                 var e = zip.nextEntry
                 while (e != null) {
+                    entryCount++
+                    if (entryCount > maxEntries) return false
                     if (e.name == BackupLayout.MANIFEST) {
-                        manifestSeen = zip.readBytes().decodeToString().startsWith(BackupLayout.MAGIC)
+                        val header = ByteArray(256)
+                        val n = zip.read(header)
+                        manifestSeen = n > 0 && String(header, 0, n, Charsets.UTF_8).startsWith(BackupLayout.MAGIC)
                     } else if (!e.isDirectory) {
                         val rel = BackupLayout.target(e.name, isMass = isMass)
                         if (rel != null) {
                             val dst = File(staging, rel)
                             dst.parentFile?.mkdirs()
-                            dst.outputStream().use { zip.copyTo(it) }
+                            var entryBytes = 0L
+                            dst.outputStream().use { out ->
+                                while (true) {
+                                    val n = zip.read(copyBuf)
+                                    if (n < 0) break
+                                    entryBytes += n
+                                    totalBytes += n
+                                    if (entryBytes > maxEntryBytes || totalBytes > maxTotalBytes) {
+                                        return false
+                                    }
+                                    out.write(copyBuf, 0, n)
+                                }
+                            }
                         }
                     }
                     e = zip.nextEntry

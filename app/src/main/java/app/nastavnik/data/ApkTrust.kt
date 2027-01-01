@@ -53,6 +53,7 @@ object ApkTrust {
         expectedDigestSha256: String? = null,
         failClosedOnEmptyCerts: Boolean = true,
         requireStrictlyGreaterVersion: Boolean = BuildConfig.MASS,
+        requireExpectedDigest: Boolean = false,
     ): TrustResult {
         if (apkPackage == null || apkPackage != expectedPackage) {
             return TrustResult.Rejected("Пакет обновления ($apkPackage) не совпадает с установленным ($expectedPackage)")
@@ -63,7 +64,10 @@ object ApkTrust {
         if (requireStrictlyGreaterVersion && apkVersionCode == currentVersionCode) {
             return TrustResult.Rejected("Обновление не новее установленной версии: $apkVersionCode == $currentVersionCode")
         }
-        if (expectedDigestSha256 != null && !fileDigestSha256.equals(expectedDigestSha256, ignoreCase = true)) {
+        if (requireExpectedDigest && expectedDigestSha256.isNullOrBlank()) {
+            return TrustResult.Rejected("Не удалось получить контрольную сумму SHA-256 релиза. Установка отклонена.")
+        }
+        if (!expectedDigestSha256.isNullOrBlank() && !fileDigestSha256.equals(expectedDigestSha256, ignoreCase = true)) {
             return TrustResult.Rejected("Контрольная сумма SHA-256 ($fileDigestSha256) не совпадает с ожидаемой ($expectedDigestSha256)")
         }
         if (failClosedOnEmptyCerts && (currentCertFingerprints.isEmpty() || apkCertFingerprints.isEmpty())) {
@@ -112,7 +116,8 @@ object ApkTrust {
         apkFile: File,
         expectedPackage: String = context.packageName,
         currentVersionCode: Long = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode,
-        expectedDigestSha256: String? = null
+        expectedDigestSha256: String? = null,
+        requireExpectedDigest: Boolean = false,
     ): TrustResult {
         val fileSha256 = try {
             computeSha256(apkFile)
@@ -138,7 +143,8 @@ object ApkTrust {
             apkCertFingerprints = apkCerts,
             currentCertFingerprints = currentCerts,
             fileDigestSha256 = fileSha256,
-            expectedDigestSha256 = expectedDigestSha256
+            expectedDigestSha256 = expectedDigestSha256,
+            requireExpectedDigest = requireExpectedDigest,
         )
 
         if (result is TrustResult.Rejected) {

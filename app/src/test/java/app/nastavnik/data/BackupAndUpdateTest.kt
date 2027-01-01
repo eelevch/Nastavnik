@@ -80,9 +80,29 @@ class BackupAndUpdateTest {
         assertFalse("Truncated backup must fail", failed)
         assertTrue("Existing programs/state.json must survive failed restore", File(dstFiles, "programs/state.json").exists())
         assertEquals("ink-data", File(dstFiles, "notebooks/1/page_1.ink").readText())
+        // Zip-бомба: превышение лимита байт или числа файлов отклоняется без порчи текущих данных.
+        val tooManyEntries = BackupArchive.restoreFromZip(
+            dataDir = dstData,
+            filesDir = dstFiles,
+            open = { ByteArrayInputStream(zipBytes) },
+            isMass = true,
+            maxEntries = 2,
+        )
+        assertFalse("Archive exceeding maxEntries must be rejected", tooManyEntries)
+        assertEquals("ink-data", File(dstFiles, "notebooks/1/page_1.ink").readText())
+
+        val tooLargeBytes = BackupArchive.restoreFromZip(
+            dataDir = dstData,
+            filesDir = dstFiles,
+            open = { ByteArrayInputStream(zipBytes) },
+            isMass = true,
+            maxTotalBytes = 10L,
+        )
+        assertFalse("Archive exceeding maxTotalBytes must be rejected", tooLargeBytes)
+        assertEquals("ink-data", File(dstFiles, "notebooks/1/page_1.ink").readText())
     }
 
-    private fun release(tag: String, url: String = "https://github.com/Ee1evch/touchnotes/releases/download/$tag/nastavnik.apk") =
+    private fun release(tag: String, url: String = "https://github.com/eelevch/Nastavnik/releases/download/$tag/nastavnik.apk") =
         """{"tag_name":"$tag","name":"Наставник, сборка","assets":[{"name":"notes.txt","browser_download_url":"x"},{"name":"nastavnik.apk","size":12000000,"browser_download_url":"$url"}]}"""
 
     @Test
@@ -92,17 +112,18 @@ class BackupAndUpdateTest {
         assertEquals(12_000_000L, u.sizeBytes)
         assertNull(UpdateCheck.parse(release("build-50"), 50))
         assertNull(UpdateCheck.parse(release("build-60", "https://evil.example/app.apk"), 50))
+        assertNull(UpdateCheck.parse(release("build-60", "https://github.com/Ee1evch/touchnotes/releases/download/build-60/nastavnik.apk"), 50))
         assertNull(UpdateCheck.parse("{\"tag_name\":\"build-70\",\"assets\":[]}", 50))
         assertNull(UpdateCheck.parse("не json", 50))
         // В релизе есть и APK родителя — берём свой, даже если родительский идёт первым.
-        val both = """{"tag_name":"build-80","assets":[{"name":"parent.apk","browser_download_url":"https://github.com/Ee1evch/touchnotes/releases/download/build-80/parent.apk"},""" +
-            """{"name":"nastavnik.apk","size":5,"browser_download_url":"https://github.com/Ee1evch/touchnotes/releases/download/build-80/nastavnik.apk"}]}"""
-        assertEquals("https://github.com/Ee1evch/touchnotes/releases/download/build-80/nastavnik.apk", UpdateCheck.parse(both, 50)!!.apkUrl)
-        assertNull(UpdateCheck.parse("""{"tag_name":"build-81","assets":[{"name":"parent.apk","browser_download_url":"https://github.com/Ee1evch/touchnotes/releases/download/build-81/parent.apk"}]}""", 50))
-        // «Наставник · Студент» берёт свой student.apk.
-        val three = """{"tag_name":"build-82","assets":[{"name":"nastavnik.apk","browser_download_url":"https://github.com/Ee1evch/touchnotes/releases/download/build-82/nastavnik.apk"},""" +
-            """{"name":"student.apk","browser_download_url":"https://github.com/Ee1evch/touchnotes/releases/download/build-82/student.apk"}]}"""
-        assertEquals("https://github.com/Ee1evch/touchnotes/releases/download/build-82/student.apk", UpdateCheck.parse(three, 50, "student.apk")!!.apkUrl)
+        val both = """{"tag_name":"build-80","assets":[{"name":"parent.apk","browser_download_url":"https://github.com/eelevch/Nastavnik/releases/download/build-80/parent.apk"},""" +
+            """{"name":"nastavnik.apk","size":5,"browser_download_url":"https://github.com/eelevch/Nastavnik/releases/download/build-80/nastavnik.apk"}]}"""
+        assertEquals("https://github.com/eelevch/Nastavnik/releases/download/build-80/nastavnik.apk", UpdateCheck.parse(both, 50)!!.apkUrl)
+        assertNull(UpdateCheck.parse("""{"tag_name":"build-81","assets":[{"name":"parent.apk","browser_download_url":"https://github.com/eelevch/Nastavnik/releases/download/build-81/parent.apk"}]}""", 50))
+        // Выбирает свой APK по имени.
+        val three = """{"tag_name":"build-82","assets":[{"name":"nastavnik.apk","browser_download_url":"https://github.com/eelevch/Nastavnik/releases/download/build-82/nastavnik.apk"},""" +
+            """{"name":"student.apk","browser_download_url":"https://github.com/eelevch/Nastavnik/releases/download/build-82/student.apk"}]}"""
+        assertEquals("https://github.com/eelevch/Nastavnik/releases/download/build-82/student.apk", UpdateCheck.parse(three, 50, "student.apk")!!.apkUrl)
 
         // Семантическая версия v1.1.11 корректно распознаётся новее старых сборок
         val semverRelease = release("v1.1.11")
@@ -113,16 +134,18 @@ class BackupAndUpdateTest {
         assertNull(UpdateCheck.parse(semverRelease, currentBuild = 10110, currentVersionName = "1.1.11"))
         assertNull(UpdateCheck.parse(semverRelease, currentBuild = 10110, currentVersionName = "v1.1.11"))
 
-        // Версии с 2 числами (v1.3) и из репозитория Nastavnik корректно парсятся
-        val nastavnikRelease = release("v1.3", url = "https://github.com/Ee1evch/Nastavnik/releases/download/v1.3/nastavnik.apk")
+        // Версии с 2 числами (v1.3) и из репозитория Nastavnik корректно парсятся; похожий чужой аккаунт Ee1evch отклоняется
+        val nastavnikRelease = release("v1.3", url = "https://github.com/eelevch/Nastavnik/releases/download/v1.3/nastavnik.apk")
         val nastavnikUpdate = UpdateCheck.parse(nastavnikRelease, currentBuild = 10125)!!
         assertEquals(10300, nastavnikUpdate.build)
-        assertEquals("https://github.com/Ee1evch/Nastavnik/releases/download/v1.3/nastavnik.apk", nastavnikUpdate.apkUrl)
+        assertEquals("https://github.com/eelevch/Nastavnik/releases/download/v1.3/nastavnik.apk", nastavnikUpdate.apkUrl)
+        assertNull(UpdateCheck.parse(release("v1.3", url = "https://github.com/Ee1evch/Nastavnik/releases/download/v1.3/nastavnik.apk"), currentBuild = 10125))
 
-        // Извлечение SHA-256 из тела релиза
-        val bodyWithSha = """{"tag_name":"v1.1.11","body":"Хеши:\n11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff  nastavnik.apk\naabbccddeeff11223344556677889900aabbccddeeff11223344556677889900  student.apk","assets":[{"name":"nastavnik.apk","size":5,"browser_download_url":"https://github.com/Ee1evch/touchnotes/releases/download/v1.1.11/nastavnik.apk"}]}"""
+        // Извлечение SHA-256 из тела релиза (включая строки с отступами в code-block) и sha256sums.txt asset
+        val bodyWithSha = """{"tag_name":"v1.1.11","body":"Хеши:\n    11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff  nastavnik.apk\naabbccddeeff11223344556677889900aabbccddeeff11223344556677889900  student.apk","assets":[{"name":"nastavnik.apk","size":5,"browser_download_url":"https://github.com/eelevch/Nastavnik/releases/download/v1.1.11/nastavnik.apk"},{"name":"sha256sums.txt","browser_download_url":"https://github.com/eelevch/Nastavnik/releases/download/v1.1.11/sha256sums.txt"}]}"""
         val parsedWithSha = UpdateCheck.parse(bodyWithSha, currentBuild = 10110)!!
         assertEquals("11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff", parsedWithSha.sha256)
+        assertEquals("https://github.com/eelevch/Nastavnik/releases/download/v1.1.11/sha256sums.txt", parsedWithSha.sha256Url)
 
         // Актуальный репозиторий eelevch/Nastavnik и парсинг релиза v1.5.0 с SHA-256
         assertEquals("eelevch/Nastavnik", UpdateCheck.REPO)

@@ -50,6 +50,17 @@ import kotlinx.serialization.json.jsonPrimitive
 
 const val LKS_URL = "https://lks.siriusuniversity.ru"
 
+internal fun isAllowedLksWebUrl(url: String?): Boolean {
+    val raw = url?.trim().orEmpty()
+    if (raw.isEmpty()) return false
+    val uri = runCatching { java.net.URI(raw) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    val host = uri.host?.lowercase()?.trimEnd('.').orEmpty()
+    if (host.isEmpty()) return false
+    return host == "lks.siriusuniversity.ru" || host.endsWith(".siriusuniversity.ru") ||
+        host.endsWith(".yandexcloud.net") || host.endsWith(".yandex.ru") || host.endsWith(".yandex.net")
+}
+
 /**
  * Встроенное окно ЛКС. Сайт пускает только с российских адресов, поэтому работает именно с телефона.
  * Укреплённая песочница: без доступа к локальным файлам/контенту, защита от tapjacking (filterTouchesWhenObscured),
@@ -80,24 +91,18 @@ class LksWeb(private val context: android.content.Context, @Suppress("UNUSED_PAR
             }
 
             private fun handleNavigation(url: String): Boolean {
+                if (isAllowedLksWebUrl(url)) return false
                 val uri = runCatching { android.net.Uri.parse(url) }.getOrNull() ?: return true
                 val scheme = uri.scheme?.lowercase().orEmpty()
-                if (scheme != "https" && scheme != "http") return true
-                val host = uri.host?.lowercase().orEmpty()
-                val isAllowed = host == "lks.siriusuniversity.ru" || host.endsWith(".siriusuniversity.ru") ||
-                    host.endsWith(".yandexcloud.net") || host.endsWith(".yandex.ru") || host.endsWith(".yandex.net")
-                if (!isAllowed) {
-                    if (scheme == "https") {
-                        runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(intent)
+                if (scheme == "https") {
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
+                        context.startActivity(intent)
                     }
-                    return true
                 }
-                return false
+                return true
             }
 
             override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean = true

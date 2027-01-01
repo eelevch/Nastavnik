@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
 import java.io.File
 
 /**
@@ -25,7 +26,11 @@ import java.io.File
  * Пароль и токен — в зашифрованных настройках. Вход в ЛКС — только на одном устройстве (телефоне): журнал оттуда
  * уходит через облако на остальные (планшет) — там он показывается без входа ([synced]).
  */
-class GradesRepo(private val context: Context, private val settings: SettingsRepo) {
+class GradesRepo(
+    private val context: Context,
+    private val settings: SettingsRepo,
+    private val httpClient: OkHttpClient? = null,
+) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val file get() = File(context.filesDir, "grades/snapshot.json")
     private val lock = Mutex()
@@ -84,7 +89,7 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
 
     private fun lksClient(): Pair<LksClient, SessionCookies> {
         val jar = SessionCookies.parse(settings.lksCookies(), okhttp3.HttpUrl.Builder().scheme("https").host("lks.siriusuniversity.ru").build())
-        return LksClient(cookies = jar) to jar
+        return LksClient(cookies = jar, client = httpClient) to jar
     }
 
     /** Нужно войти в ЛКС заново (сессия закончилась) — экран покажет кнопку «Войти». */
@@ -199,7 +204,7 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
 
     /** Вход: проверяем пароль на сайте и запоминаем токен. */
     suspend fun connect(url: String, login: String, password: String) {
-        val token = MoodleClient(url).login(login, password)
+        val token = MoodleClient(url, client = httpClient).login(login, password)
         settings.setGrades(url, login, password, token)
         _error.value = null
         refresh(force = true)
@@ -220,7 +225,7 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
         if (!force && System.currentTimeMillis() - last < 60 * 60 * 1000L) return@withLock
         _loading.value = true
         try {
-            val client = MoodleClient(settings.gradesUrl())
+            val client = MoodleClient(settings.gradesUrl(), client = httpClient)
             val snap = try {
                 client.snapshot(settings.gradesToken())
             } catch (e: GradesException) {

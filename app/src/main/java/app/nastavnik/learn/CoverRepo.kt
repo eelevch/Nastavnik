@@ -124,14 +124,14 @@ internal class CoverFetcher(
  * 3) Однократная HTTPS-загрузка обложки строго с разрешённого CDN (`*.labirint.ru`) без редиректов.
  * 4) Декодирование ≤ 600 px в `RGB_565` и память кэша `memoryClass / 16`.
  */
-class CoverRepo(private val context: Context) {
+class CoverRepo(private val context: Context, client: OkHttpClient? = null) {
 
     private val userDir = File(context.filesDir, "covers")
     private val netCacheDir = File(context.cacheDir, "covers")
     private val legacyNetDir = File(context.filesDir, "covers")
 
     private val http: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        (client ?: OkHttpClient()).newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(false)
@@ -171,6 +171,11 @@ class CoverRepo(private val context: Context) {
 
     fun hasUserCover(subjectId: String): Boolean =
         subjectId.isNotBlank() && userFile(subjectId).let { it.exists() && it.length() > 0L }
+
+    /** Освобождает кэш декодированных обложек в памяти при нехватке ОЗУ (`onTrimMemory`). */
+    fun trimCache() {
+        runCatching { memCache.evictAll() }
+    }
 
     suspend fun load(
         subjectId: String,

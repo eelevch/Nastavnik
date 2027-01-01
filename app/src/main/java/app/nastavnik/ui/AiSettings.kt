@@ -1,5 +1,6 @@
 package app.nastavnik.ui
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
@@ -33,7 +34,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -74,11 +74,11 @@ fun ProviderEditor(onChanged: () -> Unit) {
     val s by remember { repo.flow() }.collectAsStateWithLifecycle(initialValue = repo.load())
 
     // Вставка готовых настроек из Claudex / CLIProxyAPI / письма с ключом.
-    val clipboard = LocalClipboardManager.current
     var pasteResult by remember { mutableStateOf<String?>(null) }
     var pasteOk by remember { mutableStateOf(false) }
     SoftButton("Вставить настройки из буфера", icon = R.drawable.ic_paste) {
-        val text = clipboard.getText()?.text.orEmpty()
+        val cm = context.getSystemService(ClipboardManager::class.java)
+        val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
         val parsed = ProxyConfigParser.parse(text)
         pasteOk = parsed != null
         pasteResult = if (parsed == null) {

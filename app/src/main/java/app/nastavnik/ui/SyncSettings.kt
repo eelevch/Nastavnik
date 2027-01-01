@@ -176,7 +176,10 @@ fun SyncSection() {
                 checking = true
                 error = null
                 scope.launch {
-                    val ok = runCatching { if (yandex) YandexDiskStore(password).check() else WebDavStore(address, login.trim(), password).check() }
+                    val ok = runCatching {
+                        if (yandex) YandexDiskStore(password, client = app.http).check()
+                        else WebDavStore(address, login.trim(), password, client = app.http).check()
+                    }
                     checking = false
                     ok.onSuccess {
                         app.settings.setSync(address, if (yandex) "Яндекс Диск" else login, password)

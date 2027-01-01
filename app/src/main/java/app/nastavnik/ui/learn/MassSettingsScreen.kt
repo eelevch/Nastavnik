@@ -645,7 +645,7 @@ private fun MassAboutAndUpdateCard() {
     val scope = rememberCoroutineScope()
     val mc = MassColors.current
 
-    val updater = remember { Updater(context.applicationContext) }
+    val updater = app.updater
     val bgUpdate by app.availableUpdate.collectAsStateWithLifecycle()
     var manualUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     var checking by remember { mutableStateOf(false) }
@@ -706,9 +706,7 @@ private fun MassAboutAndUpdateCard() {
                             scope.launch {
                                 runCatching {
                                     val apk = updater.download(activeUpdate) { progress = it }
-                                    val trust = withContext(Dispatchers.IO) {
-                                        updater.verify(apk, activeUpdate.sha256)
-                                    }
+                                    val trust = updater.verifyUpdate(apk, activeUpdate)
                                     when (trust) {
                                         is TrustResult.Valid -> updater.install(apk)
                                         is TrustResult.Rejected -> errorMsg = trust.reason
