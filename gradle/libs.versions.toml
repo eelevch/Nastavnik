@@ -16,7 +16,7 @@ junit = "4.13.2"
 androidxTestRunner = "1.6.2"
 androidxTestRules = "1.6.1"
 androidxTestExtJunit = "1.2.1"
-uiautomator = "2.3.0"
+uiautomator = "2.4.1"
 webkit = "1.12.1"
 motionPrediction = "1.0.0-beta05"
 
