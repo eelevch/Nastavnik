@@ -488,6 +488,7 @@ private fun NotebookCard(
                         withContext(Dispatchers.IO) {
                             nbs.store.delete(m.id)
                             nbs.forget(m.id)
+                            context.app.notebookIndex.deleteNotebook(m.id)
                         }
                         context.app.sync.soon()
                         onChanged()

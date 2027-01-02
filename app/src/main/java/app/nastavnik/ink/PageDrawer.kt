@@ -57,6 +57,26 @@ class PageDrawer {
         strokeWidth = 3.2f
     }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val snipCardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.FILL
+    }
+    private val snipBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x3316161A
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f
+    }
+    private val snipBadgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val snipBadgeBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f
+    }
+    private val snipBadgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 13.5f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    private val snipRect = RectF()
+    private val snipClipPath = Path()
     private val bgRect = RectF()
     private val markRect = RectF()
     private var paperBuf = FloatArray(1024)
@@ -101,11 +121,21 @@ class PageDrawer {
     }
 
     /**
-     * Вся страница: лист, подложка, разлиновка, сначала маркер, потом ручка.
+     * Вся страница: лист, подложка, разлиновка, вырезки из учебников, сначала маркер, потом ручка.
      * [visible] — видимая часть страницы в её единицах: разлиновку рисуем только там.
      */
-    fun drawPage(c: Canvas, page: InkPage, background: Bitmap?, visible: RectF? = null, exclude: Set<Any> = emptySet()) {
-        drawPage(c, page.paper, page.height, page.strokes, page.texts, background, visible, exclude, page.infinite)
+    fun drawPage(
+        c: Canvas,
+        page: InkPage,
+        background: Bitmap?,
+        visible: RectF? = null,
+        exclude: Set<Any> = emptySet(),
+        snippetBitmaps: Map<String, Bitmap> = emptyMap(),
+    ) {
+        drawPage(
+            c, page.paper, page.height, page.strokes, page.texts, background, visible, exclude,
+            page.infinite, page.snippets, snippetBitmaps,
+        )
     }
 
     /** Отрисовка снимка страницы из потокобезопасных копий списков (для фонового кэша). */
@@ -119,6 +149,8 @@ class PageDrawer {
         visible: RectF? = null,
         exclude: Set<Any> = emptySet(),
         infinite: Boolean = false,
+        snippets: List<PageSnippet> = emptyList(),
+        snippetBitmaps: Map<String, Bitmap> = emptyMap(),
     ) {
         if (infinite) {
             val l = visible?.left ?: 0f
@@ -140,9 +172,61 @@ class PageDrawer {
             drawPaper(c, paper, pageHeight, visible)
         }
         val hasExclude = exclude.isNotEmpty()
+        for (sn in snippets) {
+            if ((!hasExclude || sn !in exclude) && visibleSnippet(sn, visible)) {
+                drawSnippet(c, sn, snippetBitmaps[sn.fileName])
+            }
+        }
         for (s in strokes) if (s.tool == Tool.HIGHLIGHTER && (!hasExclude || s !in exclude) && visibleStroke(s, visible)) drawStroke(c, s)
         for (t in texts) if (!hasExclude || t !in exclude) drawText(c, t)
         for (s in strokes) if (s.tool != Tool.HIGHLIGHTER && (!hasExclude || s !in exclude) && visibleStroke(s, visible)) drawStroke(c, s)
+    }
+
+    private fun visibleSnippet(sn: PageSnippet, v: RectF?): Boolean {
+        if (v == null) return true
+        val b = sn.totalBounds()
+        return b[2] >= v.left && b[0] <= v.right && b[3] >= v.top && b[1] <= v.bottom
+    }
+
+    /** Отрисовка вырезки учебника под штрихами и аккуратного бейджа-ссылки под ней. */
+    fun drawSnippet(c: Canvas, sn: PageSnippet, bitmap: Bitmap?, showBadge: Boolean = true) {
+        snipRect.set(sn.x, sn.y, sn.x + sn.width, sn.y + sn.height)
+        val radius = 8f
+        c.drawRoundRect(snipRect, radius, radius, snipCardPaint)
+        if (bitmap != null && !bitmap.isRecycled) {
+            c.save()
+            snipClipPath.reset()
+            snipClipPath.addRoundRect(snipRect, radius, radius, Path.Direction.CW)
+            c.clipPath(snipClipPath)
+            try {
+                c.drawBitmap(bitmap, null, snipRect, bitmapPaint)
+            } catch (_: Throwable) {
+                // Картинка могла освободиться при смене страницы.
+            }
+            c.restore()
+        } else {
+            snipBadgeText.color = 0xFF6B7280.toInt()
+            c.drawText("Вырезка…", sn.x + 12f, sn.y + sn.height * 0.5f + 5f, snipBadgeText)
+        }
+        snipBorderPaint.color = if (dark) 0x44FFFFFF else 0x2E16161A
+        c.drawRoundRect(snipRect, radius, radius, snipBorderPaint)
+
+        if (!showBadge) return
+        val bb = sn.badgeBounds() ?: return
+        val label = sn.badgeLabel()
+        if (label.isEmpty()) return
+        val pill = RectF(bb[0], bb[1], bb[2], bb[3])
+        val pr = pill.height() * 0.5f
+        snipBadgeBg.color = if (dark) 0xEE1E2B48.toInt() else 0xF2EBF2FF.toInt()
+        snipBadgeBorder.color = if (dark) 0x8860A5FA.toInt() else 0x662563EB
+        snipBadgeText.color = if (dark) 0xFF93C5FD.toInt() else 0xFF1D4ED8.toInt()
+        c.drawRoundRect(pill, pr, pr, snipBadgeBg)
+        c.drawRoundRect(pill, pr, pr, snipBadgeBorder)
+        c.save()
+        c.clipRect(pill.left + 8f, pill.top, pill.right - 8f, pill.bottom)
+        val textY = pill.centerY() - (snipBadgeText.ascent() + snipBadgeText.descent()) * 0.5f
+        c.drawText("↗ $label", pill.left + 10f, textY, snipBadgeText)
+        c.restore()
     }
 
     // ---------------- текст ----------------
@@ -569,6 +653,7 @@ object PageRenderer {
         background: Bitmap?,
         widthPx: Int,
         config: Bitmap.Config = Bitmap.Config.ARGB_8888,
+        snippetBitmaps: Map<String, Bitmap> = emptyMap(),
     ): Bitmap {
         val safeW = widthPx.coerceIn(1, 4096)
         if (page.infinite) {
@@ -584,7 +669,7 @@ object PageRenderer {
             val c = Canvas(bmp)
             c.scale(k, k)
             c.translate(-left, -top)
-            drawer.drawPage(c, page, null, RectF(left, top, left + bw, top + bh))
+            drawer.drawPage(c, page, null, RectF(left, top, left + bw, top + bh), snippetBitmaps = snippetBitmaps)
             return bmp
         }
         val safePageH = page.height.takeIf { it.isFinite() && it > 1f } ?: A4_H
@@ -593,7 +678,7 @@ object PageRenderer {
         val bmp = Bitmap.createBitmap(safeW, h, config)
         val c = Canvas(bmp)
         c.scale(k, k)
-        drawer.drawPage(c, page, background)
+        drawer.drawPage(c, page, background, snippetBitmaps = snippetBitmaps)
         return bmp
     }
 

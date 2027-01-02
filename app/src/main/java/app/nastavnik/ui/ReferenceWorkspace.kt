@@ -58,6 +58,15 @@ internal class ReferenceDock(val notebookId: Long, val library: ReferenceLibrary
         library.pin(notebookId, book?.id, expanded)
     }
 
+    /** Открыть конкретный учебник ровно на указанной странице (0-based) — для гиперссылки из вырезки на листе. */
+    fun openAt(book: ReferenceBook, pageIndex: Int) {
+        val r = if (book == reading?.book) reading!! else Reading(library, book)
+        r.turn(pageIndex)
+        reading = r
+        expanded = true
+        library.pin(notebookId, book.id, true)
+    }
+
     fun collapse() = show(reading?.book, false)
     fun closeCompletely() = show(null, false)
 }
@@ -98,6 +107,7 @@ internal fun ReferenceWorkspace(
     lassoFromEditor: Boolean = false,
     onExpand: () -> Unit = {},
     onExplainSnippet: ((Bitmap, String, Int) -> Unit)? = null,
+    onPasteSnippet: ((Bitmap, String, String, Int) -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val reading = dock.reading
@@ -125,6 +135,12 @@ internal fun ReferenceWorkspace(
                 { crop, title, pageNum ->
                     full = false
                     cb(crop, title, pageNum)
+                }
+            },
+            onPasteSnippet = onPasteSnippet?.let { cb ->
+                { crop, bookId, title, pageIdx ->
+                    full = false
+                    cb(crop, bookId, title, pageIdx)
                 }
             },
             onClose = { full = false },
@@ -160,6 +176,7 @@ internal fun ReferenceWorkspace(
                 onMinimize = dock::collapse,
                 onClose = dock::closeCompletely,
                 onExplainSnippet = onExplainSnippet,
+                onPasteSnippet = onPasteSnippet,
             )
             val divider = if (side) {
                 Modifier.align(Alignment.CenterStart).offset { IntOffset((shown - 10.dp).roundToPx(), 0) }.size(28.dp, 88.dp)

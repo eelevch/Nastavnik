@@ -407,6 +407,10 @@ class SettingsRepo(private val context: Context) {
     fun notebookAutoCheck(): Boolean = prefs.getBoolean(K_NB_AUTO, false)
     fun setNotebookAutoCheck(on: Boolean) = prefs.edit { putBoolean(K_NB_AUTO, on) }
 
+    /** Подтягивать ли в системный промт релевантные выжимки из прошлых конспектов того же предмета (RAG). */
+    fun subjectMemory(): Boolean = prefs.getBoolean(K_SUBJECT_MEMORY, true)
+    fun setSubjectMemory(on: Boolean) = prefs.edit { putBoolean(K_SUBJECT_MEMORY, on) }
+
     /** Подставить настройки, вставленные из прокси (Claudex и т.п.). */
     fun apply(c: ProxyConfig) {
         setProvider(c.provider)
@@ -868,5 +872,6 @@ class SettingsRepo(private val context: Context) {
         private const val K_CUSTOM_MASCOT_ENABLED = "custom_mascot_enabled"
         private const val K_UI_DESIGN_STYLE = "ui_design_style"
         private const val K_DEFAULT_INFINITE = "default_infinite_canvas"
+        private const val K_SUBJECT_MEMORY = "notebook_subject_memory"
     }
 }

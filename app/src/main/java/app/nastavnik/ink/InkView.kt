@@ -83,6 +83,9 @@ class InkView(context: Context) : View(context) {
 
         /** Коснулись штриха с привязанным таймкодом лекции («Аудио-чернила»). */
         fun onAudioStrokeTapped(audioId: Long, offsetMs: Int) {}
+
+        /** Коснулись бейджа-ссылки под вырезкой учебника — открыть книгу на нужной странице. */
+        fun onSnippetBadgeTapped(snippet: PageSnippet) {}
     }
 
     var listener: Listener? = null
@@ -98,6 +101,7 @@ class InkView(context: Context) : View(context) {
     var page: InkPage? = null
         private set
     private var bgBitmap: Bitmap? = null
+    private var snippetBitmaps: Map<String, Bitmap> = emptyMap()
     private var undo = UndoStack()
 
     // ---------------- инструмент ----------------
@@ -216,7 +220,13 @@ class InkView(context: Context) : View(context) {
      * Показать страницу; у каждой страницы своя история «Отменить».
      * [direction] — куда листали (1 — вперёд, −1 — назад, 0 — без анимации).
      */
-    fun setPage(p: InkPage, bg: Bitmap?, history: UndoStack, direction: Int = 0) {
+    fun setPage(
+        p: InkPage,
+        bg: Bitmap?,
+        history: UndoStack,
+        direction: Int = 0,
+        snippets: Map<String, Bitmap> = emptyMap(),
+    ) {
         val old = if (direction != 0 && width > 0 && page != null) snapshot() else null
         cancelTurn()
         matrixAnim?.cancel()
@@ -240,6 +250,7 @@ class InkView(context: Context) : View(context) {
         clearSelection()
         page = p
         bgBitmap = bg
+        snippetBitmaps = snippets
         undo = history
         marks = emptyList()
         selectedMark = null
@@ -263,6 +274,22 @@ class InkView(context: Context) : View(context) {
         invalidateCache()
     }
 
+    /** Подгруженные картинки-вырезки из учебников для текущей страницы. */
+    fun setSnippetBitmapsForPage(target: InkPage, bitmaps: Map<String, Bitmap>) {
+        if (page !== target) return
+        snippetBitmaps = bitmaps
+        invalidateCache()
+    }
+
+    /** Вставить вырезку из учебника на лист и сразу выделить (для перемещения и изменения размера). */
+    fun insertSnippet(snippet: PageSnippet, bitmap: Bitmap) {
+        val p = page ?: return
+        snippetBitmaps = snippetBitmaps + (snippet.fileName to bitmap)
+        replace(p, p.strokes.toList(), p.texts.toList(), p.snippets + snippet)
+        editTool = EditTool.LASSO
+        select(emptyList(), emptyList(), listOf(snippet))
+    }
+
     fun undo() {
         val p = page ?: return
         clearSelection()
@@ -278,18 +305,33 @@ class InkView(context: Context) : View(context) {
     /** Стереть всю страницу (можно отменить). */
     fun clearPage() {
         val p = page ?: return
-        if (p.strokes.isEmpty() && p.texts.isEmpty()) return
+        if (p.strokes.isEmpty() && p.texts.isEmpty() && p.snippets.isEmpty()) return
         clearSelection()
-        replace(p, emptyList(), emptyList())
+        replace(p, emptyList(), emptyList(), emptyList())
     }
 
     /** Поменялась бумага или другое оформление страницы. */
     fun pageChanged() = invalidateCache()
 
     /** Любая сложная правка — одним шагом «Отменить». */
-    private fun replace(p: InkPage, strokes: List<Stroke>, texts: List<TextBox>) {
-        undo.push(InkEdit.Replace(p.strokes.toList(), p.texts.toList(), strokes, texts))
-        p.set(strokes, texts)
+    private fun replace(
+        p: InkPage,
+        strokes: List<Stroke>,
+        texts: List<TextBox>,
+        snippets: List<PageSnippet> = p.snippets.toList(),
+    ) {
+        val trackSnippets = p.snippets.isNotEmpty() || snippets.isNotEmpty()
+        undo.push(
+            InkEdit.Replace(
+                beforeStrokes = p.strokes.toList(),
+                beforeTexts = p.texts.toList(),
+                afterStrokes = strokes,
+                afterTexts = texts,
+                beforeSnippets = if (trackSnippets) p.snippets.toList() else null,
+                afterSnippets = if (trackSnippets) snippets else null,
+            ),
+        )
+        p.set(strokes, texts, snippets)
         p.touch()
         edited(full = true)
     }
@@ -347,10 +389,24 @@ class InkView(context: Context) : View(context) {
         x >= t.x - 8 && x <= t.x + t.width && y >= t.y - 8 && y <= t.y + drawer.textHeight(t) + 8
     }
 
+    private fun snippetAt(x: Float, y: Float): PageSnippet? = page?.snippets?.lastOrNull { sn ->
+        x >= sn.x - 6f && x <= sn.x + sn.width + 6f && y >= sn.y - 6f && y <= sn.y + sn.height + 6f
+    }
+
+    private fun snippetBadgeAt(x: Float, y: Float): PageSnippet? {
+        val pad = max(8f, 10f * density / scale)
+        return page?.snippets?.lastOrNull { sn ->
+            if (sn.bookId.isBlank()) return@lastOrNull false
+            val bb = sn.badgeBounds() ?: return@lastOrNull false
+            x >= bb[0] - pad && x <= bb[2] + pad && y >= bb[1] - pad && y <= bb[3] + pad
+        }
+    }
+
     // ---------------- выделение ----------------
 
     private var selStrokes: List<Stroke> = emptyList()
     private var selTexts: List<TextBox> = emptyList()
+    private var selSnippets: List<PageSnippet> = emptyList()
     private val selExclude = HashSet<Any>()
     private var moveDx = 0f
     private var moveDy = 0f
@@ -368,12 +424,13 @@ class InkView(context: Context) : View(context) {
     private val dyingAnims = ArrayList<ValueAnimator>()
     private var selectionAppear = 1f
 
-    val hasSelection: Boolean get() = selStrokes.isNotEmpty() || selTexts.isNotEmpty()
+    val hasSelection: Boolean get() = selStrokes.isNotEmpty() || selTexts.isNotEmpty() || selSnippets.isNotEmpty()
 
     fun clearSelection() {
         if (!hasSelection && lassoPath.isEmpty()) return
         selStrokes = emptyList()
         selTexts = emptyList()
+        selSnippets = emptyList()
         selExclude.clear()
         lassoPath.clear()
         moveDx = 0f
@@ -386,12 +443,14 @@ class InkView(context: Context) : View(context) {
         listener?.onSelectionChanged(null, 0)
     }
 
-    private fun select(strokes: List<Stroke>, texts: List<TextBox>) {
+    private fun select(strokes: List<Stroke>, texts: List<TextBox>, snippets: List<PageSnippet> = emptyList()) {
         selStrokes = strokes
         selTexts = texts
+        selSnippets = snippets
         selExclude.clear()
         selExclude.addAll(strokes)
         selExclude.addAll(texts)
+        selExclude.addAll(snippets)
         invalidateCache()
         if (hasSelection) {
             startAnts()
@@ -418,7 +477,7 @@ class InkView(context: Context) : View(context) {
     }
 
     fun selectionBounds(): RectF? {
-        val b = Selection.bounds(selStrokes, emptyList()) ?: if (selTexts.isEmpty()) return null else null
+        val b = Selection.bounds(selStrokes, emptyList(), selSnippets)
         var l = b?.get(0) ?: Float.MAX_VALUE
         var t = b?.get(1) ?: Float.MAX_VALUE
         var r = b?.get(2) ?: -Float.MAX_VALUE
@@ -442,7 +501,7 @@ class InkView(context: Context) : View(context) {
             val c = Canvas(bmp)
             c.scale(k, k)
             c.translate(-b.left, -b.top)
-            drawer.drawPage(c, p, bgBitmap, b)
+            drawer.drawPage(c, p, bgBitmap, b, snippetBitmaps = snippetBitmaps)
             bmp
         } catch (_: Throwable) {
             null
@@ -450,7 +509,8 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun reportSelection() {
-        debugSelectionCount = selStrokes.size + selTexts.size
+        val totalCount = selStrokes.size + selTexts.size + selSnippets.size
+        debugSelectionCount = totalCount
         val b = selectionBounds()
         if (b == null) {
             listener?.onSelectionChanged(null, 0)
@@ -465,7 +525,7 @@ class InkView(context: Context) : View(context) {
             b.offset(moveDx, moveDy)
         }
         pageMatrix.mapRect(b)
-        listener?.onSelectionChanged(b, selStrokes.size + selTexts.size)
+        listener?.onSelectionChanged(b, totalCount)
     }
 
     fun deleteSelection() {
@@ -473,9 +533,10 @@ class InkView(context: Context) : View(context) {
         if (!hasSelection) return
         val strokes = p.strokes.filter { it !in selExclude }
         val texts = p.texts.filter { it !in selExclude }
+        val snippets = p.snippets.filter { it !in selExclude }
         fadeOut(selStrokes)
         clearSelection()
-        replace(p, strokes, texts)
+        replace(p, strokes, texts, snippets)
     }
 
     private var nextGroupSeed = System.nanoTime()
@@ -495,8 +556,9 @@ class InkView(context: Context) : View(context) {
         if (!hasSelection) return
         val ns = cloneGrouped(selStrokes, 24f, 24f)
         val nt = selTexts.map { it.moved(24f, 24f) }
-        replace(p, p.strokes + ns, p.texts + nt)
-        select(ns, nt)
+        val nsn = selSnippets.map { it.moved(24f, 24f).copy(id = freshGroupId()) }
+        replace(p, p.strokes + ns, p.texts + nt, p.snippets + nsn)
+        select(ns, nt, nsn)
     }
 
     fun recolorSelection(c: Int) {
@@ -504,22 +566,24 @@ class InkView(context: Context) : View(context) {
         if (!hasSelection) return
         val map = selStrokes.associateWith { if (it.tool == Tool.HIGHLIGHTER) it else it.recolored(c) }
         val tmap = selTexts.associateWith { TextBox(it.x, it.y, it.width, it.text, it.size, c) }
+        val keepSnips = selSnippets
         replace(p, p.strokes.map { map[it] ?: it }, p.texts.map { tmap[it] ?: it })
-        select(map.values.toList(), tmap.values.toList())
+        select(map.values.toList(), tmap.values.toList(), keepSnips)
     }
 
     /** Выделенное — для «Копировать» (между страницами). */
-    fun selectionCopy(): Pair<List<Stroke>, List<TextBox>> = selStrokes to selTexts
+    fun selectionCopy(): Triple<List<Stroke>, List<TextBox>, List<PageSnippet>> = Triple(selStrokes, selTexts, selSnippets)
 
     /** Вставить скопированное и сразу выделить — можно передвинуть. */
-    fun paste(strokes: List<Stroke>, texts: List<TextBox>) {
+    fun paste(strokes: List<Stroke>, texts: List<TextBox>, snippets: List<PageSnippet> = emptyList()) {
         val p = page ?: return
-        if (strokes.isEmpty() && texts.isEmpty()) return
+        if (strokes.isEmpty() && texts.isEmpty() && snippets.isEmpty()) return
         editTool = EditTool.LASSO
         val ns = cloneGrouped(strokes, 16f, 16f)
         val nt = texts.map { it.moved(16f, 16f) }
-        replace(p, p.strokes + ns, p.texts + nt)
-        select(ns, nt)
+        val nsn = snippets.map { it.moved(16f, 16f).copy(id = freshGroupId()) }
+        replace(p, p.strokes + ns, p.texts + nt, p.snippets + nsn)
+        select(ns, nt, nsn)
     }
 
     private fun commitMove() {
@@ -529,8 +593,9 @@ class InkView(context: Context) : View(context) {
         moveDx = 0f; moveDy = 0f
         val sm = selStrokes.associateWith { it.moved(dx, dy) }
         val tm = selTexts.associateWith { it.moved(dx, dy) }
-        replace(p, p.strokes.map { sm[it] ?: it }, p.texts.map { tm[it] ?: it })
-        select(sm.values.toList(), tm.values.toList())
+        val snm = selSnippets.associateWith { it.moved(dx, dy) }
+        replace(p, p.strokes.map { sm[it] ?: it }, p.texts.map { tm[it] ?: it }, p.snippets.map { snm[it] ?: it })
+        select(sm.values.toList(), tm.values.toList(), snm.values.toList())
     }
 
     private fun insideSelection(px: Float, py: Float): Boolean {
@@ -555,8 +620,9 @@ class InkView(context: Context) : View(context) {
         val cy = b.centerY()
         val sm = selStrokes.associateWith { it.scaled(factor, factor, cx, cy) }
         val tm = selTexts.associateWith { it.scaled(factor, factor, cx, cy) }
-        replace(p, p.strokes.map { sm[it] ?: it }, p.texts.map { tm[it] ?: it })
-        select(sm.values.toList(), tm.values.toList())
+        val snm = selSnippets.associateWith { it.scaled(factor, factor, cx, cy) }
+        replace(p, p.strokes.map { sm[it] ?: it }, p.texts.map { tm[it] ?: it }, p.snippets.map { snm[it] ?: it })
+        select(sm.values.toList(), tm.values.toList(), snm.values.toList())
         reportSelection()
         listener?.onHint("Размер: ${(factor * 100).roundToInt()}%")
         invalidate()
@@ -575,8 +641,9 @@ class InkView(context: Context) : View(context) {
         val ay = resizeAnchorY
         val sm = selStrokes.associateWith { it.scaled(factor, factor, ax, ay) }
         val tm = selTexts.associateWith { it.scaled(factor, factor, ax, ay) }
-        replace(p, p.strokes.map { sm[it] ?: it }, p.texts.map { tm[it] ?: it })
-        select(sm.values.toList(), tm.values.toList())
+        val snm = selSnippets.associateWith { it.scaled(factor, factor, ax, ay) }
+        replace(p, p.strokes.map { sm[it] ?: it }, p.texts.map { tm[it] ?: it }, p.snippets.map { snm[it] ?: it })
+        select(sm.values.toList(), tm.values.toList(), snm.values.toList())
         reportSelection()
         listener?.onHint("Размер: ${(factor * 100).roundToInt()}%")
         invalidate()
@@ -1049,6 +1116,8 @@ class InkView(context: Context) : View(context) {
         bw: Int,
         bh: Int,
         infinite: Boolean = false,
+        snippets: List<PageSnippet> = emptyList(),
+        snipBmps: Map<String, Bitmap> = emptyMap(),
     ): Bitmap? {
         val cfg = if (isWeakDevice && !isEmulator) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         val bmp = if (
@@ -1076,7 +1145,7 @@ class InkView(context: Context) : View(context) {
         val sy = bh / rect.height().coerceAtLeast(1f)
         c.scale(sx, sy)
         c.translate(-rect.left, -rect.top)
-        targetDrawer.drawPage(c, paper, pageHeight, strokes, texts, bg, rect, exclude, infinite)
+        targetDrawer.drawPage(c, paper, pageHeight, strokes, texts, bg, rect, exclude, infinite, snippets, snipBmps)
         c.restore()
         return bmp
     }
@@ -1124,6 +1193,8 @@ class InkView(context: Context) : View(context) {
         val gen = renderGen.get()
         val strokesSnap = p.strokes.toList()
         val textsSnap = p.texts.toList()
+        val snippetsSnap = p.snippets.toList()
+        val snipBmpsSnap = snippetBitmaps
         val excludeSnap = if (selExclude.isEmpty()) emptySet() else selExclude.toSet()
         val paperSnap = p.paper
         val heightSnap = p.height
@@ -1157,6 +1228,8 @@ class InkView(context: Context) : View(context) {
                         bw = bw,
                         bh = bh,
                         infinite = infiniteSnap,
+                        snippets = snippetsSnap,
+                        snipBmps = snipBmpsSnap,
                     )
                 }
                 if (detached || resultBmp == null) return@execute
@@ -1225,7 +1298,7 @@ class InkView(context: Context) : View(context) {
         val k = scale
         if (p.infinite) {
             visiblePageRect(p, tmpVisibleRect)
-            infiniteTileCache.draw(c, p, drawer, tmpVisibleRect, k, selExclude)
+            infiniteTileCache.draw(c, p, drawer, tmpVisibleRect, k, selExclude, snippetBitmaps)
             c.restore()
             return
         }
@@ -1251,6 +1324,8 @@ class InkView(context: Context) : View(context) {
                 bw = bw,
                 bh = bh,
                 infinite = false,
+                snippets = p.snippets,
+                snipBmps = snippetBitmaps,
             )
             if (initBmp != null) {
                 val oldFront = frontBmp
@@ -1419,7 +1494,8 @@ class InkView(context: Context) : View(context) {
         } else {
             c.translate(moveDx, moveDy)
         }
-        // Поднятое выделение: мягкий ореол, само содержимое — поверх.
+        // Поднятое выделение: вырезки снизу, мягкий ореол, штрихи и тексты поверх.
+        for (sn in selSnippets) drawer.drawSnippet(c, sn, snippetBitmaps[sn.fileName])
         val glow = 0x335B8CFF
         for (s in selStrokes) drawer.drawGlow(c, s, glow, 7f / k)
         for (s in selStrokes) if (s.tool == Tool.HIGHLIGHTER) drawer.drawStroke(c, s)
@@ -2214,17 +2290,24 @@ class InkView(context: Context) : View(context) {
                 val poly = lassoPath.toFloatArray()
                 lassoPath.clear()
                 val reach = 28f * density / scale
-                // Одиночный тап (касание по штриху или тексту) — выделяем сразу без обведения!
+                // Одиночный тап (касание по штриху, тексту, вырезке или бейджу ссылки)
                 if (poly.size <= 4) {
                     val tx = if (poly.isNotEmpty()) poly[0] else touchX
                     val ty = if (poly.size > 1) poly[1] else touchY
-                    val hitStrokes = p.expandGroups(StrokeGeometry.hit(p.strokes, tx, ty, reach))
-                    val hitText = textAt(tx, ty)
-                    if (hitStrokes.isNotEmpty() || hitText != null) {
+                    val badgeHit = snippetBadgeAt(tx, ty)
+                    if (badgeHit != null) {
                         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        select(hitStrokes, listOfNotNull(hitText))
+                        listener?.onSnippetBadgeTapped(badgeHit)
                     } else {
-                        invalidate()
+                        val hitStrokes = p.expandGroups(StrokeGeometry.hit(p.strokes, tx, ty, reach))
+                        val hitText = textAt(tx, ty)
+                        val hitSnippet = if (hitStrokes.isEmpty() && hitText == null) snippetAt(tx, ty) else null
+                        if (hitStrokes.isNotEmpty() || hitText != null || hitSnippet != null) {
+                            performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                            select(hitStrokes, listOfNotNull(hitText), listOfNotNull(hitSnippet))
+                        } else {
+                            invalidate()
+                        }
                     }
                 } else {
                     // Фигуры выделяются целиком даже при касании одного ребра/угла (не нужно обводить всю фигуру целиком).
@@ -2232,8 +2315,9 @@ class InkView(context: Context) : View(context) {
                     val touchedShapes = if (shapeStrokes.isNotEmpty()) Selection.strokesTouching(poly, shapeStrokes, reach) else emptyList()
                     var strokes = p.expandGroups((Selection.strokesIn(poly, p.strokes) + touchedShapes).distinct())
                     var texts = Selection.textsIn(poly, p.texts)
+                    var snippets = Selection.snippetsIn(poly, p.snippets)
                     // Если строго внутри ничего не нашлось — проверяем любое касание или пересечение лассо
-                    if (strokes.isEmpty() && texts.isEmpty()) {
+                    if (strokes.isEmpty() && texts.isEmpty() && snippets.isEmpty()) {
                         strokes = p.expandGroups(Selection.strokesTouching(poly, p.strokes, reach))
                         texts = p.texts.filter { t ->
                             val b = t.bounds()
@@ -2244,12 +2328,12 @@ class InkView(context: Context) : View(context) {
                                 }
                         }
                     }
-                    if (strokes.isEmpty() && texts.isEmpty()) {
+                    if (strokes.isEmpty() && texts.isEmpty() && snippets.isEmpty()) {
                         invalidate()
                         if (poly.size > 8) listener?.onHint("Ничего не выделено — коснись записи или обведи её")
                     } else {
                         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        select(strokes, texts)
+                        select(strokes, texts, snippets)
                     }
                 }
             }
@@ -2490,6 +2574,15 @@ class InkView(context: Context) : View(context) {
             return
         }
         val p = page
+        if (p != null) {
+            val badgeHit = snippetBadgeAt(q[0], q[1])
+            if (badgeHit != null) {
+                lastTapAt = 0
+                performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                listener?.onSnippetBadgeTapped(badgeHit)
+                return
+            }
+        }
         if (p != null && (tapToReplayAudio || activeAudioId != 0L)) {
             val reach = 24f * density / scale
             val audioHit = StrokeGeometry.hit(p.strokes, q[0], q[1], reach)

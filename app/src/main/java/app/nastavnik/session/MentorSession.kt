@@ -228,6 +228,9 @@ class MentorSession(
     /** Дополнение к системному промту: например, задачи тренировочного варианта с ответами. */
     var extraSystem: String? = null
 
+    /** Опциональный поставщик контекста прошлых конспектов предмета (RAG, до 3 текстовых выжимок). */
+    var subjectContextProvider: (suspend (question: String) -> List<String>)? = null
+
     private var job: Job? = null
     private var jobKind: AskKind? = null
     private var seq = 0L
@@ -359,6 +362,11 @@ class MentorSession(
                 }
                 val turns = history + ChatTurn(Role.USER, Prompts.withShotSize(base.question, g.sentW, g.imageH, shot.context.size), hadImage = true)
                 val learnerContext = runCatching { app.learning.learnerContextLines() }.getOrDefault(emptyList())
+                val subjectContext = if (silent) {
+                    emptyList()
+                } else {
+                    runCatching { subjectContextProvider?.invoke(base.question).orEmpty() }.getOrDefault(emptyList())
+                }
                 val req = ChatRequest(
                     modelId = settings.model,
                     system = Prompts.mentorSystem(
@@ -372,6 +380,7 @@ class MentorSession(
                             Prompts.learnerPhrase(settings.learnerGrade, settings.learnerGoal)
                         },
                         learnerContext = learnerContext,
+                        subjectContext = subjectContext,
                     ).let { b -> extraSystem?.takeIf { it.isNotBlank() }?.let { "$b\n\n$it" } ?: b },
                     turns = turns,
                     // Сначала страницы всего конспекта, последним — текущий экран с номерами строк.
@@ -563,6 +572,7 @@ class MentorSession(
                 }
                 val turns = history + ChatTurn(Role.USER, base.question, hadImage = false)
                 val learnerContext = runCatching { app.learning.learnerContextLines() }.getOrDefault(emptyList())
+                val subjectContext = runCatching { subjectContextProvider?.invoke(base.question).orEmpty() }.getOrDefault(emptyList())
                 val systemPrompt = Prompts.mentorTextChatSystem(
                     strictness = settings.strictness,
                     mistakes = MistakeMemory.forPrompt(MistakeMemory.decode(app.settings.mistakesJson())),
@@ -574,6 +584,7 @@ class MentorSession(
                     learnerContext = learnerContext,
                     massEdition = BuildConfig.MASS,
                     customTemplate = if (BuildConfig.MASS) null else settings.customSystemPrompt,
+                    subjectContext = subjectContext,
                 ).let { s -> extraSystem?.takeIf { it.isNotBlank() }?.let { "$s\n\n$it" } ?: s }
                 val req = ChatRequest(
                     modelId = settings.model,

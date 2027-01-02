@@ -579,6 +579,15 @@ internal fun NotebookTopBar(
                         R.drawable.ic_timer,
                     ) { moreMenu = false; focusDialog = true }
                     MenuItem((if (ctl.autoCheck) "✓ " else "") + "Проверять, когда остановлюсь", R.drawable.ic_eye) { moreMenu = false; ctl.toggleAutoCheck() }
+                    if (!BuildConfig.MASS) {
+                        MenuItem(
+                            ctl.indexingStatus ?: "Индексировать рукопись",
+                            R.drawable.ic_search,
+                        ) {
+                            moreMenu = false
+                            ctl.indexCurrentNotebookHandwriting()
+                        }
+                    }
                     MenuItem(if (panel) "Скрыть чат наставника" else "Открыть чат наставника", R.drawable.ic_panel) { moreMenu = false; onTogglePanel() }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MenuItem(if (subj.isNotEmpty()) "Группа: $subj" else "Добавить в группу…", R.drawable.ic_panel) { moreMenu = false; choosingSubject = true }

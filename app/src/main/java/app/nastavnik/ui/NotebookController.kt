@@ -37,6 +37,7 @@ import android.graphics.Bitmap
 import app.nastavnik.ink.A4_H
 import app.nastavnik.ink.PAGE_W
 import app.nastavnik.ink.PageMark
+import app.nastavnik.ink.PageSnippet
 import app.nastavnik.ink.Paper
 import app.nastavnik.ink.Tool
 import app.nastavnik.ink.EditTool
@@ -44,6 +45,7 @@ import app.nastavnik.ink.ShapeKind
 import app.nastavnik.ink.Stroke
 import app.nastavnik.ink.TextBox
 import app.nastavnik.ink.UndoStack
+import app.nastavnik.notes.NotebookIndexLogic
 import app.nastavnik.session.AnswerUi
 import app.nastavnik.session.AskKind
 import app.nastavnik.session.MentorSession
@@ -171,6 +173,62 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         showHint(if (textOnlyChat) "Режим чата без скриншота" else "Режим со скриншотом листа")
     }
 
+    /** Память всего предмета (RAG): подтягивать выжимки прошлых конспектов того же предмета. */
+    var subjectMemory by mutableStateOf(!BuildConfig.MASS && app.settings.subjectMemory())
+        private set
+
+    fun toggleSubjectMemory() {
+        if (BuildConfig.MASS) return
+        subjectMemory = !subjectMemory
+        app.settings.setSubjectMemory(subjectMemory)
+        showHint(
+            if (subjectMemory) "Память предмета включена — наставник видит прошлые лекции"
+            else "Память предмета выключена",
+        )
+    }
+
+    /** Индексация рукописи текущей тетради для поиска по смыслу и памяти предмета. */
+    var indexingNotebook by mutableStateOf(false)
+        private set
+    var indexingStatus by mutableStateOf<String?>(null)
+        private set
+    private var indexJob: Job? = null
+
+    fun indexCurrentNotebookHandwriting() {
+        if (BuildConfig.MASS) return
+        if (indexingNotebook) {
+            indexJob?.cancel()
+            indexingNotebook = false
+            indexingStatus = null
+            showHint("Индексация остановлена")
+            return
+        }
+        val reason = app.settings.notReadyReason()
+        if (reason != null) {
+            showHint("$reason. Подключи нейросеть в настройках")
+            return
+        }
+        indexingNotebook = true
+        indexingStatus = "Подготовка…"
+        indexJob = scope.launch {
+            try {
+                flushSaveNow()
+                val res = app.notebookIndex.indexHandwritingWithAi(listOf(notebookId)) { done, total, _ ->
+                    indexingStatus = if (total > 0) "Индексирую $done / $total…" else null
+                }
+                when {
+                    res.error != null -> showHint(res.error)
+                    res.indexedNow > 0 -> showHint("Проиндексировано страниц: ${res.indexedNow}")
+                    res.skippedCached > 0 -> showHint("Все рукописные страницы уже в индексе")
+                    else -> showHint("На страницах пока нет рукописи для индексации")
+                }
+            } finally {
+                indexingNotebook = false
+                indexingStatus = null
+            }
+        }
+    }
+
     /** Свободная позиция плавающей кнопки наставника на листе (нормированные 0..1). */
     var dockScale by mutableIntStateOf(app.settings.mentorDockScale())
         private set
@@ -230,9 +288,12 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         private set
 
     /** Скопированное лассо (можно вставить на другую страницу). */
-    private var clipboard: Pair<List<Stroke>, List<TextBox>>? = null
+    private var clipboard: Triple<List<Stroke>, List<TextBox>, List<PageSnippet>>? = null
     var canPaste by mutableStateOf(false)
         private set
+
+    /** Коллбэк открытия учебника на странице по тапу на бейдж вырезки. */
+    var onOpenReferencePage: ((bookId: String, pageIndex: Int) -> Unit)? = null
 
     /** Короткая подсказка поверх листа: что произошло или как пользоваться инструментом. */
     var hint by mutableStateOf<String?>(null)
@@ -370,6 +431,67 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         showHint("▶ ${track.title} · ${LectureAudioController.formatTime(preRoll.toLong())}")
     }
 
+    override fun onSnippetBadgeTapped(snippet: PageSnippet) {
+        if (snippet.bookId.isBlank()) return
+        onOpenReferencePage?.invoke(snippet.bookId, snippet.bookPage)
+    }
+
+    /** Вставить вырезку из учебника на текущую страницу с обратной гиперссылкой на книгу и страницу. */
+    fun pasteReferenceSnippet(bitmap: Bitmap, bookId: String, bookTitle: String, pageIndex: Int) {
+        val targetPage = page
+        if (targetPage == null || closed) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            return
+        }
+        val bmpW = bitmap.width.coerceAtLeast(1)
+        val bmpH = bitmap.height.coerceAtLeast(1)
+        scope.launch {
+            val snippetId = nbs.store.newId()
+            val saved = try {
+                nbs.saveSnippetImage(notebookId, snippetId, bitmap)
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+            if (saved == null) {
+                showHint("Не удалось вставить вырезку на лист")
+                return@launch
+            }
+            val (fileName, readyBmp) = saved
+            val curPage = page ?: return@launch
+            val vp = RectF()
+            val hasVp = ink.viewportInPage(vp)
+            val aspect = bmpH.toFloat() / bmpW.toFloat()
+            val baseW = if (hasVp) minOf(PAGE_W * 0.68f, vp.width() * 0.72f) else PAGE_W * 0.64f
+            var snipW = baseW.coerceIn(220f, 760f)
+            var snipH = snipW * aspect
+            val maxH = if (curPage.infinite) 900f else minOf(curPage.height * 0.55f, 760f)
+            if (snipH > maxH) {
+                snipH = maxH
+                snipW = (snipH / aspect).coerceIn(120f, 760f)
+            }
+            var sx = if (hasVp) vp.centerX() - snipW * 0.5f else (PAGE_W - snipW) * 0.5f
+            var sy = if (hasVp) vp.centerY() - snipH * 0.5f else 140f
+            if (!curPage.infinite) {
+                sx = sx.coerceIn(24f, (PAGE_W - snipW - 24f).coerceAtLeast(24f))
+                sy = sy.coerceIn(24f, (curPage.height - snipH - PageSnippet.BADGE_H - 32f).coerceAtLeast(24f))
+            }
+            val snippet = PageSnippet(
+                id = snippetId,
+                x = sx,
+                y = sy,
+                width = snipW,
+                height = snipH,
+                fileName = fileName,
+                bookId = bookId,
+                bookTitle = bookTitle.trim(),
+                bookPage = pageIndex.coerceAtLeast(0),
+            )
+            ink.insertSnippet(snippet, readyBmp)
+            editTool = EditTool.LASSO
+            showHint("Вырезка на листе · потяни за угол для размера")
+        }
+    }
+
     data class MentorChatMessage(
         val id: Long = System.currentTimeMillis(),
         val isUser: Boolean,
@@ -422,6 +544,23 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
 
     init {
         ink.audioTimestampProvider = { audio.currentRecordingStamp() }
+        mentor.subjectContextProvider = { question ->
+            if (BuildConfig.MASS || !subjectMemory) {
+                emptyList()
+            } else {
+                val m = meta
+                val p = page
+                val pageText = if (m != null && p != null) {
+                    NotebookIndexLogic.extractLocalText(m, p.snapshot(), index)
+                } else ""
+                app.notebookIndex.subjectContextFor(
+                    notebookId = notebookId,
+                    subject = m?.subject.orEmpty(),
+                    query = question,
+                    currentPageText = pageText,
+                )
+            }
+        }
         scope.launch {
             mentor.state.collect { ui ->
                 val ans = ui.answer ?: return@collect
@@ -560,16 +699,26 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         autoCheckProgress = 0f
         backgroundJob?.cancel()
         val bg = nbs.cachedBackground(notebookId, p)
+        val cachedSnips = nbs.cachedSnippets(notebookId, p)
         // Индекс и редактируемый лист меняются за один кадр, даже если фото ещё загружается.
-        ink.setPage(p, bg, undos.getOrPut(p.id) { UndoStack() }, direction)
+        ink.setPage(p, bg, undos.getOrPut(p.id) { UndoStack() }, direction, cachedSnips)
         detectedPageLines = emptyList()
         refreshMarks()
-        if (p.background != null && bg == null) {
+        val needsBg = p.background != null && bg == null
+        val needsSnips = p.snippets.isNotEmpty() && cachedSnips.size < p.snippets.map { it.fileName }.toSet().size
+        if (needsBg || needsSnips) {
             backgroundJob = scope.launch {
-                val bitmap = nbs.background(notebookId, p)
-                if (page !== p) return@launch
-                if (bitmap == null) showHint("Подложка страницы недоступна")
-                else ink.setBackgroundForPage(p, bitmap)
+                if (needsBg) {
+                    val bitmap = nbs.background(notebookId, p)
+                    if (page !== p) return@launch
+                    if (bitmap == null) showHint("Подложка страницы недоступна")
+                    else ink.setBackgroundForPage(p, bitmap)
+                }
+                if (needsSnips) {
+                    val snips = nbs.snippetBitmaps(notebookId, p)
+                    if (page !== p) return@launch
+                    if (snips.isNotEmpty()) ink.setSnippetBitmapsForPage(p, snips)
+                }
             }
         }
     }
@@ -635,7 +784,22 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         }
         val at = pages.indexOfFirst { it.id == snap.id }
         if (at < 0) return
-        val copy = InkPage(id, snap.paper, bg, snap.height, snap.strokes, snap.texts, snap.infinite, ArrayList(snap.bookmarks))
+        val clonedSnippets = ArrayList<PageSnippet>(snap.snippets.size)
+        for (sn in snap.snippets) {
+            val newSid = nbs.store.newId()
+            val newName = NotebookStore.snippetFileName(newSid)
+            val copied = withContext(nbs.disk) {
+                runCatching {
+                    val src = nbs.store.snippetFile(notebookId, sn.fileName)
+                    if (src.exists()) {
+                        src.copyTo(nbs.store.snippetFile(notebookId, newName), overwrite = true)
+                        true
+                    } else false
+                }.getOrDefault(false)
+            }
+            clonedSnippets += if (copied) sn.copy(id = newSid, fileName = newName) else sn.copy(id = newSid)
+        }
+        val copy = InkPage(id, snap.paper, bg, snap.height, snap.strokes, snap.texts, snap.infinite, ArrayList(snap.bookmarks), clonedSnippets)
         insertPages(at + 1, listOf(copy))
         showHint("Страница скопирована")
     }
@@ -656,11 +820,12 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     /** Миниатюра страницы для обзора тетради. */
     suspend fun thumbnail(p: InkPage, widthPx: Int): Bitmap {
         val snap = p.snapshot()
+        val bg = nbs.background(notebookId, snap)
+        val snips = nbs.snippetBitmaps(notebookId, snap)
         return withContext(Dispatchers.Default) {
             val isWeak = DeviceProfile.isWeakDevice(app)
             val cfg = if (isWeak) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-            val bg = nbs.background(notebookId, snap)
-            PageRenderer.render(snap, bg, widthPx, cfg)
+            PageRenderer.render(snap, bg, widthPx, cfg, snippetBitmaps = snips)
         }
     }
 
@@ -972,16 +1137,16 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     fun copySelection() {
-        val (s, t) = ink.selectionCopy()
-        if (s.isEmpty() && t.isEmpty()) return
-        clipboard = s to t
+        val (s, t, sn) = ink.selectionCopy()
+        if (s.isEmpty() && t.isEmpty() && sn.isEmpty()) return
+        clipboard = Triple(s, t, sn)
         canPaste = true
         showHint("Скопировано — можно вставить на любую страницу")
     }
 
     fun paste() {
         val c = clipboard ?: return
-        ink.paste(c.first, c.second)
+        ink.paste(c.first, c.second, c.third)
         editTool = EditTool.LASSO
     }
 
@@ -1160,6 +1325,9 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             } catch (_: Exception) {
                 false
             }
+            if (ok && !BuildConfig.MASS) {
+                runCatching { app.notebookIndex.syncLocalIndex(m.id) }
+            }
             withContext(Dispatchers.Main.immediate) {
                 if (ok) {
                     snapshots.forEach { saved ->
@@ -1214,21 +1382,30 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         if (!loaded) return
         val m = meta ?: return
         // Пользовательское требование: если в тетради ничего не было сделано — удаляем её, не захламляя список
-        val isEmpty = pages.all { it.strokes.isEmpty() && it.texts.isEmpty() && it.background == null }
+        val isEmpty = pages.all { it.strokes.isEmpty() && it.texts.isEmpty() && it.snippets.isEmpty() && it.background == null }
         if (discardUnused && isEmpty && pages.size == 1 && !importing &&
             app.references.pinned(notebookId) == null && m.tasks.isEmpty() && m.audioTracks.isEmpty() &&
             chatMessages.isEmpty() && mentor.state.value.conversationId == 0L) {
             app.appScope.launch(nbs.disk) {
                 runCatching { nbs.store.delete(notebookId) }
+                runCatching { app.notebookIndex.deleteNotebook(notebookId) }
                 runCatching { AppWidgets.refreshAll(app) }
             }
             return
         }
+        indexJob?.cancel()
         val firstSnap = pages.firstOrNull()?.snapshot() ?: return
+        val activeSnippetFiles = pages.flatMapTo(HashSet()) { pg -> pg.snippets.map { it.fileName } }
         if (unsaved.isNotEmpty() || saveFailed) enqueueSave()
         saveChatToDisk()
         app.appScope.launch {
             lastSave?.join()
+            withContext(nbs.disk) {
+                runCatching { nbs.store.pruneUnusedSnippets(notebookId, activeSnippetFiles) }
+            }
+            if (!BuildConfig.MASS) {
+                runCatching { app.notebookIndex.syncLocalIndex(notebookId) }
+            }
             runCatching { nbs.saveThumb(m, firstSnap) }
             runCatching { AppWidgets.refreshAll(app) }
         }

@@ -228,6 +228,20 @@ fun NotebookScreen(
     BackHandler(enabled = ctl.selection != null) { ctl.clearSelection() }
     BackHandler(enabled = panel) { panel = false }
     val dock = rememberReferenceDock(notebookId) { if (!wide) panel = false }
+    DisposableEffect(ctl, dock, wide) {
+        ctl.onOpenReferencePage = { bookId, pageIndex ->
+            scope.launch {
+                val book = context.app.references.find(bookId)
+                if (book != null) {
+                    if (!wide) panel = false
+                    dock.openAt(book, pageIndex)
+                } else {
+                    ctl.showHint("Учебник не найден на этом устройстве")
+                }
+            }
+        }
+        onDispose { ctl.onOpenReferencePage = null }
+    }
     var quickProblem by remember { mutableStateOf<String?>(null) }
     val settingsRepo = context.app.settings
     val appSettings by remember { settingsRepo.flow() }.collectAsStateWithLifecycle(initialValue = settingsRepo.load())
@@ -415,6 +429,9 @@ fun NotebookScreen(
                 onExplainSnippet = { crop, title, pg ->
                     ctl.askReferenceSnippet(crop, title, pg)
                     if (!dockOn) panel = true
+                },
+                onPasteSnippet = { crop, bookId, title, pgIdx ->
+                    ctl.pasteReferenceSnippet(crop, bookId, title, pgIdx)
                 },
             ) {
                 BoxWithConstraints(

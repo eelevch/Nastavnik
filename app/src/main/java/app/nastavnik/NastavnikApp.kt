@@ -28,6 +28,7 @@ import app.nastavnik.data.Updater
 import app.nastavnik.data.UpdateInfo
 import app.nastavnik.network.NetworkPolicy
 import app.nastavnik.ink.Notebooks
+import app.nastavnik.notes.NotebookIndexRepo
 import app.nastavnik.learn.CoverRepo
 import app.nastavnik.learn.LearningRepo
 import app.nastavnik.learn.ProgramRepo
@@ -103,6 +104,8 @@ class NastavnikApp : Application() {
 
     /** Тетради, в которых пишут прямо в приложении (и фото, и PDF). */
     val notebooks: Notebooks by lazy { Notebooks(this) }
+    /** Поисковый и смысловой индекс страниц тетрадей (поиск по рукописи + память предмета RAG). */
+    val notebookIndex: NotebookIndexRepo by lazy { NotebookIndexRepo(this) }
     val references by lazy { ReferenceLibrary(this) }
 
     /** Карточки повторения и учебные события для «Прогресса». */

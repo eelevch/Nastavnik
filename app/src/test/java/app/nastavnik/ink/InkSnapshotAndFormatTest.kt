@@ -187,4 +187,104 @@ class InkSnapshotAndFormatTest {
         assertEquals("Лекция 1", decodedMeta.audioTracks[0].title)
         assertEquals(95_000L, decodedMeta.audioTracks[0].durationMs)
     }
+
+    @Test
+    fun `magic3 round-trips textbook snippets alongside audio-ink, undo, selection, and content bounds`() {
+        val trackId = 900_001L
+        val s0 = Stroke(Tool.PEN, 0xFF1F4FD1.toInt(), 3f, floatArrayOf(10f, 10f, 0.5f, 40f, 40f, 0.5f), groupId = 7L, audioId = trackId, audioOffsetMs = 5_000)
+        val sn1 = PageSnippet(
+            id = 3001L,
+            x = 120f,
+            y = 180f,
+            width = 400f,
+            height = 240f,
+            fileName = "snip_3001.jpg",
+            bookId = "book-fikh",
+            bookTitle = "Фихтенгольц, том 1",
+            bookPage = 141,
+        )
+        val page = InkPage(
+            id = 888L,
+            paper = Paper.GRID,
+            strokes = mutableListOf(s0),
+            snippets = mutableListOf(sn1),
+        )
+
+        val baos = ByteArrayOutputStream()
+        InkFormat.write(page, baos)
+        val parsed = InkFormat.read(ByteArrayInputStream(baos.toByteArray()))
+
+        assertEquals(1, parsed.strokes.size)
+        assertEquals(trackId, parsed.strokes[0].audioId)
+        assertEquals(5_000, parsed.strokes[0].audioOffsetMs)
+        assertEquals(7L, parsed.strokes[0].groupId)
+        assertEquals(1, parsed.snippets.size)
+        val rs = parsed.snippets[0]
+        assertEquals(3001L, rs.id)
+        assertEquals(120f, rs.x, 0.01f)
+        assertEquals(180f, rs.y, 0.01f)
+        assertEquals(400f, rs.width, 0.01f)
+        assertEquals(240f, rs.height, 0.01f)
+        assertEquals("snip_3001.jpg", rs.fileName)
+        assertEquals("book-fikh", rs.bookId)
+        assertEquals("Фихтенгольц, том 1", rs.bookTitle)
+        assertEquals(141, rs.bookPage)
+        assertEquals("Фихтенгольц, том 1, с. 142", rs.badgeLabel())
+
+        // Snapshot isolates snippets list from later mutations
+        val snap = parsed.snapshot()
+        assertNotSame(parsed.snippets, snap.snippets)
+        parsed.snippets.clear()
+        assertEquals(1, snap.snippets.size)
+
+        // UndoStack restores snippets on Replace
+        val undo = UndoStack()
+        val moved = rs.moved(30f, 50f).scaled(1.25f, 1.25f, 150f, 230f)
+        undo.push(
+            InkEdit.Replace(
+                beforeStrokes = parsed.strokes.toList(),
+                beforeTexts = emptyList(),
+                afterStrokes = parsed.strokes.toList(),
+                afterTexts = emptyList(),
+                beforeSnippets = listOf(rs),
+                afterSnippets = listOf(moved),
+            ),
+        )
+        parsed.set(parsed.strokes.toList(), emptyList(), listOf(moved))
+        assertEquals(1, parsed.snippets.size)
+        assertTrue(undo.undo(parsed))
+        assertEquals(120f, parsed.snippets[0].x, 0.01f)
+        assertTrue(undo.redo(parsed))
+        assertEquals(500f, parsed.snippets[0].width, 0.1f)
+
+        // Selection detects snippet and bounds include it
+        val lasso = floatArrayOf(100f, 160f, 700f, 160f, 700f, 600f, 100f, 600f)
+        val picked = Selection.snippetsIn(lasso, parsed.snippets)
+        assertEquals(1, picked.size)
+        val sb = Selection.bounds(emptyList(), emptyList(), picked)!!
+        assertEquals(moved.x, sb[0], 0.01f)
+        assertEquals(moved.y + moved.height, sb[3], 0.01f)
+
+        // Content bounds cover snippet + badge below it
+        val cb = parsed.contentBounds()!!
+        assertTrue(cb[3] >= moved.y + moved.height + PageSnippet.BADGE_H)
+    }
+
+    @Test
+    fun `notebook store prunes only unreferenced snippet files`() {
+        val root = java.nio.file.Files.createTempDirectory("nb-snip-prune").toFile()
+        try {
+            val store = NotebookStore(root)
+            val (meta, _) = store.create("Тест", Paper.GRID)
+            val keep = store.snippetFile(meta.id, NotebookStore.snippetFileName(10L))
+            val orphan = store.snippetFile(meta.id, NotebookStore.snippetFileName(20L))
+            keep.writeBytes(byteArrayOf(1, 2, 3))
+            orphan.writeBytes(byteArrayOf(4, 5, 6))
+            store.pruneUnusedSnippets(meta.id, setOf(keep.name))
+            assertTrue("Active snippet must be kept", keep.exists())
+            assertTrue("Orphan snippet must be deleted", !orphan.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

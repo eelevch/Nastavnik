@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,7 +29,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -164,9 +167,18 @@ fun NotebookViewer(notebookId: Long, onBack: () -> Unit) {
                 )
             }
         }
+        val listState = rememberLazyListState()
+        LaunchedEffect(notebookId, d.second.size) {
+            val targetId = NotebookStart.take(notebookId)
+            if (targetId != null) {
+                val idx = d.second.indexOfFirst { it.id == targetId }
+                if (idx >= 0) listState.scrollToItem(idx)
+            }
+        }
         ReferenceWorkspace(dock, Modifier.fillMaxSize()) {
             LazyColumn(
-                Modifier
+                state = listState,
+                modifier = Modifier
                     .fillMaxSize()
                     .transformable(state, canPan = { scale > 1.01f }, lockRotationOnZoomPan = true)
                     .pointerInput(notebookId) { detectTapGestures(onDoubleTap = { scale = if (scale > 1.2f) 1f else 2.2f; if (scale == 1f) offset = Offset.Zero }) }
@@ -182,7 +194,39 @@ fun NotebookViewer(notebookId: Long, onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 itemsIndexed(d.second, key = { _, p -> p.id }) { i, page ->
-                    PageImage(notebookId, page, i + 1)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PageImage(notebookId, page, i + 1)
+                        val linked = page.snippets.filter { it.bookId.isNotBlank() }
+                        if (linked.isNotEmpty()) {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                linked.forEach { sn ->
+                                    val label = sn.badgeLabel()
+                                    if (label.isNotBlank()) {
+                                        Text(
+                                            "↗ $label",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Brand.Accent,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Brand.AccentSoft)
+                                                .clickable {
+                                                    scope.launch {
+                                                        context.app.references.find(sn.bookId)?.let { book ->
+                                                            dock.openAt(book, sn.bookPage)
+                                                        }
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
