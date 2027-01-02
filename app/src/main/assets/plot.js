@@ -28,7 +28,8 @@
       .replace(/\bctg\s*\(/g, 'cot(')
       .replace(/\barcsin\b/g, 'asin')
       .replace(/\barccos\b/g, 'acos')
-      .replace(/\barctg\b|\barctan\b/g, 'atan');
+      .replace(/\barctg\b|\barctan\b/g, 'atan')
+      .replace(/\barcctg\b|\barccot\b/g, 'acot');
   }
 
   function compile(expr) {
@@ -65,7 +66,7 @@
   }
 
   function range(arr, fallback) {
-    if (Array.isArray(arr) && arr.length >= 2 && isFinite(arr[0]) && isFinite(arr[1]) && arr[1] > arr[0]) {
+    if (Array.isArray(arr) && arr.length >= 2 && isFinite(arr[0]) && isFinite(arr[1]) && (Number(arr[1]) - Number(arr[0])) >= 1e-6) {
       return [Number(arr[0]), Number(arr[1])];
     }
     return fallback;
@@ -121,14 +122,18 @@
     var stepX = niceStep(xr[1] - xr[0]), stepY = niceStep(yr[1] - yr[0]);
     var axisY = (yr[0] <= 0 && yr[1] >= 0) ? sy(0) : sy(yr[0]);
     var axisX = (xr[0] <= 0 && xr[1] >= 0) ? sx(0) : sx(xr[0]);
-    var x, y, ticks = [];
-    for (x = Math.ceil(xr[0] / stepX) * stepX; x <= xr[1] + 1e-9; x += stepX) {
-      svg.push('<line x1="' + sx(x) + '" y1="' + M.t + '" x2="' + sx(x) + '" y2="' + (M.t + ph) + '" stroke="#eef0f6"/>');
-      if (Math.abs(x) > stepX / 2) ticks.push('<text x="' + sx(x) + '" y="' + Math.min(M.t + ph - 4, axisY + 15) + '" font-size="11" fill="#6a7189" text-anchor="middle">' + fmt(x) + '</text>');
+    var x, y, gxGuard = 0, gyGuard = 0, ticks = [];
+    if (stepX > 0 && isFinite(stepX)) {
+      for (x = Math.ceil(xr[0] / stepX) * stepX; x <= xr[1] + 1e-9 && gxGuard++ < 250; x += stepX) {
+        svg.push('<line x1="' + sx(x) + '" y1="' + M.t + '" x2="' + sx(x) + '" y2="' + (M.t + ph) + '" stroke="#eef0f6"/>');
+        if (Math.abs(x) > stepX / 2) ticks.push('<text x="' + sx(x) + '" y="' + Math.min(M.t + ph - 4, axisY + 15) + '" font-size="11" fill="#6a7189" text-anchor="middle">' + fmt(x) + '</text>');
+      }
     }
-    for (y = Math.ceil(yr[0] / stepY) * stepY; y <= yr[1] + 1e-9; y += stepY) {
-      svg.push('<line x1="' + M.l + '" y1="' + sy(y) + '" x2="' + (M.l + pw) + '" y2="' + sy(y) + '" stroke="#eef0f6"/>');
-      if (Math.abs(y) > stepY / 2) ticks.push('<text x="' + Math.max(M.l + 4, axisX - 6) + '" y="' + (sy(y) + 4) + '" font-size="11" fill="#6a7189" text-anchor="' + (axisX - 6 < M.l + 20 ? 'start' : 'end') + '">' + fmt(y) + '</text>');
+    if (stepY > 0 && isFinite(stepY)) {
+      for (y = Math.ceil(yr[0] / stepY) * stepY; y <= yr[1] + 1e-9 && gyGuard++ < 250; y += stepY) {
+        svg.push('<line x1="' + M.l + '" y1="' + sy(y) + '" x2="' + (M.l + pw) + '" y2="' + sy(y) + '" stroke="#eef0f6"/>');
+        if (Math.abs(y) > stepY / 2) ticks.push('<text x="' + Math.max(M.l + 4, axisX - 6) + '" y="' + (sy(y) + 4) + '" font-size="11" fill="#6a7189" text-anchor="' + (axisX - 6 < M.l + 20 ? 'start' : 'end') + '">' + fmt(y) + '</text>');
+      }
     }
     // Оси со стрелками
     svg.push('<line x1="' + M.l + '" y1="' + axisY + '" x2="' + (M.l + pw) + '" y2="' + axisY + '" stroke="#1d2233" stroke-width="1.3" marker-end="url(#a' + id + ')"/>');
@@ -141,7 +146,7 @@
     svg.push(ticks.join(''));
 
     // Кривые
-    var N = 700, span = yr[1] - yr[0];
+    var N = 700, span = yr[1] - yr[0], anyCurveDrawn = false;
     fns.forEach(function (o) {
       var d = '', pen = false, prev = null;
       for (var i = 0; i <= N; i++) {
@@ -154,7 +159,10 @@
         pen = true;
         prev = yv;
       }
-      if (d) svg.push('<path d="' + d + '" fill="none" stroke="' + o.color + '" stroke-width="2.4" stroke-linejoin="round" clip-path="url(#' + id + ')"/>');
+      if (d) {
+        anyCurveDrawn = true;
+        svg.push('<path d="' + d + '" fill="none" stroke="' + o.color + '" stroke-width="2.4" stroke-linejoin="round" clip-path="url(#' + id + ')"/>');
+      }
     });
 
     // Точки
@@ -173,8 +181,8 @@
         return '<div class="item"><i class="swatch" style="background:' + l.color + '"></i>' + Rich.render(l.text, true) + '</div>';
       }).join('') + '</div>';
     }
-    if (!fns.length && (block.functions || []).length) {
-      html += '<figcaption>Не удалось построить: ' + Rich.escape((block.functions || []).map(function (f) { return f.expr; }).join('; ')) + '</figcaption>';
+    if ((!fns.length || !anyCurveDrawn) && (block.functions || []).length) {
+      html += '<figcaption>Не удалось построить на выбранном отрезке: ' + Rich.escape((block.functions || []).map(function (f) { return f.expr; }).join('; ')) + '</figcaption>';
     }
     if (block.title) html += '<figcaption>' + Rich.render(block.title, true) + '</figcaption>';
     return html + '</figure>';

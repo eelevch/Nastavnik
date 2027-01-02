@@ -106,6 +106,7 @@ class ScreenCapturer(private val context: Context) {
         width = opt.width
         height = opt.height
         dpi = opt.dpi
+        synchronized(frameLock) { released = false }
         val r = newReader(width, height)
         reader = r
         return try {
@@ -163,6 +164,9 @@ class ScreenCapturer(private val context: Context) {
         if (img == null || latestAt < sinceNanos) null else runCatching { ImageUtils.imageToBitmap(img) }.getOrNull()
     }
 
+    @Volatile
+    private var released = false
+
     /** Повернули планшет — подстраиваем размер виртуального дисплея и приёмника кадров. */
     private fun ensureSize() {
         val vd = virtualDisplay ?: throw CaptureException("Нет разрешения на снимок экрана")
@@ -172,13 +176,18 @@ class ScreenCapturer(private val context: Context) {
         width = opt.width
         height = opt.height
         dpi = opt.dpi
-        vd.surface = null
-        dropLatest()
-        runCatching { reader?.close() }
-        val r = newReader(width, height)
-        reader = r
-        vd.resize(width, height, dpi)
-        vd.surface = r.surface
+        synchronized(frameLock) {
+            if (released || virtualDisplay !== vd) return
+            vd.surface = null
+            latest?.close()
+            latest = null
+            latestAt = 0L
+            runCatching { reader?.close() }
+            val r = newReader(width, height)
+            reader = r
+            vd.resize(width, height, dpi)
+            vd.surface = r.surface
+        }
     }
 
     /** Приёмник кадров: держит последний кадр открытым, прошлый сразу отпускает. */
@@ -187,6 +196,10 @@ class ScreenCapturer(private val context: Context) {
             setOnImageAvailableListener({ rr ->
                 val img = runCatching { rr.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
                 synchronized(frameLock) {
+                    if (released) {
+                        img.close()
+                        return@setOnImageAvailableListener
+                    }
                     latest?.close()
                     latest = img
                     latestAt = System.nanoTime()
@@ -222,12 +235,17 @@ class ScreenCapturer(private val context: Context) {
     }
 
     private fun release() {
-        projection = null
-        runCatching { virtualDisplay?.release() }
-        virtualDisplay = null
-        dropLatest()
-        runCatching { reader?.close() }
-        reader = null
+        synchronized(frameLock) {
+            released = true
+            projection = null
+            runCatching { virtualDisplay?.release() }
+            virtualDisplay = null
+            latest?.close()
+            latest = null
+            latestAt = 0L
+            runCatching { reader?.close() }
+            reader = null
+        }
     }
 
     fun shutdown() {

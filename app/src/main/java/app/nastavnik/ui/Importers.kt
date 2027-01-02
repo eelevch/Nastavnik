@@ -1,6 +1,7 @@
 package app.nastavnik.ui
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,22 +28,35 @@ fun rememberImporters(onImages: (List<Uri>) -> Unit, onPdf: (Uri) -> Unit): Impo
     val cam = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val u = pendingCamera
         if (ok && u != null) images(listOf(u))
+        if (!ok && u != null) runCatching { context.contentResolver.delete(u, null, null) }
         pendingCamera = null
     }
     val gal = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { uris ->
         if (uris.isNotEmpty()) images(uris)
     }
     val doc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { pdfs(it) } }
-    return remember {
+    return remember(context) {
+        fun unavailable(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
         Importers(
             camera = {
-                val f = context.app.notebooks.cameraFile()
-                val u = FileProvider.getUriForFile(context, "${context.packageName}.files", f)
-                pendingCamera = u
-                runCatching { cam.launch(u) }
+                runCatching {
+                    val f = context.app.notebooks.cameraFile()
+                    val u = FileProvider.getUriForFile(context, "${context.packageName}.files", f)
+                    pendingCamera = u
+                    cam.launch(u)
+                }.onFailure {
+                    pendingCamera = null
+                    unavailable("Не удалось открыть камеру. Выберите фото из галереи.")
+                }
             },
-            gallery = { runCatching { gal.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } },
-            pdf = { runCatching { doc.launch(arrayOf("application/pdf")) } },
+            gallery = {
+                runCatching { gal.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    .onFailure { unavailable("Не удалось открыть галерею.") }
+            },
+            pdf = {
+                runCatching { doc.launch(arrayOf("application/pdf")) }
+                    .onFailure { unavailable("Не удалось открыть выбор файлов.") }
+            },
         )
     }
 }

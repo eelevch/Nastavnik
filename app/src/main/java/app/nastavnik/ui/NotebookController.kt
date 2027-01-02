@@ -22,13 +22,19 @@ import app.nastavnik.ai.Prompts
 import app.nastavnik.capture.ImageUtils
 import app.nastavnik.data.DeviceProfile
 import app.nastavnik.geom.IRect
+import app.nastavnik.ink.CanvasBookmark
 import app.nastavnik.ink.InkPage
 import app.nastavnik.ink.InkView
+import app.nastavnik.ink.LectureAudioController
+import app.nastavnik.ink.LectureAudioTrack
 import app.nastavnik.ink.NotebookMeta
+import app.nastavnik.ink.NotebookPdfExporter
 import app.nastavnik.ink.NotebookStore
 import app.nastavnik.ink.SavedChatCodec
 import app.nastavnik.ink.PageRenderer
+import app.nastavnik.study.AppWidgets
 import android.graphics.Bitmap
+import app.nastavnik.ink.A4_H
 import app.nastavnik.ink.PAGE_W
 import app.nastavnik.ink.PageMark
 import app.nastavnik.ink.Paper
@@ -47,7 +53,7 @@ import app.nastavnik.session.ShotResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -110,15 +116,15 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         private set
     var markerColor by mutableIntStateOf(MARKERS.first())
         private set
-    var penWidth by mutableStateOf(3.2f)
+    var penWidth by mutableFloatStateOf(3.2f)
         private set
-    var markerWidth by mutableStateOf(InkView.HIGHLIGHTER_W)
+    var markerWidth by mutableFloatStateOf(InkView.HIGHLIGHTER_W)
         private set
     var partialEraser by mutableStateOf(false)
         private set
     var shapeKind by mutableStateOf(ShapeKind.LINE)
         private set
-    var textSize by mutableStateOf(TEXT_SIZES[1])
+    var textSize by mutableFloatStateOf(TEXT_SIZES[1])
         private set
     var fingerDraws by mutableStateOf(app.settings.fingerDraws())
         private set
@@ -126,17 +132,63 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     /** Где плашка инструментов: у правого края или у левого, и на какой высоте (0 — сверху, 1 — снизу). */
     var railRight by mutableStateOf(app.settings.railRight())
         private set
-    var railY by mutableStateOf(app.settings.railY())
+    var railY by mutableFloatStateOf(app.settings.railY())
         private set
 
-    /** Панель кистей перенесена наверх (где название, где много свободного места). */
-    var toolBarTop by mutableStateOf(app.settings.toolBarTop())
+    /** Панель кистей всегда закреплена наверху в верхней строке конспекта. */
+    val toolBarTop: Boolean = true
+
+    /** Развёрнута ли верхняя панель кистей во всю ширину экрана. */
+    var toolBarExpanded by mutableStateOf(app.settings.toolBarExpanded())
         private set
 
-    fun toggleToolBarPosition() {
-        toolBarTop = !toolBarTop
-        app.settings.setToolBarTop(toolBarTop)
-        showHint(if (toolBarTop) "Кисти перенесены наверх" else "Кисти перенесены сбоку")
+    fun toggleToolBarExpanded() {
+        toolBarExpanded = !toolBarExpanded
+        app.settings.setToolBarExpanded(toolBarExpanded)
+    }
+
+    /** Настраиваемый порядок элементов верхней панели редактора. */
+    var topBarItems by mutableStateOf(NotebookBarItem.decode(app.settings.notebookTopBarItems()))
+        private set
+
+    fun updateTopBarItems(items: List<NotebookBarItem>) {
+        topBarItems = items.distinct()
+        app.settings.setNotebookTopBarItems(NotebookBarItem.encode(topBarItems))
+    }
+
+    fun resetTopBarItems() {
+        topBarItems = NotebookBarItem.DEFAULT_ORDER
+        app.settings.resetNotebookTopBarItems()
+    }
+
+    /** Обычная переписка в чате без отправки скриншота листа. */
+    var textOnlyChat by mutableStateOf(app.settings.notebookTextOnlyChat())
+        private set
+
+    fun toggleTextOnlyChat() {
+        textOnlyChat = !textOnlyChat
+        app.settings.setNotebookTextOnlyChat(textOnlyChat)
+        showHint(if (textOnlyChat) "Режим чата без скриншота" else "Режим со скриншотом листа")
+    }
+
+    /** Свободная позиция плавающей кнопки наставника на листе (нормированные 0..1). */
+    var dockScale by mutableIntStateOf(app.settings.mentorDockScale())
+        private set
+
+    fun resizeDock(percent: Int) {
+        dockScale = percent.coerceIn(100, 200)
+        app.settings.setMentorDockScale(dockScale)
+    }
+
+    var dockX by mutableFloatStateOf(app.settings.mentorDockX())
+        private set
+    var dockY by mutableFloatStateOf(app.settings.mentorDockY())
+        private set
+
+    fun moveDock(x: Float, y: Float) {
+        dockX = x.coerceIn(0f, 1f)
+        dockY = y.coerceIn(0f, 1f)
+        app.settings.setMentorDockPosition(dockX, dockY)
     }
 
     /** Режим фиксации: перемещение строго двумя пальцами, а зум закреплён. */
@@ -204,10 +256,119 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
 
     private val undos = HashMap<Long, UndoStack>()
     private var saveJob: Job? = null
+    private var backgroundJob: Job? = null
+    private val unsaved = mutableSetOf<Long>()
+    private var lastSave: Job? = null
+    private var generation = 0L
+    var saveFailed by mutableStateOf(false)
+        private set
+    var loadError by mutableStateOf<String?>(null)
+        private set
+    var importing by mutableStateOf(false)
+        private set
     private var autoJob: Job? = null
     private var lastAutoAt = 0L
+    private var lastAutoCheckedPageKey: Pair<Long, Long>? = null
 
     val mentor = MentorSession(app, scope, bindToSettings = false) { conv -> rememberConversation(conv) }
+
+    /** Диктофон и плеер «Аудио-чернил» лекции (таймкоды привязаны к штрихам). */
+    val audio = LectureAudioController(app, scope) { audioId, posMs ->
+        ink.setAudioPlaybackPosition(audioId, posMs)
+    }
+    var audioHudOpen by mutableStateOf(false)
+        private set
+    val audioTracks: List<LectureAudioTrack> get() = meta?.audioTracks.orEmpty()
+
+    private fun refreshAudioTapState() {
+        ink.tapToReplayAudio = audioHudOpen || audioTracks.isNotEmpty() || audio.isPlaying
+    }
+
+    fun setAudioHudVisible(open: Boolean) {
+        audioHudOpen = open
+        refreshAudioTapState()
+    }
+
+    fun toggleAudioHud() = setAudioHudVisible(!audioHudOpen)
+
+    fun startLectureRecording(): Boolean {
+        val m = meta ?: return false
+        val trackId = nbs.store.newId()
+        val file = nbs.store.audioFile(notebookId, trackId)
+        val ok = audio.startRecording(trackId, file)
+        if (ok) {
+            audioHudOpen = true
+            refreshAudioTapState()
+            showHint("Запись лекции идёт — пиши, штрихи привяжутся к голосу")
+        } else {
+            audio.errorMessage?.let(::showHint)
+        }
+        return ok
+    }
+
+    fun toggleLecturePause() {
+        if (audio.toggleRecordingPause()) {
+            showHint(if (audio.isRecordingPaused) "Запись на паузе" else "Запись продолжена")
+        }
+    }
+
+    fun stopLectureRecording() {
+        val res = audio.stopRecording()
+        if (res == null) {
+            showHint("Запись слишком короткая и не сохранена")
+            refreshAudioTapState()
+            return
+        }
+        val (trackId, durationMs) = res
+        val m = meta ?: return
+        val nextNum = m.audioTracks.size + 1
+        val track = LectureAudioTrack(
+            id = trackId,
+            title = "Лекция $nextNum",
+            durationMs = durationMs,
+            createdAt = System.currentTimeMillis(),
+            pageId = page?.id ?: 0L,
+        )
+        meta = m.copy(audioTracks = m.audioTracks + track, updatedAt = System.currentTimeMillis())
+        refreshAudioTapState()
+        enqueueSave()
+        showHint("Аудио-чернила сохранены (${LectureAudioController.formatTime(durationMs)})")
+    }
+
+    fun playAudioTrack(trackId: Long, seekMs: Int = 0) {
+        val file = nbs.store.audioFile(notebookId, trackId)
+        if (audio.playTrack(trackId, file, seekMs)) {
+            audioHudOpen = true
+            refreshAudioTapState()
+        } else {
+            audio.errorMessage?.let(::showHint)
+        }
+    }
+
+    fun togglePlayAudioTrack(trackId: Long) {
+        val file = nbs.store.audioFile(notebookId, trackId)
+        audio.togglePlayPause(trackId, file)
+        audio.errorMessage?.let(::showHint)
+        refreshAudioTapState()
+    }
+
+    fun deleteAudioTrack(trackId: Long) {
+        val m = meta ?: return
+        if (audio.playingTrackId == trackId) audio.stopPlayback()
+        meta = m.copy(audioTracks = m.audioTracks.filterNot { it.id == trackId }, updatedAt = System.currentTimeMillis())
+        app.appScope.launch(nbs.disk) { nbs.store.deleteAudioFile(notebookId, trackId) }
+        refreshAudioTapState()
+        enqueueSave()
+        showHint("Аудиодорожка удалена")
+    }
+
+    override fun onAudioStrokeTapped(audioId: Long, offsetMs: Int) {
+        if (audio.isRecording) return
+        val track = audioTracks.firstOrNull { it.id == audioId } ?: return
+        val preRoll = (offsetMs - 1500).coerceAtLeast(0)
+        playAudioTrack(track.id, preRoll)
+        showHint("▶ ${track.title} · ${LectureAudioController.formatTime(preRoll.toLong())}")
+    }
 
     data class MentorChatMessage(
         val id: Long = System.currentTimeMillis(),
@@ -241,7 +402,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         ink.marks = emptyList()
         rejectedMarks.clear()
         app.getSharedPreferences("notebook_chats", 0).edit().remove(notebookId.toString()).apply()
-        app.appScope.launch(Dispatchers.IO) {
+        app.appScope.launch(nbs.disk) {
             nbs.store.deleteChat(notebookId)
         }
     }
@@ -249,7 +410,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     fun saveChatToDisk() {
         val msgs = chatMessages.toList()
         val states = actionStates.toMap()
-        app.appScope.launch(Dispatchers.IO) {
+        app.appScope.launch(nbs.disk) {
             if (msgs.isEmpty()) {
                 nbs.store.deleteChat(notebookId)
             } else {
@@ -260,6 +421,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     init {
+        ink.audioTimestampProvider = { audio.currentRecordingStamp() }
         scope.launch {
             mentor.state.collect { ui ->
                 val ans = ui.answer ?: return@collect
@@ -292,22 +454,50 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     val page: InkPage? get() = pages.getOrNull(index)
 
     suspend fun load() {
-        val m = withContext(Dispatchers.IO) { nbs.store.meta(notebookId) } ?: return
-        val ps = withContext(Dispatchers.IO) { nbs.store.loadPages(m) }
+        loadError = null
+        try {
+            readNotebook()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            loadError = "Не удалось открыть тетрадь. Проверьте свободное место и повторите попытку."
+        } catch (_: OutOfMemoryError) {
+            loadError = "Для этой тетради не хватает памяти. Закройте другие приложения и попробуйте ещё раз."
+        }
+    }
+
+    private suspend fun readNotebook() {
+        val m = withContext(nbs.disk) { nbs.store.meta(notebookId) }
+        if (m == null) {
+            loadError = "Тетрадь удалена или недоступна на этом устройстве."
+            return
+        }
+        val ps = withContext(nbs.disk) { nbs.store.loadPages(m) }
+        if (ps.size != m.pages.size || ps.isEmpty()) {
+            // Не подменяем повреждённые страницы пустыми и не удаляем их при выходе.
+            loadError = "Часть страниц не удалось прочитать. Исходные файлы сохранены."
+            return
+        }
         meta = m
         pages = ps
+        refreshAudioTapState()
         val convId = app.getSharedPreferences("notebook_chats", 0).getLong(notebookId.toString(), m.conversationId)
         if (convId > 0) mentor.useConversation(convId)
         answerPageId = 0L
         ink.marks = emptyList()
         rejectedMarks.clear()
-        val savedRaw = withContext(Dispatchers.IO) { nbs.store.loadChat(notebookId) }
+        val savedRaw = withContext(nbs.disk) { nbs.store.loadChat(notebookId) }
         chatMessages.clear()
         actionStates.clear()
         if (!savedRaw.isNullOrBlank()) {
             val (restored, restoredStates) = SavedChatCodec.decodeWithStates(savedRaw)
             val seenIds = HashSet<Long>(restored.size)
-            for (msg in restored) {
+            for (rawMsg in restored) {
+                val msg = if (rawMsg.answer?.streaming == true) {
+                    rawMsg.copy(answer = rawMsg.answer.copy(streaming = false, status = null))
+                } else {
+                    rawMsg
+                }
                 val uid = if (seenIds.add(msg.id)) msg.id else nextChatId()
                 lastChatId = maxOf(lastChatId, uid)
                 chatMessages.add(if (uid == msg.id) msg else msg.copy(id = uid))
@@ -341,6 +531,11 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
                 )
             }
         }
+        val maxRestoredSeq = maxOf(
+            chatMessages.maxOfOrNull { maxOf(it.id, it.answer?.seq ?: 0L) } ?: 0L,
+            actionStates.keys.maxOrNull() ?: 0L,
+        )
+        mentor.ensureMinSeq(maxRestoredSeq)
         mentor.extraSystem = PracticePrompts.variantForMentor(m.tasks)
         applyTool()
         // Открываем целевую страницу ДЗ, иначе — последнюю страницу, на которой вносились изменения.
@@ -359,71 +554,90 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     fun showPage(i: Int) {
         val p = pages.getOrNull(i) ?: return
         flushSave()
-        // Листаем с анимацией: вперёд — новая страница въезжает справа.
         val direction = if (!loaded || i == index) 0 else if (i > index) 1 else -1
         index = i
-        val stack = undos.getOrPut(p.id) { UndoStack() }
-        scope.launch {
-            val bg = nbs.background(notebookId, p)
-            if (pages.getOrNull(index)?.id == p.id) {
-                ink.setPage(p, bg, stack, direction)
-                detectedPageLines = extractPageLineRects(p)
-                refreshMarks()
+        autoJob?.cancel()
+        autoCheckProgress = 0f
+        backgroundJob?.cancel()
+        val bg = nbs.cachedBackground(notebookId, p)
+        // Индекс и редактируемый лист меняются за один кадр, даже если фото ещё загружается.
+        ink.setPage(p, bg, undos.getOrPut(p.id) { UndoStack() }, direction)
+        detectedPageLines = emptyList()
+        refreshMarks()
+        if (p.background != null && bg == null) {
+            backgroundJob = scope.launch {
+                val bitmap = nbs.background(notebookId, p)
+                if (page !== p) return@launch
+                if (bitmap == null) showHint("Подложка страницы недоступна")
+                else ink.setBackgroundForPage(p, bitmap)
             }
         }
     }
 
     // ---------------- страницы ----------------
 
-    fun addPage(paper: Paper) {
+    private fun insertPages(at: Int, added: List<InkPage>) {
         val m = meta ?: return
-        val p = InkPage(nbs.store.newId(), paper)
-        scope.launch {
-            val nm = withContext(Dispatchers.IO) { nbs.store.addPage(m, p, index) }
-            meta = nm
-            pages = pages.toMutableList().apply { add(index + 1, p) }
-            showPage(index + 1)
-        }
+        if (added.isEmpty() || closed) return
+        flushSave()
+        val insertAt = at.coerceIn(0, pages.size)
+        pages = pages.toMutableList().apply { addAll(insertAt, added) }
+        meta = m.copy(pages = pages.map { it.id }, lastEditedPageId = added.first().id)
+        added.mapTo(unsaved) { it.id }
+        showPage(insertAt)
+        enqueueSave()
     }
 
-    fun addImages(uris: List<Uri>) = append { m -> nbs.appendImages(m, uris) }
+    fun addPage(paper: Paper) {
+        val inf = page?.infinite ?: app.settings.defaultInfiniteCanvas()
+        insertPages(index + 1, listOf(InkPage(nbs.store.newId(), paper, infinite = inf)))
+    }
 
-    fun addPdf(uri: Uri) = append { m -> nbs.appendPdf(m, uri) }
+    fun addImages(uris: List<Uri>) = append { nbs.prepareImages(notebookId, uris) }
 
-    private fun append(block: suspend (NotebookMeta) -> NotebookMeta) {
-        val m = meta ?: return
+    fun addPdf(uri: Uri) = append { nbs.preparePdf(notebookId, uri) }
+
+    private fun append(block: suspend () -> List<InkPage>) {
+        if (!loaded || importing) return
+        importing = true
         scope.launch {
-            flushSaveNow()
-            val nm = block(m)
-            val added = nm.pages.size - m.pages.size
-            if (added <= 0) return@launch
-            meta = nm
-            pages = withContext(Dispatchers.IO) { nbs.store.loadPages(nm) }
-            showPage(pages.size - added)
+            try {
+                val added = block()
+                if (added.isEmpty()) showHint("Не удалось добавить страницы. Проверьте файл и свободное место.")
+                else insertPages(pages.size, added)
+            } finally {
+                importing = false
+            }
         }
     }
 
     /** Копия текущей страницы сразу после неё (вместе с подложкой). */
     fun duplicatePage() {
-        val m = meta ?: return
-        val p = page ?: return
-        scope.launch {
-            flushSaveNow()
-            val copy = withContext(Dispatchers.IO) {
-                val id = nbs.store.newId()
-                val bg = p.background?.let { name ->
-                    val newName = NotebookStore.backgroundName(id)
-                    runCatching { nbs.store.background(m.id, name).copyTo(nbs.store.background(m.id, newName), overwrite = true) }
-                        .map { newName }.getOrNull()
+        scope.launch { duplicatePageSuspend() }
+    }
+
+    private suspend fun duplicatePageSuspend() {
+        val snap = page?.snapshot() ?: return
+        val id = nbs.store.newId()
+        val bg = snap.background?.let { name ->
+            val newName = NotebookStore.backgroundName(id)
+            try {
+                withContext(nbs.disk) {
+                    nbs.store.background(notebookId, name).copyTo(nbs.store.background(notebookId, newName), overwrite = true)
                 }
-                InkPage(id, p.paper, bg, p.height, p.strokes.toMutableList(), p.texts.toMutableList())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                showHint("Не удалось скопировать подложку страницы")
+                return
             }
-            val nm = withContext(Dispatchers.IO) { nbs.store.addPage(m, copy, index) }
-            meta = nm
-            pages = pages.toMutableList().apply { add(index + 1, copy) }
-            showPage(index + 1)
-            showHint("Страница скопирована")
+            newName
         }
+        val at = pages.indexOfFirst { it.id == snap.id }
+        if (at < 0) return
+        val copy = InkPage(id, snap.paper, bg, snap.height, snap.strokes, snap.texts, snap.infinite, ArrayList(snap.bookmarks))
+        insertPages(at + 1, listOf(copy))
+        showHint("Страница скопирована")
     }
 
     /** Переставить страницу [from] на место [to]. */
@@ -436,27 +650,34 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         index = list.indexOfFirst { it.id == current }.coerceAtLeast(0)
         val nm = m.copy(pages = list.map { it.id }, updatedAt = System.currentTimeMillis())
         meta = nm
-        scope.launch(Dispatchers.IO) { nbs.store.saveMeta(nm) }
+        enqueueSave()
     }
 
     /** Миниатюра страницы для обзора тетради. */
-    suspend fun thumbnail(p: InkPage, widthPx: Int): Bitmap = withContext(Dispatchers.Default) {
-        val isWeak = DeviceProfile.isWeakDevice(app)
-        val cfg = if (isWeak) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-        val bg = nbs.background(notebookId, p)
-        PageRenderer.render(p, bg, widthPx, cfg)
+    suspend fun thumbnail(p: InkPage, widthPx: Int): Bitmap {
+        val snap = p.snapshot()
+        return withContext(Dispatchers.Default) {
+            val isWeak = DeviceProfile.isWeakDevice(app)
+            val cfg = if (isWeak) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+            val bg = nbs.background(notebookId, snap)
+            PageRenderer.render(snap, bg, widthPx, cfg)
+        }
     }
 
     fun deletePage() {
         val m = meta ?: return
         val p = page ?: return
         if (pages.size <= 1) return
-        scope.launch {
-            val nm = withContext(Dispatchers.IO) { nbs.store.removePage(m, p.id) }
-            meta = nm
-            pages = pages.filter { it.id != p.id }
-            showPage(index.coerceAtMost(pages.lastIndex))
-        }
+        saveJob?.cancel()
+        unsaved.remove(p.id)
+        undos.remove(p.id)
+        val remaining = pages.filterNot { it.id == p.id }
+        if (remaining.isEmpty()) return
+        pages = remaining
+        val next = index.coerceIn(0, pages.lastIndex)
+        meta = m.copy(pages = pages.map { it.id }, lastEditedPageId = pages[next].id)
+        showPage(next)
+        enqueueSave(removedId = p.id)
     }
 
     fun setPaper(paper: Paper) {
@@ -472,32 +693,109 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         val m = meta ?: return
         pages.filter { it.background == null }.forEach { it.paper = paper; it.touch() }
         ink.pageChanged()
-        scope.launch {
-            withContext(NonCancellable + Dispatchers.IO) {
-                pages.forEach { nbs.store.savePage(m.id, it) }
-                nbs.store.saveMeta(m.copy(paper = paper.name, updatedAt = System.currentTimeMillis()).also { meta = it })
-            }
-        }
+        pages.filter { it.background == null }.mapTo(unsaved) { it.id }
+        meta = m.copy(paper = paper.name)
+        enqueueSave()
     }
 
     /** Масштаб листа: 1 — по ширине экрана. */
-    var zoom by mutableStateOf(1f)
+    var zoom by mutableFloatStateOf(1f)
         private set
+
+    /** Текущее окно камеры в координатах страницы (для мини-карты и ориентировки бесконечного полотна). */
+    var viewport by mutableStateOf<RectF?>(null)
+        private set
+
+    /** Счётчик изменений закладок/формата полотна для мгновенного обновления HUD. */
+    var canvasRevision by mutableIntStateOf(0)
+        private set
+
+    val isInfinite: Boolean get() = page?.infinite == true
+    val bookmarks: List<app.nastavnik.ink.CanvasBookmark> get() = page?.bookmarks?.toList().orEmpty()
 
     override fun onZoomChanged(zoom: Float) {
         this.zoom = zoom
     }
 
+    override fun onViewportChanged(viewport: RectF, zoom: Float) {
+        this.viewport = viewport
+        this.zoom = zoom
+    }
+
     fun fitWidth() = ink.animateFitWidth()
+    fun fitAllCanvas() = ink.fitAllContent()
+    fun panCanvasTo(x: Float, y: Float, targetZoom: Float? = null) = ink.panTo(x, y, targetZoom)
+
+    /** Переключить формат текущей страницы (или всей тетради без подложек) между A4 и бесконечным полотном. */
+    fun setInfiniteCanvas(on: Boolean, allPages: Boolean = false) {
+        val p = page ?: return
+        if (p.background != null && on) {
+            showHint("На странице с фото или PDF доступно только A4")
+            return
+        }
+        if (allPages) {
+            pages.filter { it.background == null }.forEach {
+                it.infinite = on
+                it.touch()
+                unsaved.add(it.id)
+            }
+        } else {
+            p.infinite = on
+            p.touch()
+            unsaved.add(p.id)
+        }
+        app.settings.setDefaultInfiniteCanvas(on)
+        canvasRevision++
+        ink.fitWidth()
+        ink.pageChanged()
+        enqueueSave()
+        showHint(if (on) "Бесконечное полотно включено" else "Формат листа A4")
+    }
+
+    /** Поставить закладку в центре текущего вида на бесконечном полотне. */
+    fun addBookmark(rawTitle: String = "") {
+        val p = page ?: return
+        val vp = RectF()
+        val hasVp = ink.viewportInPage(vp)
+        val cx = if (hasVp) vp.centerX() else 500f
+        val cy = if (hasVp) vp.centerY() else 400f
+        val title = rawTitle.trim().ifEmpty { "Закладка ${p.bookmarks.size + 1}" }.take(40)
+        p.bookmarks += CanvasBookmark(
+            id = nbs.store.newId(),
+            title = title,
+            x = cx,
+            y = cy,
+            zoom = zoom.coerceIn(0.2f, 5f),
+        )
+        p.touch()
+        canvasRevision++
+        onPageEdited()
+        showHint("Закладка «$title» сохранена")
+    }
+
+    fun removeBookmark(id: Long) {
+        val p = page ?: return
+        if (p.bookmarks.removeAll { it.id == id }) {
+            p.touch()
+            canvasRevision++
+            onPageEdited()
+        }
+    }
+
+    fun goToBookmark(bm: app.nastavnik.ink.CanvasBookmark) {
+        ink.panTo(bm.x, bm.y, bm.zoom)
+    }
 
     fun rename(title: String) {
         val m = meta ?: return
-        scope.launch { meta = withContext(Dispatchers.IO) { nbs.store.rename(m, title) } }
+        meta = m.copy(title = title.trim().ifEmpty { m.title })
+        enqueueSave()
     }
 
     fun setSubject(subject: String) {
         val m = meta ?: return
-        scope.launch { meta = withContext(Dispatchers.IO) { nbs.store.setSubject(m, subject) } }
+        meta = m.copy(subject = subject.trim())
+        enqueueSave()
     }
 
     fun clearPage() = ink.clearPage()
@@ -507,15 +805,16 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     // ---------------- инструменты ----------------
 
     fun pickTool(t: EditTool) {
-        if (editTool == t) return
-        editTool = t
+        val safe = if (t == EditTool.TEXT) EditTool.PEN else t
+        if (editTool == safe) return
+        editTool = safe
         applyTool()
     }
 
     fun pickPen(color: Int) {
         penColor = color
         app.settings.setPenColor(color)
-        if (editTool != EditTool.SHAPE && editTool != EditTool.TEXT) editTool = EditTool.PEN
+        if (editTool != EditTool.SHAPE) editTool = EditTool.PEN
         applyTool()
     }
 
@@ -541,7 +840,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     fun pickShape(k: ShapeKind) {
-        shapeKind = k
+        shapeKind = if (k == ShapeKind.AXES) ShapeKind.LINE else k
         editTool = EditTool.SHAPE
         applyTool()
     }
@@ -571,8 +870,15 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
 
     /** Задать вопрос наставнику конкретно по выделенной лассо области (штрихам, формулам, задачам). */
     fun askSelection(customQuestion: String? = null) {
-        val bmp = ink.selectionSnapshot() ?: return
         if (app.settings.notReadyReason() != null) return
+        if (mentor.isBusy && !mentor.isWatchBusy) {
+            showHint("Дождитесь ответа наставника")
+            return
+        }
+        val p = page ?: return
+        val bmp = ink.selectionSnapshot() ?: return
+        val w = bmp.width
+        val h = bmp.height
         val question = customQuestion ?: "На первом изображении — выделенный лассо фрагмент, на остальных — страницы всего конспекта. Объясни выделенный фрагмент относительно всего конспекта: как он связан с общим решением, всё ли верно и что делать дальше?"
         autoJob?.cancel()
         val now = System.currentTimeMillis()
@@ -590,19 +896,21 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             )
         )
         saveChatToDisk()
-        val p = page ?: return
         answerPageId = p.id
         answerScale = 1f
         showHint("Вопрос по выделенному отправлен")
-        val stream = java.io.ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, 85, stream)
-        val jpeg = stream.toByteArray()
-        val w = bmp.width
-        val h = bmp.height
-        bmp.recycle()
-        val allPages = pages.toList()
+        val allPages = pages.map { it.snapshot() }
         val sel = selectedContextPages
         mentor.ask(question, AskKind.USER) {
+            val jpeg = withContext(Dispatchers.Default) {
+                try {
+                    val stream = java.io.ByteArrayOutputStream()
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 85, stream)
+                    stream.toByteArray()
+                } finally {
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+            }
             val geom = ShotGeometry(IRect(0, 0, w, h), w, h, 0, null, null)
             ShotGeometry.last = geom
             // Отправляем полную текущую страницу и остальные выбранные страницы конспекта для полного контекста
@@ -611,6 +919,55 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
                 .take(5)
                 .map { contextImage(it) }
             ShotResult.Ok(jpeg, geom, null, ctxPages)
+        }
+    }
+
+    /** Объяснить выделенный лассо фрагмент из открытого учебника — в контекст уходит ТОЛЬКО этот фрагмент. */
+    fun askReferenceSnippet(bitmap: Bitmap, bookTitle: String, pageNumber: Int, customQuestion: String? = null) {
+        if (app.settings.notReadyReason() != null) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            showHint("Подключите нейросеть в настройках")
+            return
+        }
+        if (mentor.isBusy && !mentor.isWatchBusy) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            showHint("Дождитесь ответа наставника")
+            return
+        }
+        val w = bitmap.width
+        val h = bitmap.height
+        val label = if (bookTitle.isNotBlank()) "«$bookTitle», стр. $pageNumber" else "учебника"
+        val question = customQuestion ?: "На изображении — выделенный фрагмент из $label. Объясни понятно и по сути только то, что показано на этом фрагменте (без контекста остального конспекта)."
+        autoJob?.cancel()
+        val now = System.currentTimeMillis()
+        val userMsgId = nextChatId()
+        val botMsgId = nextChatId()
+        chatMessages.add(MentorChatMessage(id = userMsgId, isUser = true, text = customQuestion ?: "Объясни фрагмент ($label)", kind = AskKind.USER, timestamp = now))
+        chatMessages.add(
+            MentorChatMessage(
+                id = botMsgId,
+                isUser = false,
+                text = "",
+                kind = AskKind.USER,
+                answer = AnswerUi(seq = botMsgId, kind = AskKind.USER, question = question, streaming = true, status = "Разбираю выделенный фрагмент…"),
+                timestamp = now,
+            )
+        )
+        saveChatToDisk()
+        showHint("Фрагмент учебника отправлен наставнику")
+        mentor.ask(question, AskKind.USER) {
+            val jpeg = withContext(Dispatchers.Default) {
+                try {
+                    val stream = java.io.ByteArrayOutputStream()
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 88, stream)
+                    stream.toByteArray()
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+            }
+            val geom = ShotGeometry(IRect(0, 0, w, h), w, h, 0, null, null)
+            ShotGeometry.last = geom
+            ShotResult.Ok(jpeg, geom, null, emptyList())
         }
     }
 
@@ -680,16 +1037,8 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         this.canRedo = canRedo
     }
 
-    /** Пишут прямо сейчас — палитра становится прозрачнее, а зрение наставника следит за пером. */
+    /** Во время письма приглушаем палитру и приостанавливаем отсчёт автопроверки. */
     var writing by mutableStateOf(false)
-        private set
-    var penViewX by mutableFloatStateOf(0f)
-        private set
-    var penViewY by mutableFloatStateOf(0f)
-        private set
-    var penNormX by mutableFloatStateOf(0.5f)
-        private set
-    var penNormY by mutableFloatStateOf(0.35f)
         private set
     var autoCheckProgress by mutableFloatStateOf(0f)
         private set
@@ -728,15 +1077,6 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         debugVisionFocusIdx = null
 
         val lines = detectedPageLines
-        val targetLine = lines.getOrNull(2) ?: lines.lastOrNull()
-        val viewPt = FloatArray(2)
-        if (targetLine != null && ink.mapPagePointToView(targetLine.right - 20f, targetLine.centerY(), viewPt)) {
-            penViewX = viewPt[0]
-            penViewY = viewPt[1]
-            penNormX = ((targetLine.right - 20f) / PAGE_W).coerceIn(0f, 1f)
-            penNormY = (targetLine.centerY() / p.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
-        }
-
         when (mode.lowercase()) {
             "writing" -> {
                 debugForcePanel = false
@@ -784,14 +1124,6 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         refreshWritingDecay()
     }
 
-    override fun onPenMotion(viewX: Float, viewY: Float, pageNormX: Float, pageNormY: Float) {
-        penViewX = viewX
-        penViewY = viewY
-        penNormX = pageNormX
-        penNormY = pageNormY
-        refreshWritingDecay()
-    }
-
     private fun refreshWritingDecay() {
         writing = true
         writingJob?.cancel()
@@ -802,37 +1134,72 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     override fun onPageEdited() {
-        page?.let { detectedPageLines = extractPageLineRects(it) }
+        val p = page ?: return
+        unsaved.add(p.id)
+        meta = meta?.copy(lastEditedPageId = p.id)
         saveJob?.cancel()
         saveJob = scope.launch {
             delay(SAVE_DELAY_MS)
-            flushSaveNow()
+            enqueueSave()
         }
         scheduleAutoCheck()
     }
 
-    private fun flushSave() {
-        if (saveJob?.isActive == true) {
-            saveJob?.cancel()
-            scope.launch { flushSaveNow() }
+    /** Снимаем копии на UI-потоке до смены индекса, запуская запись вне жизненного цикла экрана. */
+    private fun enqueueSave(removedId: Long? = null) {
+        val m = meta?.copy(updatedAt = System.currentTimeMillis()) ?: return
+        meta = m
+        val snapshots = pages.filter { it.id in unsaved }.map { it.snapshot() }
+        val seq = ++generation
+        lastSave = app.appScope.launch(nbs.disk) {
+            val ok = try {
+                snapshots.forEach { nbs.store.savePage(m.id, it) }
+                nbs.store.saveMeta(m)
+                if (removedId != null) nbs.store.deletePageFiles(m.id, removedId)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            withContext(Dispatchers.Main.immediate) {
+                if (ok) {
+                    snapshots.forEach { saved ->
+                        if (pages.any { it.id == saved.id && it.version == saved.version }) unsaved.remove(saved.id)
+                    }
+                }
+                if (generation == seq) saveFailed = !ok
+            }
         }
+    }
+
+    fun flushSave() {
+        val pending = saveJob?.isActive == true
+        saveJob?.cancel()
+        saveJob = null
+        if (pending || saveFailed) enqueueSave()
     }
 
     private suspend fun flushSaveNow() {
-        val m = meta ?: return
-        val p = page ?: return
-        withContext(NonCancellable + Dispatchers.IO) {
-            nbs.store.savePage(m.id, p)
-            val nm = m.copy(updatedAt = System.currentTimeMillis(), lastEditedPageId = p.id)
-            nbs.store.saveMeta(nm)
-            meta = nm
-        }
+        flushSave()
+        lastSave?.join()
+    }
+
+    /** Сбросить активное выделение и несохранённые штрихи, затем вернуть снимок страниц для экспорта в PDF. */
+    suspend fun preparePdfExport(): Pair<NotebookMeta, List<InkPage>>? {
+        clearSelection()
+        flushSaveNow()
+        val m = meta ?: return null
+        if (pages.isEmpty()) return null
+        return m to NotebookPdfExporter.snapshotPages(pages)
     }
 
     /** Уходим из тетради: сохранить страницу и обновить превью. Если конспект пустой — удаляем его. */
-    fun close() {
+    fun close(discardUnused: Boolean = false) {
         if (closed) return
         closed = true
+        if (audio.isRecording) stopLectureRecording()
+        audio.release()
+        saveJob?.cancel()
+        backgroundJob?.cancel()
         autoJob?.cancel()
         autoCheckProgress = 0f
         examJob?.cancel()
@@ -848,26 +1215,31 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         val m = meta ?: return
         // Пользовательское требование: если в тетради ничего не было сделано — удаляем её, не захламляя список
         val isEmpty = pages.all { it.strokes.isEmpty() && it.texts.isEmpty() && it.background == null }
-        if (isEmpty && m.tasks.isEmpty() && chatMessages.isEmpty() && mentor.state.value.conversationId == 0L) {
-            app.appScope.launch(Dispatchers.IO) {
+        if (discardUnused && isEmpty && pages.size == 1 && !importing &&
+            app.references.pinned(notebookId) == null && m.tasks.isEmpty() && m.audioTracks.isEmpty() &&
+            chatMessages.isEmpty() && mentor.state.value.conversationId == 0L) {
+            app.appScope.launch(nbs.disk) {
                 runCatching { nbs.store.delete(notebookId) }
+                runCatching { AppWidgets.refreshAll(app) }
             }
             return
         }
-        val first = pages.firstOrNull() ?: return
+        val firstSnap = pages.firstOrNull()?.snapshot() ?: return
+        if (unsaved.isNotEmpty() || saveFailed) enqueueSave()
+        saveChatToDisk()
         app.appScope.launch {
-            flushSaveNow()
-            saveChatToDisk()
-            runCatching { nbs.saveThumb(m, first) }
+            lastSave?.join()
+            runCatching { nbs.saveThumb(m, firstSnap) }
+            runCatching { AppWidgets.refreshAll(app) }
         }
     }
 
     private fun rememberConversation(conv: Long) {
-        app.getSharedPreferences("notebook_chats", 0).edit().putLong(notebookId.toString(), conv).commit()
+        app.getSharedPreferences("notebook_chats", 0).edit().putLong(notebookId.toString(), conv).apply()
         val current = meta ?: return
         val updated = current.copy(conversationId = conv)
-        nbs.store.saveMeta(updated)
         meta = updated
+        enqueueSave()
     }
 
     /** null означает все страницы, включая добавленные позже. */
@@ -884,10 +1256,18 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     // ---------------- наставник ----------------
 
     fun ask(question: String, kind: AskKind) {
-        if (app.settings.notReadyReason() != null) return
+        val st = app.settings.load()
+        if (app.settings.notReadyReason(st) != null) return
+        if (mentor.isBusy) {
+            if (kind == AskKind.WATCH || !mentor.isWatchBusy) {
+                if (kind != AskKind.WATCH) showHint("Дождитесь ответа наставника")
+                return
+            }
+        }
         autoJob?.cancel()
         autoCheckProgress = 0f
         page?.let { detectedPageLines = extractPageLineRects(it) }
+        val useTextOnly = textOnlyChat && kind != AskKind.WATCH
         if (kind != AskKind.WATCH) {
             val now = System.currentTimeMillis()
             val userMsgId = nextChatId()
@@ -899,14 +1279,26 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
                     isUser = false,
                     text = "",
                     kind = kind,
-                    answer = AnswerUi(seq = botMsgId, kind = kind, question = question, streaming = true, status = "Смотрю на экран…"),
+                    answer = AnswerUi(
+                        seq = botMsgId,
+                        kind = kind,
+                        question = question,
+                        streaming = true,
+                        status = if (useTextOnly) "Думаю…" else "Смотрю на экран…",
+                    ),
                     timestamp = now,
                 )
             )
             saveChatToDisk()
         }
-        val pages = this.pages.size
-        mentor.ask(question, kind) { shot(pages) }
+        val contextLimit = when {
+            BuildConfig.MASS -> 1
+            !st.seeNotebook -> 0
+            else -> this.pages.size
+        }
+        mentor.ask(question, kind) {
+            if (useTextOnly) ShotResult.TextOnly else shot(contextLimit)
+        }
     }
 
     // ---------------- действия наставника на листе (строго с разрешения) ----------------
@@ -929,19 +1321,6 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         saveChatToDisk()
     }
 
-    private suspend fun addPageAwait(paper: Paper) {
-        val m = meta ?: return
-        val p = InkPage(nbs.store.newId(), paper)
-        val nm = withContext(Dispatchers.IO) { nbs.store.addPage(m, p, index) }
-        meta = nm
-        val nextIdx = index + 1
-        pages = pages.toMutableList().apply { add(nextIdx.coerceIn(0, pages.size), p) }
-        val bg = nbs.background(notebookId, p)
-        index = nextIdx.coerceIn(0, pages.lastIndex)
-        ink.setPage(p, bg, undos.getOrPut(p.id) { UndoStack() }, 1)
-        detectedPageLines = extractPageLineRects(p)
-    }
-
     private fun actionAnchorPageRect(action: MentorPageAction, geometry: ShotGeometry?, p: InkPage): RectF? {
         val g = geometry
         if (g != null && action.box != null) {
@@ -959,6 +1338,24 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     }
 
     private suspend fun executeMentorAction(action: MentorPageAction, geometry: ShotGeometry?) {
+        val pageTargeted = when (action.kind) {
+            MentorActionKind.ERASE,
+            MentorActionKind.CLEAR_PAGE,
+            MentorActionKind.DUPLICATE_PAGE,
+            MentorActionKind.DELETE_PAGE,
+            -> true
+            MentorActionKind.SET_PAPER -> !action.applyAllPages
+            else -> false
+        }
+        if (pageTargeted && answerPageId != 0L && page?.id != answerPageId) {
+            val ansIdx = pages.indexOfFirst { it.id == answerPageId }
+            if (ansIdx >= 0) {
+                showPage(ansIdx)
+                delay(80L)
+            } else if (action.kind == MentorActionKind.ERASE || action.kind == MentorActionKind.CLEAR_PAGE || action.kind == MentorActionKind.DELETE_PAGE) {
+                return
+            }
+        }
         val p = page ?: return
         val anchor = actionAnchorPageRect(action, geometry, p)
         when (action.kind) {
@@ -970,7 +1367,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             MentorActionKind.CLEAR_PAGE -> ink.clearPage()
             MentorActionKind.ADD_PAGE -> {
                 val paper = action.paper?.let { runCatching { Paper.valueOf(it) }.getOrNull() } ?: (p.paper)
-                addPageAwait(paper)
+                addPage(paper)
             }
             MentorActionKind.GOTO_PAGE -> {
                 val targetIdx = ((action.targetPage ?: 1) - 1).coerceIn(0, (pages.size - 1).coerceAtLeast(0))
@@ -978,8 +1375,8 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
                 delay(180L)
             }
             MentorActionKind.DUPLICATE_PAGE -> {
-                duplicatePage()
-                delay(180L)
+                duplicatePageSuspend()
+                delay(120L)
             }
             MentorActionKind.DELETE_PAGE -> {
                 deletePage()
@@ -1024,21 +1421,27 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     private fun scheduleAutoCheck() {
         autoJob?.cancel()
         autoCheckProgress = 0f
-        if (!autoCheck || examActive || app.settings.notReadyReason() != null) return
+        val st = app.settings.load()
+        if (!autoCheck || examActive || app.settings.notReadyReason(st) != null) return
+        val pauseMs = st.watchPauseSec.takeIf { it > 0 }?.let { it * 1000L } ?: AUTO_PAUSE_MS
         autoJob = scope.launch {
             val started = System.currentTimeMillis()
             while (true) {
                 val elapsed = System.currentTimeMillis() - started
-                if (elapsed >= AUTO_PAUSE_MS) break
-                autoCheckProgress = (elapsed.toFloat() / AUTO_PAUSE_MS).coerceIn(0.02f, 1f)
+                if (elapsed >= pauseMs) break
+                autoCheckProgress = (elapsed.toFloat() / pauseMs).coerceIn(0.02f, 1f)
                 delay(80L)
             }
             autoCheckProgress = 0f
-            if (System.currentTimeMillis() - lastAutoAt < AUTO_GAP_MS || mentor.isBusy) return@launch
+            val autoGap = if (BuildConfig.MASS) MASS_AUTO_GAP_MS else AUTO_GAP_MS
+            if (System.currentTimeMillis() - lastAutoAt < autoGap || mentor.isBusy) return@launch
+            val pageKey = pages.getOrNull(index)?.let { it.id to it.version }
+            if (BuildConfig.MASS && pageKey != null && pageKey == lastAutoCheckedPageKey) return@launch
             // Ответ на вопрос студента не перебиваем.
             val a = mentor.state.value.answer
             if (a != null && a.kind != AskKind.WATCH) return@launch
             lastAutoAt = System.currentTimeMillis()
+            if (BuildConfig.MASS && pageKey != null) lastAutoCheckedPageKey = pageKey
             ask(Prompts.WATCH_PROMPT, AskKind.WATCH)
         }
     }
@@ -1068,11 +1471,33 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
                 lines += RectF(r)
             }
         }
+        if (p.infinite) {
+            for (line in lines) {
+                if (!line.left.isFinite() || !line.top.isFinite() || !line.right.isFinite() || !line.bottom.isFinite()) {
+                    line.set(0f, 0f, 8f, 8f)
+                    continue
+                }
+                line.left -= 8f
+                line.top -= 6f
+                line.right = maxOf(line.left + 8f, line.right + 8f)
+                line.bottom = maxOf(line.top + 8f, line.bottom + 6f)
+            }
+            return lines
+        }
+        val safeH = p.height.takeIf { it.isFinite() && it > 16f } ?: A4_H
+        val maxLeft = (PAGE_W - 8f).coerceAtLeast(0f)
+        val maxTop = (safeH - 8f).coerceAtLeast(0f)
         for (line in lines) {
-            line.left = (line.left - 8f).coerceIn(0f, PAGE_W)
-            line.top = (line.top - 6f).coerceIn(0f, p.height)
-            line.right = (line.right + 8f).coerceIn(line.left + 8f, PAGE_W)
-            line.bottom = (line.bottom + 6f).coerceIn(line.top + 8f, p.height)
+            if (!line.left.isFinite() || !line.top.isFinite() || !line.right.isFinite() || !line.bottom.isFinite()) {
+                line.set(0f, 0f, 8f, 8f)
+                continue
+            }
+            line.left = (line.left - 8f).coerceIn(0f, maxLeft)
+            line.top = (line.top - 6f).coerceIn(0f, maxTop)
+            val minRight = minOf(line.left + 8f, PAGE_W)
+            val minBottom = minOf(line.top + 8f, safeH)
+            line.right = (line.right + 8f).coerceIn(minRight, maxOf(minRight, PAGE_W))
+            line.bottom = (line.bottom + 6f).coerceIn(minBottom, maxOf(minBottom, safeH))
         }
         return lines
     }
@@ -1113,6 +1538,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         val p = page ?: return ShotResult.Failed("Страница не открыта")
         flushSaveNow()
         answerPageId = p.id
+        detectedPageLines = extractPageLineRects(p)
         rejectedMarks.clear()
         val main = cachedMainShot
         val (jpeg, geometry) = if (main != null && main.pageId == p.id && main.version == p.version) {
@@ -1139,10 +1565,17 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
             cachedMainShot = CachedMainShot(p.id, p.version, prepared.jpeg, geom, scale)
             prepared.jpeg to geom
         }
-        // Остальные страницы — по близости к текущей, в порядке тетради.
-        val others = pages.withIndex().filter { it.index != index && (selectedContextPages == null || it.value.id in selectedContextPages!!) }
-            .sortedBy { abs(it.index - index) }.take(contextLimit).sortedBy { it.index }
-        val context = others.map { contextImage(it.value) }
+        // Остальные страницы — по близости к текущей, в порядке тетради (в массовой редакции — не более 1 предыдущей).
+        val effectiveLimit = if (BuildConfig.MASS) contextLimit.coerceAtMost(1) else contextLimit
+        val selectedIds = selectedContextPages
+        val others = pages.withIndex()
+            .filter {
+                val allowedSide = if (BuildConfig.MASS) it.index < index else it.index != index
+                allowedSide && (selectedIds == null || it.value.id in selectedIds)
+            }
+            .sortedBy { abs(it.index - index) }.take(effectiveLimit).sortedBy { it.index }
+            .map { it.value.snapshot() }
+        val context = others.map { contextImage(it) }
         return ShotResult.Ok(jpeg, geometry, null, context)
     }
 
@@ -1239,6 +1672,7 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
         private const val SAVE_DELAY_MS = 800L
         private const val AUTO_PAUSE_MS = 7_000L
         private const val AUTO_GAP_MS = 40_000L
+        private const val MASS_AUTO_GAP_MS = 120_000L
         private const val CONTEXT_CACHE_BYTES = 24 * 1024 * 1024
     }
 }

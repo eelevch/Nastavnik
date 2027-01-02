@@ -7,6 +7,9 @@ import android.provider.Settings
 import app.nastavnik.BuildConfig
 import app.nastavnik.notes.NoteApps
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -15,8 +18,8 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** Обновление из приложения: проверить GitHub Releases, скачать APK и открыть системный установщик. */
-class Updater(private val context: Context) {
-    private val http = OkHttpClient.Builder()
+class Updater(private val context: Context, client: OkHttpClient? = null) {
+    private val http = (client ?: OkHttpClient()).newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
@@ -35,52 +38,116 @@ class Updater(private val context: Context) {
         }
     }
 
-    /** Скачать APK в кэш; [progress] — доля от 0 до 1. */
+    /** Скачать APK в кэш; [progress] — доля от 0 до 1. Старые APK из кэша предварительно удаляются. */
     suspend fun download(info: UpdateInfo, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "export").apply { mkdirs() }
+        dir.listFiles()?.filter {
+            it.isFile && (it.name.endsWith(".apk", ignoreCase = true) || it.name.endsWith(".apk.part", ignoreCase = true))
+        }?.forEach { it.delete() }
         val file = File(dir, "nastavnik-${info.build}.apk")
-        http.newCall(Request.Builder().url(info.apkUrl).build()).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("Не удалось скачать: ${resp.code}")
-            val body = resp.body ?: throw IOException("Пустой ответ")
-            val total = body.contentLength().takeIf { it > 0 } ?: info.sizeBytes
-            body.byteStream().use { input ->
-                file.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    var done = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        done += n
-                        if (total > 0) progress((done.toFloat() / total).coerceIn(0f, 1f))
+        val part = File(dir, "nastavnik-${info.build}.apk.part")
+        val call = http.newCall(Request.Builder().url(info.apkUrl).build())
+        val handle = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("Не удалось скачать: ${resp.code}")
+                val body = resp.body ?: throw IOException("Пустой ответ")
+                val exactLen = body.contentLength()
+                val total = exactLen.takeIf { it > 0 } ?: info.sizeBytes
+                var done = 0L
+                body.byteStream().use { input ->
+                    part.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        var lastReportAt = 0L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            done += n
+                            val now = android.os.SystemClock.uptimeMillis()
+                            if (total > 0 && (now - lastReportAt >= 60L || done >= total)) {
+                                lastReportAt = now
+                                val frac = (done.toFloat() / total).coerceIn(0f, 1f)
+                                withContext(Dispatchers.Main.immediate) { progress(frac) }
+                            }
+                        }
+                        out.fd.sync()
                     }
                 }
+                if (exactLen > 0 && done != exactLen) {
+                    throw IOException("Скачивание прервано ($done из $exactLen байт)")
+                }
+                if (!part.renameTo(file)) {
+                    file.delete()
+                    if (!part.renameTo(file)) throw IOException("Не удалось сохранить файл обновления")
+                }
             }
+            file
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw e
+        } finally {
+            handle.dispose()
+            if (part.exists()) part.delete()
         }
-        file
     }
 
     /** Можно ли ставить APK: Android спрашивает разрешение один раз для каждого приложения. */
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
     fun openInstallPermission() {
-        context.startActivity(
-            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
+    /** Получить ожидаемый SHA-256 из метаданных релиза или ассета `sha256sums.txt`. */
+    suspend fun resolveExpectedSha256(info: UpdateInfo): String? = withContext(Dispatchers.IO) {
+        if (!info.sha256.isNullOrBlank()) return@withContext info.sha256
+        val shaUrl = info.sha256Url ?: return@withContext null
+        runCatching {
+            val req = Request.Builder().url(shaUrl).get().build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val raw = resp.body?.byteStream()?.use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    val n = input.read(buf)
+                    if (n <= 0) "" else String(buf, 0, n, Charsets.UTF_8)
+                }.orEmpty()
+                UpdateCheck.extractSha256(raw, BuildConfig.APK_NAME)
+            }
+        }.getOrNull()
     }
 
     /** Проверка подписи, версии и контрольной суммы скачанного APK перед установкой. */
-    fun verify(apk: File, expectedSha256: String? = null): TrustResult {
-        return ApkTrust.verify(context, apk, expectedDigestSha256 = expectedSha256)
+    fun verify(apk: File, expectedSha256: String? = null, requireExpectedDigest: Boolean = false): TrustResult {
+        return ApkTrust.verify(
+            context,
+            apk,
+            expectedDigestSha256 = expectedSha256,
+            requireExpectedDigest = requireExpectedDigest,
+        )
+    }
+
+    /** Полная проверка скачанного APK: подтягивает `sha256sums.txt` при наличии и проверяет подпись/версию/хеш. */
+    suspend fun verifyUpdate(apk: File, info: UpdateInfo): TrustResult = withContext(Dispatchers.IO) {
+        val expectedSha = resolveExpectedSha256(info)
+        val mustHaveSha = info.sha256 != null || info.sha256Url != null
+        verify(apk, expectedSha256 = expectedSha, requireExpectedDigest = mustHaveSha)
     }
 
     fun install(apk: File) {
-        val uri = NoteApps.uriFor(context, apk)
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        runCatching {
+            val uri = NoteApps.uriFor(context, apk)
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
 }

@@ -31,7 +31,7 @@ class YandexDiskStore(
 ) : SyncStore {
     private val http = (client ?: shared).newBuilder().build()
     private val json = Json { ignoreUnknownKeys = true }
-    private val known = HashSet<String>()
+    private val known = java.util.Collections.synchronizedSet(HashSet<String>())
 
     private fun disk(path: String): String {
         val clean = path.trim('/')
@@ -71,8 +71,12 @@ class YandexDiskStore(
             if (!r.isSuccessful) throw fail(r.code)
             to.parentFile?.mkdirs()
             val tmp = File(to.path + ".part")
-            r.body?.byteStream()?.use { input -> tmp.outputStream().use { input.copyTo(it) } } ?: return@withContext false
-            tmp.renameTo(to) || run { to.delete(); tmp.renameTo(to) }
+            try {
+                r.body?.byteStream()?.use { input -> tmp.outputStream().use { input.copyTo(it) } } ?: return@withContext false
+                tmp.renameTo(to) || run { to.delete(); tmp.renameTo(to) }
+            } finally {
+                if (tmp.exists()) tmp.delete()
+            }
         }
     }
 
@@ -98,7 +102,7 @@ class YandexDiskStore(
             }
             out += page.first
             offset += 1000
-            if (offset >= page.second) break
+            if (offset >= page.second || page.second <= 0 || offset > 100_000) break
         }
         out
     }

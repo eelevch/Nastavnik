@@ -40,6 +40,7 @@ import app.nastavnik.study.LiveNotifications
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.nastavnik.sync.WebDavStore
 import app.nastavnik.sync.YandexDiskStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -175,7 +176,10 @@ fun SyncSection() {
                 checking = true
                 error = null
                 scope.launch {
-                    val ok = runCatching { if (yandex) YandexDiskStore(password).check() else WebDavStore(address, login.trim(), password).check() }
+                    val ok = runCatching {
+                        if (yandex) YandexDiskStore(password, client = app.http).check()
+                        else WebDavStore(address, login.trim(), password, client = app.http).check()
+                    }
                     checking = false
                     ok.onSuccess {
                         app.settings.setSync(address, if (yandex) "Яндекс Диск" else login, password)
@@ -196,7 +200,7 @@ fun SyncSection() {
 fun DeviceSection(tablet: Boolean = false, showRole: Boolean = false) {
     val context = LocalContext.current
     val repo = context.app.settings
-    var alert by remember { mutableStateOf(repo.lessonAlertMin()) }
+    var alert by remember { androidx.compose.runtime.mutableIntStateOf(repo.lessonAlertMin()) }
     SectionCard("Уведомления и пары") {
         FieldLabel("Перед парой", "Живое уведомление: аудитория, отсчёт до конца пары или перемены.")
         Segmented(listOf(0 to "Выкл.", 5 to "за 5 мин", 10 to "за 10", 15 to "за 15"), alert) {
@@ -208,8 +212,13 @@ fun DeviceSection(tablet: Boolean = false, showRole: Boolean = false) {
         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
         var quiet by remember { mutableStateOf(repo.quietLessons()) }
         var access by remember { mutableStateOf(LessonQuiet.hasAccess(context)) }
+        var skipActive by remember { mutableStateOf(repo.isQuietSkippedAt()) }
+        var skipAllToday by remember { mutableStateOf(repo.isQuietSkippedAllToday()) }
+        val quietScope = rememberCoroutineScope()
         LifecycleResumeEffect(Unit) {
             access = LessonQuiet.hasAccess(context)
+            skipActive = repo.isQuietSkippedAt()
+            skipAllToday = repo.isQuietSkippedAllToday()
             onPauseOrDispose { }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -219,8 +228,26 @@ fun DeviceSection(tablet: Boolean = false, showRole: Boolean = false) {
             AppSwitch(quiet) {
                 quiet = it
                 repo.setQuietLessons(it)
-                if (it && !access) context.startActivity(LessonQuiet.accessIntent())
+                if (!it) {
+                    repo.clearQuietSkip()
+                    skipActive = false
+                    skipAllToday = false
+                }
+                if (it && !access) runCatching { context.startActivity(LessonQuiet.accessIntent()) }
                 Alarms.rescheduleAll(context)
+            }
+        }
+        AnimatedVisibility(quiet && skipActive, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (skipAllToday) "Сегодня тишина на паузе («не на паре»)." else "На этой паре тишина на паузе.",
+                    style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft, modifier = Modifier.weight(1f),
+                )
+                LinkText("Вернуть") {
+                    skipActive = false
+                    skipAllToday = false
+                    quietScope.launch(Dispatchers.IO) { LessonQuiet.restore(context.applicationContext) }
+                }
             }
         }
         AnimatedVisibility(quiet && !access, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
@@ -229,7 +256,7 @@ fun DeviceSection(tablet: Boolean = false, showRole: Boolean = false) {
                     "Нужно разрешить «Наставнику» доступ к режиму «Не беспокоить».",
                     style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft, modifier = Modifier.weight(1f),
                 )
-                LinkText("Разрешить") { context.startActivity(LessonQuiet.accessIntent()) }
+                LinkText("Разрешить") { runCatching { context.startActivity(LessonQuiet.accessIntent()) } }
             }
         }
     }

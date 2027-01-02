@@ -168,4 +168,59 @@ class SyncEngineTest {
             org.junit.Assert.fail("Ожидалось исключение BadPassphraseException при неверном пароле")
         } catch (_: BadPassphraseException) {}
     }
+
+    @Test fun clockSkewStillProducesNewerTimestampAndNonEnvelopeJsonIsNotEncrypted() {
+        val cloud = MemoryStore()
+        val fast = Device("fast", cloud, clock = 50_000)
+        val lagging = Device("lagging", cloud, clock = 1_000)
+        fast.notes["n1"] = "версия 1"
+        fast.sync()
+        lagging.sync()
+        assertEquals("версия 1", lagging.notes["n1"])
+
+        // Часы lagging отстают от fast, но локальная правка всё равно должна победить монотонным Lamport-временем.
+        lagging.clock = 1_500
+        lagging.notes["n1"] = "версия 2 с отстающими часами"
+        lagging.sync()
+        fast.clock = 50_100
+        fast.sync()
+        assertEquals("версия 2 с отстающими часами", fast.notes["n1"])
+
+        // Обычный JSON с полем "v": 1 без salt/nonce/ct не должен ложно определяться как зашифрованный конверт.
+        val plainJson = """{"v": 1, "title": "Конспект"}""".toByteArray()
+        assertFalse(SyncCrypto.isEncrypted(plainJson))
+    }
+
+    @Test fun encryptedBatchSyncUsesV2EnvelopeAndConvergesFast() {
+        SyncCrypto.clearCachesForTest()
+        val cloud = MemoryStore()
+        val passphrase = "BatchSyncPassphrase!240"
+        val tablet = Device("tablet", cloud, pass = passphrase)
+        val phone = Device("phone", cloud, pass = passphrase)
+
+        for (i in 1..25) {
+            tablet.books["book_$i"] = File(tablet.dir, "p$i.ink").apply { writeText("Страница $i · штрихи ${"x".repeat(i * 10)}") }
+        }
+        val sentReport = tablet.sync()
+        assertEquals(25, sentReport.sent)
+
+        val snapBytes = cloud.files["Nastavnik/devices/tablet.json.gz"]!!
+        assertTrue(SyncCrypto.isEncrypted(snapBytes))
+        assertTrue(snapBytes.decodeToString().contains("\"v\":2"))
+
+        // Имитируем холодный старт второго устройства
+        SyncCrypto.clearCachesForTest()
+        val receivedReport = phone.sync()
+        assertEquals(25, receivedReport.received)
+        for (i in 1..25) {
+            assertEquals("Страница $i · штрихи ${"x".repeat(i * 10)}", phone.books["book_$i"]!!.readText())
+        }
+
+        // CloudReader читает v2 без записи
+        SyncCrypto.clearCachesForTest()
+        val writesBefore = cloud.writes
+        val got = runBlocking { CloudReader(cloud, passphrase = { passphrase }).latest(setOf("book/book_1", "book/book_25")) }
+        assertEquals(2, got.size)
+        assertEquals(writesBefore, cloud.writes)
+    }
 }

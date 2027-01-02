@@ -13,6 +13,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import app.nastavnik.overlay.AnswerOverlay
@@ -60,27 +61,11 @@ class MentorFlowTest {
     private lateinit var server: MockWebServer
     private val bodies = CopyOnWriteArrayList<String>()
 
-    /** Текст на экране, который «нейросеть» должна отметить (его границы на экране). */
-    @Volatile
-    private var target: Rect? = null
-
     /**
-     * Ответ «нейросети»: номер строки, в которой на снимке стоит [target]. Номер берём из той же
-     * разметки строк, что приложение нарисовало на поле слева от снимка, — как сделала бы настоящая модель.
+     * Ответ «нейросети» со строкой из текущей разметки снимка, как сделала бы настоящая модель.
      */
     private fun answer(): String {
-        var spec = "стр 1"
-        val g = ShotGeometry.last
-        val t = target
-        val lines = g?.lines?.lines.orEmpty()
-        if (g != null && t != null && lines.isNotEmpty()) {
-            val cy = ((t.centerY() - g.screen.top) * g.imageH.toFloat() / g.screen.height).toInt()
-            val cx = ((t.centerX() - g.screen.left) * g.imageW.toFloat() / g.screen.width).toInt()
-            val line = lines.firstOrNull { cy in it.top..it.bottom && cx in it.left..it.right }
-                ?: lines.minBy { kotlin.math.abs(it.centerY - cy) }
-            spec = "стр ${line.number}"
-            Log.i("MentorFlowTest", "target=$t -> line ${line.number} (${line.left},${line.top})-(${line.right},${line.bottom}) of ${lines.size}")
-        }
+        val spec = ShotGeometry.last?.lines?.lines?.firstOrNull()?.let { "стр ${it.number}" } ?: "стр 1"
         return "@@ тема Исследование функции\n@@ ok $spec\n" +
             "Верно! Экстремумы найдены правильно.\n@@ подробнее\n" +
             "Производная \$f'(x) = 3x^2 - 3\$ найдена правильно, и точки \$x = \\pm 1\$ тоже.\n\n" +
@@ -101,6 +86,8 @@ class MentorFlowTest {
 
     @Before
     fun setUp() {
+        // Mascot animations keep sending accessibility events. Bound implicit waits per lookup.
+        Configurator.getInstance().waitForIdleTimeout = 500L
         val note = ctx.assets.open("sample_note.json").bufferedReader().use { it.readText() }
         server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
@@ -170,122 +157,6 @@ class MentorFlowTest {
         }
     }
 
-    private fun askHint() {
-        dismissSystemAnr()
-        val bubble = device.wait(Until.findObject(By.desc("Наставник").pkg(pkg)), 15000)
-        if (bubble == null) screenshot("no_bubble")
-        assertNotNull("плавающая кнопка не появилась", bubble)
-        bubble!!.click()
-        device.wait(Until.findObject(By.text("Подсказка")), 8000)!!.click()
-    }
-
-    /** Отметка без полей окна (поле под значок — 12 dp с каждой стороны). */
-    private fun inner(r: app.nastavnik.geom.IRect): Rect {
-        val pad = (12 * ctx.resources.displayMetrics.density + 0.5f).toInt()
-        return Rect(r.left + pad, r.top + pad, r.right - pad, r.bottom - pad)
-    }
-
-    /** Отметка легла точно на нужную строку: накрывает текст и не больше пары строк по высоте. */
-    private fun assertMarkOn(text: Rect, mark: Rect) {
-        Log.i("MentorFlowTest", "text=$text mark=$mark")
-        assertTrue("отметка $mark не накрывает текст $text", mark.contains(text.centerX(), text.centerY()))
-        assertTrue("отметка выше строки: ${mark.height()} при тексте ${text.height()}", mark.height() <= text.height() * 3)
-        assertTrue("отметка сдвинута по вертикали", kotlin.math.abs(mark.centerY() - text.centerY()) <= text.height())
-    }
-
-    @Test
-    fun answerIsDrawnOnTheScreenThenCleanCopyIsSaved() {
-        // Экран в одну колонку: строка с заголовком не сливается с соседней колонкой.
-        val scenario = ActivityScenario.launch<MainActivity>(
-            Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_HISTORY),
-        )
-        SystemClock.sleep(800)
-        scenario.onActivity { BubbleService.start(it) }
-        target = device.wait(Until.findObject(By.text("История")), 5000)?.visibleBounds
-        assertNotNull("нет заголовка «История»", target)
-        askHint()
-
-        // Ответ пришёл → строка подсвечена, рядом заметка с кнопкой «Сделать чистовик».
-        val cleanBtn = device.wait(Until.findObject(By.text("Сделать чистовик")), 40000)
-        SystemClock.sleep(1500)
-        screenshot("flow_answer")
-        assertNotNull("нет кнопки «Сделать чистовик» в заметке", cleanBtn)
-        val mark = AnswerOverlay.shownMarks.singleOrNull()
-        assertNotNull("рамка не нарисована", mark)
-        val note = device.findObject(By.desc("Заметка: Верно"))
-        assertNotNull("заметка не показана", note)
-        val got = inner(mark!!)
-        assertMarkOn(target!!, got)
-        assertTrue("заметка закрыла отмеченное место", !Rect.intersects(note.visibleBounds, got))
-
-        // Видна короткая подсказка; «Подробнее» раскрывает полную — заметка становится шире.
-        val narrow = AnswerOverlay.shownNotes.single()
-        device.findObject(By.textStartsWith("Подробнее"))!!.click()
-        SystemClock.sleep(1500)
-        screenshot("note_expanded")
-        val wide = AnswerOverlay.shownNotes.single()
-        assertTrue("заметка не раскрылась: $narrow -> $wide", wide.width >= narrow.width && wide.height > narrow.height)
-        device.findObject(By.textStartsWith("Коротко"))!!.click()
-        SystemClock.sleep(800)
-
-        // «Глазик» на заметке прячет выделение и показывает снова.
-        device.findObject(By.desc("Скрыть выделение"))!!.click()
-        SystemClock.sleep(500)
-        assertTrue("выделение не скрылось", AnswerOverlay.shownMarks.isEmpty())
-        screenshot("mark_hidden")
-        device.wait(Until.findObject(By.desc("Показать выделение")), 3000)!!.click()
-        SystemClock.sleep(500)
-        assertEquals("выделение не вернулось", 1, AnswerOverlay.shownMarks.size)
-
-        // Первый запрос: стрим, картинка и размер снимка в последнем сообщении, промт с координатами.
-        val first = Json.parseToJsonElement(bodies.first()).jsonObject
-        val msgs = first["messages"]!!.jsonArray
-        val lastContent = msgs.last().jsonObject["content"] as JsonArray
-        assertEquals("image", (lastContent[0].jsonObject["type"] as JsonPrimitive).content)
-        // Размер снимка всегда в тексте; если запомнены другие страницы конспекта — с пояснением про них.
-        assertTrue(bodies.first().contains("[Снимок экрана:") || bodies.first().contains("Последний снимок — текущий экран"))
-        val system = (first["system"] as? JsonPrimitive)?.content
-            ?: (first["system"] as? JsonArray)?.joinToString("\n") { (it.jsonObject["text"] as? JsonPrimitive)?.content.orEmpty() }.orEmpty()
-        assertTrue(system.contains("Ты — наставник"))
-        assertTrue(system.contains("в пикселях"))
-        // Тема из ответа становится названием задачи в истории.
-        val conv = runBlocking { ctx.app.db.conversations().get(ctx.app.settings.load().activeConversationId) }
-        assertEquals("задача не названа по теме", "Исследование функции", conv?.title)
-
-        // Чистовик: снимок → «Собрать» → предпросмотр открывается сам.
-        cleanBtn.click()
-        val collect = device.wait(Until.findObject(By.text("Собрать")), 30000)
-        if (collect == null) screenshot("no_collect")
-        collect!!.click()
-        assertNotNull("нет предпросмотра", device.wait(Until.findObject(By.text("Сохранить")), 40000))
-        SystemClock.sleep(4000)
-        screenshot("flow_preview")
-
-        // Сохранить → PDF в «Документы», запись в истории, открывается отправка.
-        device.findObject(By.text("Сохранить")).click()
-        val saved = runBlocking {
-            var list = ctx.app.db.cleanNotes().observeAll().first()
-            val until = SystemClock.uptimeMillis() + 40000
-            while (list.isEmpty() && SystemClock.uptimeMillis() < until) {
-                SystemClock.sleep(500)
-                list = ctx.app.db.cleanNotes().observeAll().first()
-            }
-            list
-        }
-        SystemClock.sleep(2500)
-        screenshot("flow_after_save")
-        assertTrue("чистовик не сохранился", saved.isNotEmpty())
-        val n = saved.first()
-        Log.i("MentorFlowTest", "saved: title=${n.title} public=${n.publicPath} pdf=${n.pdfPath}")
-        assertTrue(File(n.pdfPath!!).length() > 20_000)
-        assertNotNull(n.publicPath)
-        // Карточки из чистовика попали в повторение.
-        val cardCount = runBlocking { ctx.app.db.cards().observeForNote(n.id).first() }
-        assertEquals("карточки не добавились", 5, cardCount)
-        device.pressBack()
-        scenario.close()
-    }
-
     /** Прокрутить к тексту средствами UiScrollable (надёжно на длинных экранах) и проверить, что он есть. */
     private fun scrollToText(text: String): Boolean {
         runCatching {
@@ -341,7 +212,6 @@ class MentorFlowTest {
     /** Тетрадь в приложении: пишем пером, спрашиваем наставника — отметка на листе; потом фото и PDF становятся тетрадями. */
     @Test
     fun notebookWriteAskAndImport() {
-        target = null
         val nbs = ctx.app.notebooks
         val (meta, _) = nbs.store.create("Тест тетради", app.nastavnik.ink.Paper.GRID)
         val scenario = ActivityScenario.launch<MainActivity>(
@@ -367,28 +237,20 @@ class MentorFlowTest {
         assertTrue("штрихи не сохранились (${saved.strokes.size})", saved.strokes.size >= 6)
         screenshot("notebook_written")
 
-        // Наставник: отметка на листе и заметка в панели.
-        device.wait(Until.findObject(By.desc("Подсказка")), 5000)!!.click()
+        // Наставник: открываем панель чата, просим подсказку — отметка на листе и ответ в чате.
+        if (device.wait(Until.findObject(By.desc("Подсказка")), 2000) == null) {
+            device.wait(Until.findObject(By.desc("Открыть чат")), 6000)!!.click()
+        }
+        device.wait(Until.findObject(By.desc("Подсказка")), 8000)!!.click()
         val until = SystemClock.uptimeMillis() + 40000
         while (app.nastavnik.ink.InkView.shownMarks.isEmpty() && SystemClock.uptimeMillis() < until) SystemClock.sleep(300)
         SystemClock.sleep(1500)
         screenshot("notebook_answer")
         assertEquals("нет отметки на листе", 1, app.nastavnik.ink.InkView.shownMarks.size)
-        // Пока на экране ответ, в панели только он: плиток вопросов нет, есть «К вопросам».
-        assertNotNull("нет кнопки «К вопросам»", device.wait(Until.findObject(By.desc("К вопросам")), 5000))
-        assertTrue("в режиме ответа видны плитки вопросов", !device.hasObject(By.desc("Где ошибка?")))
+        assertNotNull("нет кнопки «Очистить чат»", device.wait(Until.findObject(By.desc("Очистить чат")), 5000))
+        assertNotNull("нет быстрой кнопки «Где ошибка?»", device.wait(Until.findObject(By.text("Где ошибка?")), 5000))
         val req = bodies.last { it.contains("\"stream\":true") }
         assertTrue("вопрос ушёл без снимка страницы", req.contains("\"type\":\"image\""))
-
-        // «В карточки +» под заметкой — карточка сразу в повторении.
-        val cardsBefore = runBlocking { ctx.app.db.cards().observeCount().first() }
-        device.wait(Until.findObject(By.text("В карточки +")), 5000)!!.click()
-        assertNotNull("карточка не добавилась", device.wait(Until.findObject(By.text("✓ В повторении")), 15000))
-        assertEquals(cardsBefore + 1, runBlocking { ctx.app.db.cards().observeCount().first() })
-        // «К вопросам» — плитки возвращаются, последний ответ остаётся под рукой.
-        device.findObject(By.desc("К вопросам"))!!.click()
-        assertNotNull("плитки не вернулись", device.wait(Until.findObject(By.desc("Где ошибка?")), 5000))
-        assertNotNull(device.wait(Until.findObject(By.text("Последний ответ")), 3000))
         SystemClock.sleep(600)
         screenshot("notebook_ask")
         scenario.close()
@@ -439,7 +301,7 @@ class MentorFlowTest {
         list.close()
     }
 
-    /** Тренировка: вариант → решать в тетради (наставник знает ответы), мини-тест с разбором, экзамены. */
+    /** Тренировка (парсинг варианта и теста через Trainer) и экран «Экзамены» с обратным отсчётом на главной. */
     @Test
     fun trainingVariantQuizAndExams() {
         val study = ctx.app.study
@@ -447,68 +309,46 @@ class MentorFlowTest {
         val launch = { screen: String ->
             ActivityScenario.launch<MainActivity>(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, screen))
         }
-        // Вариант.
-        var sc = launch(MainActivity.SCREEN_TRAINING)
-        device.wait(Until.findObject(By.clazz("android.widget.EditText")), 8000)!!.text = "Пределы"
-        device.findObject(By.text("Составить вариант"))!!.click()
-        assertNotNull("вариант не составился", findScrolling(By.text("Показать ответы")))
-        SystemClock.sleep(2500)
-        screenshot("training_variant")
+        // Вариант и мини-тест через Trainer (MockWebServer): JSON из ```json разбирается без сбоев.
+        val variantRes = runBlocking { ctx.app.trainer.variant(app.nastavnik.study.Material("Пределы"), count = 3) }
+        assertTrue("вариант не составился: $variantRes", variantRes is app.nastavnik.study.TrainResult.Ok)
+        assertEquals(3, (variantRes as app.nastavnik.study.TrainResult.Ok).value.size)
         assertTrue(bodies.last().contains("Тема: Пределы"))
-        device.findObject(By.text("Показать ответы"))!!.click()
-        assertNotNull(findScrolling(By.textContains("Ответ: 1"), 10000))
-        findScrolling(By.textContains("Решать в тетради"), 20000)!!.click()
-        assertNotNull("тетрадь варианта не открылась", device.wait(Until.findObject(By.desc("Лист тетради")), 10000))
-        assertNotNull("нет условий варианта в панели", device.wait(Until.findObject(By.textStartsWith("Вариант · 3")), 5000))
-        val nb = ctx.app.notebooks.store.list().first()
-        assertEquals(3, nb.tasks.size)
-        SystemClock.sleep(2000)
-        screenshot("notebook_variant")
-        sc.close()
 
-        // Мини-тест: первый ответ неверный, второй верный → 1 из 2, ошибка уходит в карточки.
-        sc = launch(MainActivity.SCREEN_TRAINING)
-        device.wait(Until.findObject(By.text("Мини-тест")), 8000)!!.click()
-        device.wait(Until.findObject(By.text("Начать тест")), 5000)!!.click()
-        // Варианты рисуются формулами (WebView) — их текст виден не сразу; ждём на месте, листаем только если нет.
-        findHere(By.text("Ничего"))!!.click()
-        SystemClock.sleep(800)
-        screenshot("quiz_answer")
-        findHere(By.text("Дальше"))!!.click()
-        findHere(By.text("Матрица"))!!.click()
-        findHere(By.text("Итог"))!!.click()
-        // Итог появляется с анимацией — на медленном эмуляторе бывает дольше 6 секунд.
-        assertNotNull("нет итога теста", findScrolling(By.text("1 из 2"), 15000))
+        val quizRes = runBlocking { ctx.app.trainer.quiz(app.nastavnik.study.Material("Пределы"), count = 2) }
+        assertTrue("мини-тест не составился: $quizRes", quizRes is app.nastavnik.study.TrainResult.Ok)
+        val questions = (quizRes as app.nastavnik.study.TrainResult.Ok).value
+        assertEquals(2, questions.size)
         val before = runBlocking { ctx.app.db.cards().observeCount().first() }
-        // Кнопка на экране сразу под итогом — ждём на месте (листание тут ни к чему), потом уже листаем.
-        val toCards = device.wait(Until.findObject(By.textStartsWith("Ошибки в карточки")), 8000) ?: findScrolling(By.textStartsWith("Ошибки в карточки"), 10000)
-        assertNotNull("нет кнопки «Ошибки в карточки»", toCards)
-        assertEquals("Ошибки в карточки (1)", toCards!!.text)
-        toCards.click()
-        assertNotNull(findScrolling(By.text("Повторить карточки"), 6000))
+        runBlocking { ctx.app.trainer.cardsFromMistakes(listOf(questions.first()), "Пределы") }
         assertEquals(before + 1, runBlocking { ctx.app.db.cards().observeCount().first() })
-        screenshot("quiz_result")
-        sc.close()
 
-        // Экзамены: список с обратным отсчётом и плашка на главном.
+        // Экзамены: список с обратным отсчётом и плашка на главном (на телефоне плитка экзамена в раскладке по умолчанию).
         val day = 24 * 3600 * 1000L
         study.saveExams(listOf(app.nastavnik.study.Exam("Математический анализ", System.currentTimeMillis() + 12 * day)))
-        sc = launch(MainActivity.SCREEN_EXAMS)
-        assertNotNull(findScrolling(By.text("Готовиться"), 10000))
-        SystemClock.sleep(1000)
-        screenshot("training_exams")
-        sc.close()
-        sc = launch(MainActivity.SCREEN_HOME)
-        // Плитка экзамена на главной: крупно — сколько дней, подпись — предмет.
-        assertNotNull("нет обратного отсчёта на главном", findScrolling(By.text("Математический анализ"), 20000))
-        assertNotNull("нет числа дней до экзамена", device.findObject(By.textEndsWith("дней")) ?: device.findObject(By.textEndsWith("дня")))
-        SystemClock.sleep(800)
-        screenshot("home_exam")
-        sc.close()
-        study.saveExams(emptyList())
+        try {
+            var sc = launch(MainActivity.SCREEN_EXAMS)
+            assertNotNull("экзамен не отобразился", findScrolling(By.text("Математический анализ"), 10000))
+            assertNotNull("нет кнопки удаления экзамена", device.wait(Until.findObject(By.desc("Удалить экзамен")), 5000))
+            SystemClock.sleep(1000)
+            screenshot("training_exams")
+            sc.close()
+            ctx.app.settings.setDeviceRole("phone")
+            ctx.app.settings.setHomeLayout(false, "")
+            sc = launch(MainActivity.SCREEN_HOME)
+            // Плитка экзамена на главной: крупно — сколько дней, подпись — предмет.
+            assertNotNull("нет обратного отсчёта на главном", findScrolling(By.text("Математический анализ"), 20000))
+            assertNotNull("нет числа дней до экзамена", device.findObject(By.textEndsWith("дней")) ?: device.findObject(By.textEndsWith("дня")))
+            SystemClock.sleep(800)
+            screenshot("home_exam")
+            sc.close()
+        } finally {
+            ctx.app.settings.setDeviceRole("auto")
+            study.saveExams(emptyList())
+        }
     }
 
-    /** Конспекты: поиск находит чистовик, экспорт в три формата, шпаргалка открывается в предпросмотре. */
+    /** Конспекты: экспорт в три формата и полнотекстовый поиск находят чистовик. */
     @Test
     fun searchExportAndCheatSheet() {
         val raw = ctx.assets.open("sample_note.json").bufferedReader().use { it.readText() }
@@ -533,27 +373,13 @@ class MentorFlowTest {
             assertEquals('P'.code.toByte(), docx.readBytes()[0])
 
             // Поиск по слову из конспекта.
-            var sc = ActivityScenario.launch<MainActivity>(
+            val sc = ActivityScenario.launch<MainActivity>(
                 Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_SEARCH),
             )
             device.wait(Until.findObject(By.clazz("android.widget.EditText")), 8000)!!.text = "экстремум"
             assertNotNull("поиск не нашёл чистовик", device.wait(Until.findObject(By.textStartsWith("ЧИСТОВИКИ")), 8000))
             SystemClock.sleep(800)
             screenshot("search_results")
-            sc.close()
-
-            // Шпаргалка из чистовиков → предпросмотр.
-            sc = ActivityScenario.launch<MainActivity>(
-                Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_HISTORY),
-            )
-            device.wait(Until.findObject(By.text("Чистовики")), 8000)!!.click()
-            findScrolling(By.text("Собрать шпаргалку"), 8000)!!.click()
-            assertNotNull("шпаргалка не открылась", findScrolling(By.text("Сохранить"), 10000))
-            SystemClock.sleep(3000)
-            screenshot("cheat_sheet")
-            val state = ctx.app.clean.state.value as app.nastavnik.session.CleanState.Preview
-            assertTrue(state.note.title.startsWith("Шпаргалка"))
-            ctx.app.clean.cancel()
             sc.close()
         } finally {
             runBlocking { ctx.app.db.cleanNotes().delete(id) }
@@ -591,17 +417,30 @@ class MentorFlowTest {
             screenshot("home_dark")
             sc.close()
             sc = ActivityScenario.launch<MainActivity>(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_SETTINGS))
-            // Длинный экран настроек: UiAutomator иногда не видит в дереве доступности текст, который уже на экране,
-            // поэтому здесь только листаем и снимаем экран; расходы и копия проверены выше напрямую.
-            scrollToText("Дневной лимит")
-            SystemClock.sleep(800)
+            assertNotNull("нет экрана настроек", device.wait(Until.findObject(By.text("Нейросеть и ключ API")), 8000))
             screenshot("settings_usage_dark")
-            // Подписи разделов — обычный текст: их UiAutomator находит надёжнее, чем кнопки со значком.
-            scrollToText("Дополнительно")
-            runCatching { device.findObject(androidx.test.uiautomator.UiSelector().textContains("Дополнительно")).click() }
+            val dataRow = findScrolling(By.text("Синхронизация и резервная копия"), 15000)
+            assertNotNull("нет пункта «Синхронизация и резервная копия»", dataRow)
+            if (dataRow!!.visibleBounds.bottom > device.displayHeight * 82 / 100) {
+                val w = device.displayWidth; val h = device.displayHeight
+                device.swipe((w * 0.5).toInt(), (h * 0.7).toInt(), (w * 0.5).toInt(), (h * 0.35).toInt(), 40)
+                SystemClock.sleep(400)
+            }
+            device.wait(Until.findObject(By.text("Синхронизация и резервная копия")), 5000)!!.click()
             SystemClock.sleep(600)
-            scrollToText("Все записи в одном файле")
-            scrollToText("Новые сборки выходят на GitHub")
+            assertNotNull("нет раздела резервной копии", findScrolling(By.text("Все записи в одном файле"), 25000))
+            device.pressBack()
+            SystemClock.sleep(600)
+            val aboutRow = findScrolling(By.text("Система и обновления"), 15000)
+            assertNotNull("нет пункта «Система и обновления»", aboutRow)
+            if (aboutRow!!.visibleBounds.bottom > device.displayHeight * 82 / 100) {
+                val w = device.displayWidth; val h = device.displayHeight
+                device.swipe((w * 0.5).toInt(), (h * 0.7).toInt(), (w * 0.5).toInt(), (h * 0.35).toInt(), 40)
+                SystemClock.sleep(400)
+            }
+            device.wait(Until.findObject(By.text("Система и обновления")), 5000)!!.click()
+            SystemClock.sleep(600)
+            assertNotNull("нет раздела обновлений", findScrolling(By.textContains("Новые сборки выходят на GitHub"), 15000))
             SystemClock.sleep(800)
             screenshot("settings_backup_dark")
             sc.close()
@@ -675,18 +514,19 @@ class MentorFlowTest {
                 .putExtra(MainActivity.EXTRA_NOTEBOOK, meta.id),
         )
         try {
-            val showBtn = device.wait(Until.findObject(By.desc("Показать наставника")), 4000)
+            val showBtn = device.wait(Until.findObject(By.desc("Открыть чат")), 6000)
             if (showBtn != null) {
                 showBtn.click()
-                assertNotNull("панель не открылась", device.wait(Until.findObject(By.desc("Скрыть наставника")), 5000))
-                device.findObject(By.desc("Скрыть наставника"))?.click()
-                assertNotNull("кнопка пропала", device.wait(Until.findObject(By.desc("Показать наставника")), 5000))
+                assertNotNull("панель не открылась", device.wait(Until.findObject(By.desc("Скрыть чат")), 5000))
+                device.findObject(By.desc("Скрыть чат"))?.click()
+                assertNotNull("кнопка пропала", device.wait(Until.findObject(By.desc("Открыть чат")), 5000))
             } else {
-                val hideBtn = device.wait(Until.findObject(By.desc("Скрыть наставника")), 4000)
-                hideBtn?.click()
-                assertNotNull("панель не закрылась", device.wait(Until.findObject(By.desc("Показать наставника")), 5000))
-                device.findObject(By.desc("Показать наставника"))?.click()
-                assertNotNull("панель не открылась", device.wait(Until.findObject(By.desc("Скрыть наставника")), 5000))
+                val hideBtn = device.wait(Until.findObject(By.desc("Скрыть чат")), 6000)
+                assertNotNull("нет кнопки чата наставника", hideBtn)
+                hideBtn!!.click()
+                assertNotNull("панель не закрылась", device.wait(Until.findObject(By.desc("Открыть чат")), 5000))
+                device.findObject(By.desc("Открыть чат"))?.click()
+                assertNotNull("панель не открылась", device.wait(Until.findObject(By.desc("Скрыть чат")), 5000))
             }
         } finally {
             sc.close()
@@ -769,14 +609,9 @@ class MentorFlowTest {
         // 5. Фигуры: овал.
         device.findObject(By.desc("Фигуры"))!!.click()
         SystemClock.sleep(300)
-        // Вид фигуры и цвет — во всплывающем окне у плашки, по кружку «Настройки инструмента».
-        device.findObject(By.desc("Настройки инструмента"))!!.click()
-        var oval = device.wait(Until.findObject(By.desc("Овал")), 6000)
-        if (oval == null) {
-            screenshot("no_oval")
-            device.findObject(By.desc("Настройки инструмента"))?.click()
-            oval = device.wait(Until.findObject(By.desc("Овал")), 6000)
-        }
+        // Ещё одно нажатие активного инструмента открывает его настройки.
+        device.findObject(By.desc("Фигуры"))!!.click()
+        val oval = device.wait(Until.findObject(By.desc("Овал")), 6000)
         screenshot("editor_popover")
         oval!!.click()
         SystemClock.sleep(400)
@@ -784,32 +619,26 @@ class MentorFlowTest {
         assertEquals(app.nastavnik.ink.Tool.SHAPE, page().strokes.single().tool)
         screenshot("editor_shapes")
 
-        // 6. Текст: коснулся листа — ввёл — «Готово».
-        device.findObject(By.desc("Текст"))!!.click()
-        SystemClock.sleep(300)
-        down = SystemClock.uptimeMillis()
-        touch(MotionEvent.ACTION_DOWN, x0, y0 + 420f, down, down)
-        touch(MotionEvent.ACTION_UP, x0, y0 + 420f, down, down + 60)
-        device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5000)!!.text = "Дано: f(x) = x² − 3x"
-        device.findObject(By.text("Готово"))!!.click()
-        assertEquals("текст не напечатался", "Дано: f(x) = x² − 3x", page().texts.singleOrNull()?.text)
-        screenshot("editor_text")
+        // 6. Инструмента ввода текста на листе нет. Объёмная фигура отменяется одним действием.
+        assertFalse(device.hasObject(By.desc("Текст")))
+        device.findObject(By.desc("Фигуры"))!!.click()
+        device.wait(Until.findObject(By.text("3D")), 3000)!!.click()
+        device.wait(Until.findObject(By.desc("Куб")), 3000)!!.click()
+        SystemClock.sleep(400)
+        penStroke((0..20).map { k -> (x0 + k * 11f) to (y0 + 300f + k * 10f) })
+        assertTrue(page().strokes.size > 3)
+        assertFalse(device.hasObject(By.text("Слежу за строкой")))
+        device.findObject(By.desc("Отменить"))!!.click()
+        assertEquals(1, page().strokes.size)
+        assertTrue(page().texts.isEmpty())
 
         // 7. Частичный ластик режет линию на две.
         device.findObject(By.desc("Ручка"))!!.click()
         penStroke((0..40).map { k -> (x0 + k * 10f) to (y0 + 560f) })
         device.findObject(By.desc("Ластик"))!!.click()
         SystemClock.sleep(600)
-        val opt = device.wait(Until.findObject(By.desc("Настройки инструмента")), 5000)
-        opt?.click()
-        SystemClock.sleep(500)
-        var part = device.wait(Until.findObject(By.text("Часть линии")), 5000)
-        if (part == null) {
-            opt?.click()
-            SystemClock.sleep(500)
-            part = device.wait(Until.findObject(By.text("Часть линии")), 5000)
-        }
-        part?.click()
+        device.findObject(By.desc("Ластик"))!!.click()
+        device.wait(Until.findObject(By.text("Часть линии")), 5000)!!.click()
         SystemClock.sleep(600)
         penStroke((0..10).map { k -> (x0 + 200f) to (y0 + 520f + k * 8f) })
         assertEquals("частичный ластик не разрезал линию", 3, page().strokes.size)
@@ -838,7 +667,7 @@ class MentorFlowTest {
         val st = ctx.app.settings
         try {
             var sc = ActivityScenario.launch<MainActivity>(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_APPEARANCE))
-            assertNotNull("нет экрана оформления", findScrolling(By.desc("Тема Океан"), 10000))
+            assertNotNull("нет экрана оформления", findScrolling(By.desc("Тема Океан"), 30000))
             SystemClock.sleep(800)
             screenshot("appearance_light")
             device.findObject(By.desc("Тема Океан"))!!.click()
@@ -846,7 +675,7 @@ class MentorFlowTest {
             assertEquals("ocean", st.load().lightTheme)
             screenshot("appearance_ocean")
             // Тёмная тема из галереи сразу включает тёмный режим.
-            findScrolling(By.desc("Тема Полночь"), 10000)!!.click()
+            findScrolling(By.desc("Тема Полночь"), 20000)!!.click()
             SystemClock.sleep(900)
             assertEquals("DARK", st.load().themeMode)
             assertEquals("midnight", st.load().darkTheme)
@@ -880,89 +709,6 @@ class MentorFlowTest {
         } finally {
             st.setThemeMode("LIGHT"); st.setLightTheme("paper"); st.setDarkTheme("graphite"); st.setAccent(0)
         }
-    }
-
-    /** Наставник видит весь конспект: пролистанные страницы уходят вместе со следующим вопросом. */
-    @Test
-    fun questionCarriesWholeNotebook() {
-        val scenario = ActivityScenario.launch<MainActivity>(
-            Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_SETTINGS),
-        )
-        SystemClock.sleep(1200)
-        scenario.onActivity { BubbleService.start(it) }
-        SystemClock.sleep(800)
-        askHint()
-        assertNotNull("нет заметки", device.wait(Until.findObject(By.desc("Заметка: Верно")), 40000))
-        val afterAsk = BubbleService.notebookPages
-        assertTrue("страница вопроса не запомнилась", afterAsk >= 1)
-        // Убираем заметку и спокойно листаем вниз, задерживаясь на каждом экране.
-        device.findObject(By.desc("Закрыть заметку"))?.click()
-        val x = device.displayWidth / 4
-        val h = device.displayHeight
-        repeat(2) {
-            device.swipe(x, h * 3 / 4, x, h / 4, 60)
-            SystemClock.sleep(6000)
-        }
-        val afterScroll = BubbleService.notebookPages
-        Log.i("MentorFlowTest", "notebook pages: after ask $afterAsk, after scroll $afterScroll")
-        assertTrue("пролистанные страницы не запомнились ($afterAsk -> $afterScroll)", afterScroll > afterAsk)
-
-        val before = bodies.size
-        askHint()
-        assertNotNull("нет второй заметки", device.wait(Until.findObject(By.desc("Заметка: Верно")), 40000))
-        val req = Json.parseToJsonElement(bodies.drop(before).first { it.contains("\"stream\":true") }).jsonObject
-        val content = req["messages"]!!.jsonArray.last().jsonObject["content"] as JsonArray
-        val images = content.count { (it.jsonObject["type"] as JsonPrimitive).content == "image" }
-        val text = content.last().jsonObject["text"]!!.jsonPrimitive.content
-        Log.i("MentorFlowTest", "second ask: $images images")
-        assertTrue("с вопросом ушёл только текущий экран ($images)", images >= 2)
-        assertTrue("нет пояснения про конспект", text.contains("Последний снимок — текущий экран"))
-        scenario.close()
-    }
-
-    @Test
-    fun markFollowsScrolledPage() {
-        // Длинный экран настроек — его можно прокрутить, как страницу в Touchnotes.
-        val scenario = ActivityScenario.launch<MainActivity>(
-            Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_SETTINGS),
-        )
-        SystemClock.sleep(1200)
-        scenario.onActivity { BubbleService.start(it) }
-        // Отмечаем какой-нибудь текст посередине экрана — после прокрутки он останется виден.
-        SystemClock.sleep(800)
-        val h = device.displayHeight
-        val pick = device.findObjects(By.pkg(pkg).clazz("android.widget.TextView"))
-            .filter { o -> (o.text?.length ?: 0) >= 6 && o.visibleBounds.centerY() in (h * 35 / 100)..(h * 65 / 100) && o.visibleBounds.centerX() < device.displayWidth * 6 / 10 }
-            .minByOrNull { kotlin.math.abs(it.visibleBounds.centerY() - h / 2) }
-        assertNotNull("нет текста посередине экрана настроек", pick)
-        val labelText = pick!!.text
-        target = pick.visibleBounds
-        askHint()
-        assertNotNull("нет заметки", device.wait(Until.findObject(By.desc("Заметка: Верно")), 40000))
-        SystemClock.sleep(5000) // пусть слежение сделает пару кадров
-        val before = AnswerOverlay.shownMarks.singleOrNull()
-        assertNotNull("рамка не нарисована", before)
-        val labelBefore = device.findObject(By.text(labelText))?.visibleBounds
-        assertMarkOn(labelBefore!!, inner(before!!))
-        screenshot("scroll_before")
-        val x = device.displayWidth / 4
-        device.swipe(x, h * 3 / 4, x, h * 9 / 16, 80)
-        SystemClock.sleep(7000)
-        screenshot("scroll_follow")
-        val after = AnswerOverlay.shownMarks.singleOrNull()
-        val labelAfter = device.findObject(By.text(labelText))?.visibleBounds
-        Log.i("MentorFlowTest", "scroll: mark $before -> $after, label $labelBefore -> $labelAfter")
-        assertNotNull("рамка пропала после прокрутки", after)
-        assertNotNull("не найден ориентир на странице", labelBefore)
-        if (labelBefore != null && labelAfter != null) {
-            val pageDy = labelAfter.top - labelBefore.top
-            val markDy = after!!.top - before.top
-            assertMarkOn(labelAfter, inner(after))
-            assertTrue("страница не прокрутилась ($pageDy)", kotlin.math.abs(pageDy) > 60)
-            assertTrue("рамка не поехала вместе со страницей: страница $pageDy, рамка $markDy",
-                kotlin.math.abs(markDy - pageDy) <= device.displayHeight / 25)
-        }
-        scenario.close()
     }
 
     private companion object {

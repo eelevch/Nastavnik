@@ -54,6 +54,11 @@ object AiErrors {
         "Сервер вернул непонятный ответ" + (detail?.let { ": $it" } ?: ".") + " Попробуй ещё раз.",
     )
 
+    fun badRequest(detail: String) = AiException(
+        AiException.Kind.BAD_REQUEST,
+        detail,
+    )
+
     /**
      * HTTP-ошибка API. [apiType] и [apiMessage] — из тела ответа
      * (`error.type` у Anthropic и OpenAI, `error.status` у Google).
@@ -94,6 +99,13 @@ object AiErrors {
             code == 413 || type == "request_too_large" -> AiException(
                 AiException.Kind.BAD_REQUEST,
                 "Запрос слишком большой: попробуй выделить область поменьше или начни новую задачу.",
+                code,
+            )
+            code == 429 && (type == "quota_exceeded" || lower.contains("quota_exceeded")) -> AiException(
+                AiException.Kind.BUDGET,
+                msg.ifBlank {
+                    "Дневной лимит бесплатных проверок ИИ исчерпан. Завтра лимит обновится, а тренировки и карта знаний работают без ограничений."
+                },
                 code,
             )
             code == 429 || type == "rate_limit_error" || type == "resource_exhausted" -> AiException(

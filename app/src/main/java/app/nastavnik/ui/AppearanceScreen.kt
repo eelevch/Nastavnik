@@ -67,33 +67,8 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Вход в «Оформление» из настроек: мини-палитра текущей темы и стрелка. */
-@Composable
-fun AppearanceEntry(onOpen: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .glass()
-            .clickable(onClick = onOpen)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
-            listOf(Brand.BlobCool, Brand.BlobWarm, Brand.Accent).forEach {
-                Box(Modifier.size(30.dp).clip(CircleShape).background(it).border(2.dp, Brand.Glass, CircleShape))
-            }
-        }
-        Column(Modifier.weight(1f)) {
-            Text("Оформление", style = MaterialTheme.typography.titleMedium)
-            Text("${Brand.current.name} · темы, акцент, фон, размер текста", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = Brand.InkSoft, modifier = Modifier.size(18.dp))
-    }
-}
-
 /**
- * Оформление: светлая и тёмная тема из галереи, режим, свой акцент, фон и размер текста.
+ * Оформление: стиль интерфейса, светлая и тёмная тема из галереи, режим, свой акцент, фон и размер текста.
  * Всё применяется сразу и плавно; лист тетради всегда белый.
  */
 @Composable
@@ -116,9 +91,26 @@ fun AppearanceScreen(onBack: () -> Unit, initialMascotDemoMode: String? = null) 
         pickBackdrop.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
     val mode = runCatching { ThemeMode.valueOf(s.themeMode) }.getOrDefault(ThemeMode.LIGHT)
+    val designStyle = UiDesignStyle.byId(s.uiDesignStyle)
 
     ScreenScaffold(title = "Оформление", onBack = onBack) {
         SheetPreview()
+
+        SectionCard("Дизайн интерфейса") {
+            Segmented(UiDesignStyle.entries.map { it to it.label }, designStyle) {
+                repo.setUiDesignStyle(it.id)
+                refresh()
+            }
+            Text(
+                if (designStyle == UiDesignStyle.EXPERIMENTAL) {
+                    "Экспериментальный «Spatial Atelier» — архитектура с направленными световыми кромками, чертёжной сеткой, аврора-глубиной, плавающим доком и выверенной типографикой."
+                } else {
+                    "Стандартный — привычный мягкий интерфейс с улучшенной плавностью всех переходов."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         MascotStyleCard(
             s = s,
@@ -210,64 +202,34 @@ fun TabBarSettingsCard(
     repo: SettingsRepo,
     onChanged: () -> Unit = {},
 ) {
-    SectionCard("Панель вкладок (вылазка с края)") {
+    SectionCard("Панель вкладок") {
         val current = if (tablet) TabBarPosition.forTablet(s.tabletTabBar) else TabBarPosition.forPhone(s.phoneTabBar)
-        if (tablet) {
-            FieldLabel(
-                "Стиль и сторона на планшете",
-                "Капсула снизу или вылазка по краям на любой высоте: зажми и проведи или дважды нажми на край (убирается так же двумя нажатиями).",
+        val applyPosition: (TabBarPosition) -> Unit = { pos ->
+            if (tablet) repo.setTabletTabBar(pos) else repo.setPhoneTabBar(pos)
+            onChanged()
+        }
+        FieldLabel(
+            if (tablet) "Стиль и расположение на планшете" else "Стиль и расположение на телефоне",
+            "Обычная панель снизу, плавающая капсула или боковая вылазка с края экрана (зажми край или нажми дважды).",
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Segmented(
+                listOf(
+                    TabBarPosition.BOTTOM to "Обычная снизу",
+                    TabBarPosition.BOTTOM_CAPSULE to "Капсула снизу",
+                ),
+                current,
+                onSelect = applyPosition,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Segmented(
-                    listOf(
-                        TabBarPosition.BOTTOM_CAPSULE to "Капсула снизу",
-                        TabBarPosition.BOTTOM to "Обычная",
-                    ),
-                    current,
-                ) {
-                    repo.setTabletTabBar(it)
-                    onChanged()
-                }
-                Segmented(
-                    listOf(
-                        TabBarPosition.LEFT to "Слева",
-                        TabBarPosition.RIGHT to "Справа",
-                        TabBarPosition.BOTH to "С двух сторон",
-                    ),
-                    current,
-                ) {
-                    repo.setTabletTabBar(it)
-                    onChanged()
-                }
-            }
-        } else {
-            FieldLabel(
-                "Стиль и сторона на телефоне",
-                "Зажми край на любой высоте (отпускание скроет) или дважды нажми на край, чтобы закрепить вылазку (убирается тоже двумя нажатиями).",
+            Segmented(
+                listOf(
+                    TabBarPosition.LEFT to "Слева",
+                    TabBarPosition.RIGHT to "Справа",
+                    TabBarPosition.BOTH to "С двух сторон",
+                ),
+                current,
+                onSelect = applyPosition,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Segmented(
-                    listOf(
-                        TabBarPosition.BOTTOM to "Обычная",
-                        TabBarPosition.BOTTOM_CAPSULE to "Капсула снизу",
-                    ),
-                    current,
-                ) {
-                    repo.setPhoneTabBar(it)
-                    onChanged()
-                }
-                Segmented(
-                    listOf(
-                        TabBarPosition.LEFT to "Слева",
-                        TabBarPosition.RIGHT to "Справа",
-                        TabBarPosition.BOTH to "С двух сторон",
-                    ),
-                    current,
-                ) {
-                    repo.setPhoneTabBar(it)
-                    onChanged()
-                }
-            }
         }
         if (current.isSide()) {
             FieldLabel(
@@ -282,6 +244,21 @@ fun TabBarSettingsCard(
                 s.sideCapsuleShowLabels,
             ) {
                 repo.setSideCapsuleShowLabels(it)
+                onChanged()
+            }
+        } else {
+            FieldLabel(
+                "Вид нижней панели",
+                "В режиме «Без подписей» названия вкладок скрываются, а значки становятся крупнее и располагаются ниже.",
+            )
+            Segmented(
+                listOf(
+                    true to "С подписями",
+                    false to "Без подписей",
+                ),
+                s.bottomTabShowLabels,
+            ) {
+                repo.setBottomTabShowLabels(it)
                 onChanged()
             }
         }
@@ -302,34 +279,103 @@ private fun SheetPreview() {
     ) {
         val desk = Brand.Desk
         val accent = Brand.Accent
+        val exp = Brand.experimental
+        val isDark = Brand.dark
         Canvas(
             Modifier
                 .fillMaxWidth()
                 .height(170.dp)
-                .clip(RoundedCornerShape(20.dp)),
+                .clip(RoundedCornerShape(if (exp) 16.dp else 20.dp)),
         ) {
             drawRect(desk)
+            if (exp) {
+                val r = (size.maxDimension * 0.65f).coerceAtLeast(1f)
+                drawCircle(
+                    Brush.radialGradient(
+                        0f to accent.copy(alpha = if (isDark) 0.24f else 0.14f),
+                        1f to Color.Transparent,
+                        center = Offset(size.width * 0.85f, size.height * 0.12f),
+                        radius = r,
+                    ),
+                    radius = r,
+                    center = Offset(size.width * 0.85f, size.height * 0.12f),
+                )
+                val pitch = 18.dp.toPx()
+                val dotCol = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF0F172A).copy(alpha = 0.08f)
+                var gy = pitch * 0.5f
+                while (gy < size.height) {
+                    var gx = pitch * 0.5f
+                    while (gx < size.width) {
+                        drawCircle(dotCol, 1.dp.toPx(), Offset(gx, gy))
+                        gx += pitch
+                    }
+                    gy += pitch
+                }
+            }
             val sheet = Size(size.width * 0.62f, size.height * 0.86f)
             val o = Offset((size.width - sheet.width) / 2, size.height * 0.07f)
-            drawRoundRect(Color.Black.copy(alpha = 0.10f), o + Offset(0f, 4f), sheet, CornerRadius(10f))
-            drawRoundRect(Color.White, o, sheet, CornerRadius(10f))
+            drawRoundRect(Color.Black.copy(alpha = if (exp) 0.18f else 0.10f), o + Offset(0f, if (exp) 6f else 4f), sheet, CornerRadius(if (exp) 12f else 10f))
+            drawRoundRect(Color.White, o, sheet, CornerRadius(if (exp) 12f else 10f))
             // Клетка.
             val cell = sheet.width / 18
             var y = o.y + cell
             while (y < o.y + sheet.height) { drawLine(Color(0xFFD9E2EC), Offset(o.x, y), Offset(o.x + sheet.width, y), 1f); y += cell }
             var x = o.x + cell
             while (x < o.x + sheet.width) { drawLine(Color(0xFFD9E2EC), Offset(x, o.y), Offset(x, o.y + sheet.height), 1f); x += cell }
-            // Рукописная строчка и подсветка маркером.
-            drawRoundRect(Color(0x66FFE15A), o + Offset(cell * 1.5f, cell * 2.3f), Size(sheet.width * 0.55f, cell * 1.2f), CornerRadius(6f))
-            squiggle(o + Offset(cell * 1.8f, cell * 3f), sheet.width * 0.5f, Color(0xFF1F4FD1))
-            squiggle(o + Offset(cell * 1.8f, cell * 5f), sheet.width * 0.36f, Color(0xFF16161A))
-            squiggle(o + Offset(cell * 1.8f, cell * 7f), sheet.width * 0.6f, Color(0xFF1F4FD1))
+            // Рукописная строчка и подсветка маркером (+ аудио-чернила в экспериментальном стиле).
+            if (exp) {
+                drawRoundRect(Color(0x66FFE15A), o + Offset(cell * 1.5f, cell * 1.5f), Size(sheet.width * 0.50f, cell * 1.0f), CornerRadius(6f))
+                drawRoundRect(accent.copy(alpha = 0.18f), o + Offset(cell * 1.4f, cell * 4.4f), Size(sheet.width * 0.62f, cell * 1.1f), CornerRadius(8f))
+                squiggle(o + Offset(cell * 1.8f, cell * 2.0f), sheet.width * 0.46f, Color(0xFF1F4FD1))
+                squiggle(o + Offset(cell * 1.8f, cell * 3.5f), sheet.width * 0.34f, Color(0xFF16161A))
+                squiggle(o + Offset(cell * 1.8f, cell * 5.0f), sheet.width * 0.56f, Color(0xFF1F4FD1))
+            } else {
+                drawRoundRect(Color(0x66FFE15A), o + Offset(cell * 1.5f, cell * 2.3f), Size(sheet.width * 0.55f, cell * 1.2f), CornerRadius(6f))
+                squiggle(o + Offset(cell * 1.8f, cell * 3f), sheet.width * 0.5f, Color(0xFF1F4FD1))
+                squiggle(o + Offset(cell * 1.8f, cell * 5f), sheet.width * 0.36f, Color(0xFF16161A))
+                squiggle(o + Offset(cell * 1.8f, cell * 7f), sheet.width * 0.6f, Color(0xFF1F4FD1))
+            }
             // Панель инструментов в акценте.
-            val bar = Size(sheet.width * 0.5f, 26f)
-            val bo = Offset((size.width - bar.width) / 2, o.y + sheet.height - 40f)
-            drawRoundRect(Color.White.copy(alpha = 0.92f), bo, bar, CornerRadius(13f))
-            drawCircle(accent, 10f, bo + Offset(18f, 13f))
-            for (i in 1..4) drawCircle(Color(0xFF9A99A3), 4f, bo + Offset(18f + i * 30f, 13f))
+            val bar = Size(sheet.width * (if (exp) 0.54f else 0.5f), if (exp) 28f else 26f)
+            val bo = Offset((size.width - bar.width) / 2, o.y + sheet.height - 38f)
+            val barBg = if (exp && isDark) Color(0xEE101521) else Color.White.copy(alpha = 0.94f)
+            val barRadius = CornerRadius(if (exp) 10f else 13f)
+            drawRoundRect(barBg, bo, bar, barRadius)
+            if (exp) {
+                drawRoundRect(
+                    color = if (isDark) Color.White.copy(alpha = 0.22f) else Color(0x220F172A),
+                    topLeft = bo,
+                    size = bar,
+                    cornerRadius = barRadius,
+                    style = Stroke(width = 1.2f),
+                )
+            }
+            if (exp) {
+                val stepX = (bar.width - 40f) / 4f
+                drawCircle(accent, 8.5f, bo + Offset(20f, bar.height / 2f))
+                for (i in 1..4) {
+                    drawCircle(
+                        if (isDark) Color(0xFF8E9BB5) else Color(0xFF7B879E),
+                        4f,
+                        bo + Offset(20f + i * stepX, bar.height / 2f),
+                    )
+                }
+            } else {
+                drawCircle(accent, 10f, bo + Offset(18f, 13f))
+                for (i in 1..4) drawCircle(Color(0xFF9A99A3), 4f, bo + Offset(18f + i * 30f, 13f))
+            }
+            if (exp) {
+                // Мини-пилюля аудио-чернил в правом верхнем углу превью
+                val pillW = 48f
+                val pillH = 18f
+                val po = Offset(o.x + sheet.width - pillW - 10f, o.y + 10f)
+                drawRoundRect(Color(0xE60D1321), po, Size(pillW, pillH), CornerRadius(9f))
+                drawCircle(Color(0xFFE5484D), 3.5f, po + Offset(9f, pillH / 2f))
+                for (i in 0..3) {
+                    val bh = if (i % 2 == 0) 8f else 5f
+                    drawLine(Color.White, po + Offset(18f + i * 5f, pillH / 2f - bh / 2f), po + Offset(18f + i * 5f, pillH / 2f + bh / 2f), 2f, StrokeCap.Round)
+                }
+            }
         }
         Text(
             "Лист тетради всегда белый, как бумага, — в любой теме. Меняется всё вокруг.",
@@ -346,7 +392,7 @@ private fun DrawScope.squiggle(start: Offset, width: Float, color: Color) {
         var up = true
         while (x < start.x + width) {
             val nx = x + 14f
-            quadraticBezierTo(x + 7f, start.y + if (up) -9f else 9f, nx, start.y)
+            quadraticTo(x + 7f, start.y + if (up) -9f else 9f, nx, start.y)
             x = nx
             up = !up
         }
@@ -392,8 +438,10 @@ private fun ThemeCard(p: Palette, selected: Boolean, onClick: () -> Unit) {
         ) {
             Canvas(Modifier.fillMaxWidth().height(110.dp)) {
                 drawRect(p.paper)
-                fun blob(c: Color, x: Float, y: Float, r: Float) =
-                    drawCircle(Brush.radialGradient(listOf(c, c.copy(alpha = 0f)), Offset(x, y), r), r, Offset(x, y))
+                fun blob(c: Color, x: Float, y: Float, r: Float) {
+                    val safeR = r.coerceAtLeast(1f)
+                    drawCircle(Brush.radialGradient(listOf(c, c.copy(alpha = 0f)), Offset(x, y), safeR), safeR, Offset(x, y))
+                }
                 blob(p.blobA, size.width * 0.9f, size.height * 0.1f, size.width * 0.6f)
                 blob(p.blobB, size.width * 0.05f, size.height * 0.6f, size.width * 0.5f)
                 blob(p.blobC, size.width * 0.85f, size.height, size.width * 0.5f)
@@ -444,12 +492,13 @@ private fun AccentDot(c: Color, selected: Boolean, onClick: () -> Unit) {
 
 private enum class MascotDemoMode(val label: String) {
     IDLE("Живой"),
-    TRACKING("Следит за пером"),
     READING("Читает лист"),
     THINKING("Думает"),
     WRITING("Пишет"),
     LISTENING("Слушает"),
     SPEAKING("Говорит"),
+    SUCCESS("Успех"),
+    ALERT("Ошибка"),
 }
 
 /** Интерактивная витрина живой сферы наставника, её цвета и стиля зрения на странице. */
@@ -471,10 +520,9 @@ fun MascotStyleCard(
     var stageTimeSec by remember { mutableFloatStateOf(0f) }
     val needClock = demoMode == MascotDemoMode.LISTENING ||
         demoMode == MascotDemoMode.SPEAKING ||
-        demoMode == MascotDemoMode.TRACKING ||
         demoMode == MascotDemoMode.READING
     LaunchedEffect(needClock) {
-        if (!needClock) {
+        if (!needClock || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
             stageTimeSec = 0f
         } else {
             val start = withFrameNanos { it }
@@ -489,13 +537,8 @@ fun MascotStyleCard(
         0f
     }
 
-    val isSpatialDemo = demoMode == MascotDemoMode.TRACKING || demoMode == MascotDemoMode.READING
-    val demoTrackRow = ((stageTimeSec / 1.4f) % 1f)
+    val isSpatialDemo = demoMode == MascotDemoMode.READING
     val demoGazeTarget: Offset? = when (demoMode) {
-        MascotDemoMode.TRACKING -> Offset(
-            x = (0.72f + 0.22f * sin(stageTimeSec * 3.8f)).coerceIn(0.3f, 0.98f),
-            y = ((demoTrackRow - 0.5f) * 1.4f).coerceIn(-0.85f, 0.85f),
-        )
         MascotDemoMode.READING -> Offset(
             x = 0.84f,
             y = (((((stageTimeSec / 0.85f).toInt()) % 3) - 1) * 0.48f),
@@ -520,7 +563,7 @@ fun MascotStyleCard(
         ) {
             Canvas(Modifier.matchParentSize()) {
                 val c = Offset(size.width * (if (isSpatialDemo) 0.28f else 0.5f), size.height * 0.38f)
-                val rad = size.maxDimension * 0.62f
+                val rad = (size.maxDimension * 0.62f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         0.0f to stageGlow.copy(alpha = 0.24f),
@@ -544,17 +587,19 @@ fun MascotStyleCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     MascotIcon(
-                        writing = demoMode == MascotDemoMode.WRITING || demoMode == MascotDemoMode.TRACKING,
+                        writing = demoMode == MascotDemoMode.WRITING,
                         thinking = demoMode == MascotDemoMode.THINKING || demoMode == MascotDemoMode.READING,
                         speaking = demoMode == MascotDemoMode.SPEAKING,
                         listening = demoMode == MascotDemoMode.LISTENING,
+                        happy = demoMode == MascotDemoMode.SUCCESS,
+                        alert = demoMode == MascotDemoMode.ALERT,
                         voiceLevel = simulatedVoice,
                         sizeDp = if (isSpatialDemo) 82.dp else 92.dp,
                         colorOverride = current,
                         gazeTarget = demoGazeTarget,
                     )
                     if (isSpatialDemo) {
-                        // Мини-лист тетради для наглядного предпросмотра слежения за пером и чтения.
+                        // Мини-лист тетради для наглядного предпросмотра чтения страницы.
                         Canvas(
                             Modifier
                                 .width(134.dp)
@@ -576,11 +621,7 @@ fun MascotStyleCard(
                             val rows = listOf(0.26f, 0.50f, 0.74f)
                             rows.forEachIndexed { idx, yf ->
                                 val y = size.height * yf
-                                val endX = if (demoMode == MascotDemoMode.TRACKING && idx == 2) {
-                                    size.width * (0.25f + 0.52f * ((sin(stageTimeSec * 3.8f) + 1f) * 0.5f))
-                                } else {
-                                    size.width * (0.76f - idx * 0.08f)
-                                }
+                                val endX = size.width * (0.76f - idx * 0.08f)
                                 drawLine(
                                     color = Color(0xFF1F4FD1),
                                     start = Offset(14.dp.toPx(), y),
@@ -590,56 +631,36 @@ fun MascotStyleCard(
                                 )
                             }
 
-                            if (demoMode == MascotDemoMode.TRACKING) {
-                                val penY = size.height * (0.24f + 0.52f * demoTrackRow)
-                                val penX = size.width * (0.25f + 0.52f * ((sin(stageTimeSec * 3.8f) + 1f) * 0.5f))
-                                val barH = 34.dp.toPx()
-                                drawRoundRect(
-                                    brush = Brush.verticalGradient(
-                                        0f to Color.Transparent,
-                                        0.5f to sparkColor,
-                                        1f to Color.Transparent,
-                                        startY = penY - barH * 0.5f,
-                                        endY = penY + barH * 0.5f,
-                                    ),
-                                    topLeft = Offset(size.width - 5.dp.toPx(), penY - barH * 0.5f),
-                                    size = Size(3.dp.toPx(), barH),
-                                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-                                )
-                                drawCircle(midColor.copy(alpha = 0.25f), 8.dp.toPx(), Offset(penX, penY))
-                                drawCircle(midColor, 3.dp.toPx(), Offset(penX, penY))
-                            } else {
-                                val sweep = (1f - cos(((stageTimeSec / 1.25f) % 1f) * PI.toFloat())) * 0.5f
-                                val scanY = size.height * (0.08f + 0.84f * sweep)
-                                if (currentVision != MentorVisionStyle.OFF) {
-                                    if (currentVision == MentorVisionStyle.AURORA_SCAN) {
-                                        val bh = 32.dp.toPx()
-                                        drawRect(
-                                            brush = Brush.verticalGradient(
-                                                0f to Color.Transparent,
-                                                1f to sparkColor.copy(alpha = 0.36f),
-                                                startY = scanY - bh,
-                                                endY = scanY,
-                                            ),
-                                            topLeft = Offset(0f, scanY - bh),
-                                            size = Size(size.width, bh),
+                            val sweep = (1f - cos(((stageTimeSec / 1.25f) % 1f) * PI.toFloat())) * 0.5f
+                            val scanY = size.height * (0.08f + 0.84f * sweep)
+                            if (currentVision != MentorVisionStyle.OFF) {
+                                if (currentVision == MentorVisionStyle.AURORA_SCAN) {
+                                    val bh = 32.dp.toPx()
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to Color.Transparent,
+                                            1f to sparkColor.copy(alpha = 0.36f),
+                                            startY = scanY - bh,
+                                            endY = scanY,
+                                        ),
+                                        topLeft = Offset(0f, scanY - bh),
+                                        size = Size(size.width, bh),
+                                    )
+                                    drawLine(midColor, Offset(4.dp.toPx(), scanY), Offset(size.width - 4.dp.toPx(), scanY), 2.dp.toPx())
+                                }
+                                if (currentVision != MentorVisionStyle.SUBTLE) {
+                                    val activeIdx = ((stageTimeSec / 0.85f).toInt()) % rows.size
+                                    rows.forEachIndexed { idx, yf ->
+                                        val ry = size.height * yf
+                                        val dist = (1f - abs(ry - scanY) / (size.height * 0.32f)).coerceIn(0.25f, 1f)
+                                        val focus = idx == activeIdx
+                                        drawRoundRect(
+                                            color = midColor.copy(alpha = if (focus) 0.22f else 0.10f * dist),
+                                            topLeft = Offset(10.dp.toPx(), ry - 7.dp.toPx()),
+                                            size = Size(size.width - 20.dp.toPx(), 14.dp.toPx()),
+                                            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                                            style = Stroke(width = (if (focus) 1.6.dp else 1.dp).toPx()),
                                         )
-                                        drawLine(midColor, Offset(4.dp.toPx(), scanY), Offset(size.width - 4.dp.toPx(), scanY), 2.dp.toPx())
-                                    }
-                                    if (currentVision != MentorVisionStyle.SUBTLE) {
-                                        val activeIdx = ((stageTimeSec / 0.85f).toInt()) % rows.size
-                                        rows.forEachIndexed { idx, yf ->
-                                            val ry = size.height * yf
-                                            val dist = (1f - abs(ry - scanY) / (size.height * 0.32f)).coerceIn(0.25f, 1f)
-                                            val focus = idx == activeIdx
-                                            drawRoundRect(
-                                                color = midColor.copy(alpha = if (focus) 0.22f else 0.10f * dist),
-                                                topLeft = Offset(10.dp.toPx(), ry - 7.dp.toPx()),
-                                                size = Size(size.width - 20.dp.toPx(), 14.dp.toPx()),
-                                                cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
-                                                style = Stroke(width = (if (focus) 1.6.dp else 1.dp).toPx()),
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -677,27 +698,39 @@ fun MascotStyleCard(
         }
 
         FieldLabel(
-            "Цвет сферы наставника",
-            "Применяется в тетради, на главном экране и на плавающей кнопке.",
+            "Свой спрайт и эмоции наставника",
+            "Можно оставить 3D-сферу или загрузить свои картинки для каждой эмоции (поддерживаются PNG с прозрачностью).",
+        )
+        CustomMascotEditorContent(
+            repo = repo,
+            onChanged = onChanged,
+            showPreviewStage = false,
         )
 
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            MascotColor.entries.forEach { preset ->
-                MascotColorSwatch(
-                    preset = preset,
-                    selected = preset == current,
-                    themeAccentArgb = Brand.Accent.toArgb(),
-                    onClick = {
-                        repo.setMascotColor(preset)
-                        onChanged()
-                    },
-                )
+        if (!s.customMascotEnabled) {
+            FieldLabel(
+                "Цвет сферы наставника",
+                "Применяется в тетради и на главном экране.",
+            )
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MascotColor.entries.forEach { preset ->
+                    MascotColorSwatch(
+                        preset = preset,
+                        selected = preset == current,
+                        themeAccentArgb = Brand.Accent.toArgb(),
+                        onClick = {
+                            repo.setMascotColor(preset)
+                            onChanged()
+                        },
+                    )
+                }
             }
         }
 
@@ -766,7 +799,7 @@ private fun MascotColorSwatch(
                         0.88f to Color(stops.rimArgb),
                         1.0f to Color(stops.rimArgb),
                         center = Offset(c.x - r * 0.10f, c.y - r * 0.10f),
-                        radius = r * 1.24f,
+                        radius = (r * 1.24f).coerceAtLeast(1f),
                     ),
                     radius = r,
                     center = c,

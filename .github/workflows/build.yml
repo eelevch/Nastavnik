@@ -2,67 +2,77 @@ name: Сборка и публикация APK
 
 on:
   push:
+    branches:
+      - main
+    tags:
+      - "v*"
   pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  test:
+  audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - name: Аудит отсутствия секретных ключей в репозитории
+      - name: Аудит отсутствия секретов и неавторизованных keystore
         run: |
-          UNAUTHORIZED=$(find . -name "*.keystore" -o -name "*.jks" | grep -v "^\./app/debug.keystore$" || true)
+          UNAUTHORIZED=$(find . -not -path './.git/*' \( -name "*.keystore" -o -name "*.jks" \) | grep -v "^\./app/debug\.keystore$" || true)
           if [ -n "$UNAUTHORIZED" ]; then
             echo "::error::Обнаружены непредусмотренные файлы keystore/jks в репозитории: $UNAUTHORIZED"
             exit 1
           fi
+          if grep -rnE "[0-9]{8,11}:AA[A-Za-z0-9_-]{30,}" app/ core/ gateway/ tools/ 2>/dev/null; then
+            echo "::error::Обнаружен возможный токен Telegram-бота в исходном коде!"
+            exit 1
+          fi
+
+  test:
+    needs: [audit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
 
       - name: JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
-      - name: Юнит-тесты
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :core:test
+      - name: Юнит-тесты и сборка gateway
+        run: ./gradlew --no-daemon :app:testSiriusDebugUnitTest :app:testMassDebugUnitTest :core:test :gateway:test :gateway:installDist
 
       - name: Отчёты тестов
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: test-reports
           path: |
             app/build/reports/tests/
+            core/build/reports/tests/
+            gateway/build/reports/tests/
           if-no-files-found: ignore
 
   build:
+    needs: [audit]
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    env:
-      BUILD_NUMBER: ${{ github.ref_name == 'codex/nastavnik-151' && '151' || github.run_number }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Аудит отсутствия секретных ключей в репозитории
-        run: |
-          UNAUTHORIZED=$(find . -name "*.keystore" -o -name "*.jks" | grep -v "^\./app/debug.keystore$" || true)
-          if [ -n "$UNAUTHORIZED" ]; then
-            echo "::error::Обнаружены непредусмотренные файлы keystore/jks в репозитории: $UNAUTHORIZED"
-            exit 1
-          fi
+      - uses: actions/checkout@v6
 
       - name: JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -73,10 +83,10 @@ jobs:
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" || true
 
       - name: Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       - name: Сборка релизных APK
-        run: GITHUB_RUN_NUMBER="$BUILD_NUMBER" ./gradlew --no-daemon assembleRelease
+        run: GITHUB_RUN_NUMBER="${{ github.run_number }}" ./gradlew --no-daemon assembleRelease
 
       - name: Подготовка тестовых APK (подпись debug-ключом)
         run: |
@@ -86,49 +96,52 @@ jobs:
             "$BT/apksigner" sign $KEY --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "$2" "$1"
             echo "== $2"; "$BT/apksigner" verify -v --min-sdk-version 21 "$2" | grep -E "Verified using v[123] "
           }
-          sign app/build/outputs/apk/release/app-release.apk nastavnik-debug.apk
-          sha256sum nastavnik-debug.apk > sha256sums-debug.txt
+          sign app/build/outputs/apk/sirius/release/app-sirius-release.apk nastavnik-sirius-debug.apk
+          sign app/build/outputs/apk/mass/release/app-mass-release.apk nastavnik-mass-debug.apk
+          sha256sum nastavnik-sirius-debug.apk nastavnik-mass-debug.apk > sha256sums-debug.txt
           cat sha256sums-debug.txt
 
       - name: Артефакты для тестирования
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: test-apks
           path: |
-            nastavnik-debug.apk
+            nastavnik-sirius-debug.apk
+            nastavnik-mass-debug.apk
             sha256sums-debug.txt
           if-no-files-found: error
 
       - name: Неподписанные APK для публикации
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: unsigned-apks
           path: |
-            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/sirius/release/app-sirius-release.apk
+            app/build/outputs/apk/mass/release/app-mass-release.apk
           if-no-files-found: error
 
   smoke:
+    needs: [audit]
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    env:
+      SHARD_INDEX: ${{ matrix.shard }}
+      SHARD_COUNT: ${{ strategy.job-total }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Аудит отсутствия секретных ключей в репозитории
-        run: |
-          UNAUTHORIZED=$(find . -name "*.keystore" -o -name "*.jks" | grep -v "^\./app/debug.keystore$" || true)
-          if [ -n "$UNAUTHORIZED" ]; then
-            echo "::error::Обнаружены непредусмотренные файлы keystore/jks в репозитории: $UNAUTHORIZED"
-            exit 1
-          fi
+      - uses: actions/checkout@v6
 
       - name: JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       - name: KVM
         run: |
@@ -150,9 +163,9 @@ jobs:
 
       - name: Отчёт
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
-          name: smoke-reports
+          name: smoke-reports-${{ matrix.shard }}
           path: app/build/reports/androidTests/
           if-no-files-found: ignore
 
@@ -163,16 +176,16 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Скачивание APK из job build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           name: unsigned-apks
 
@@ -194,7 +207,6 @@ jobs:
             exit 1
           fi
 
-          # Keystore во временной папке runner-а с trap-очисткой
           TMP_DIR=$(mktemp -d)
           trap 'rm -rf "$TMP_DIR"' EXIT
           echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$TMP_DIR/release.keystore"
@@ -227,9 +239,10 @@ jobs:
             echo "Отпечаток сертификата совпадает: $ACTUAL_CERT"
           }
 
-          sign_release app-release.apk nastavnik.apk
+          sign_release sirius/release/app-sirius-release.apk nastavnik.apk
+          sign_release mass/release/app-mass-release.apk nastavnik-mass.apk
 
-          sha256sum nastavnik.apk > sha256sums.txt
+          sha256sum nastavnik.apk nastavnik-mass.apk > sha256sums.txt
           cat sha256sums.txt
 
       - name: Публикация GitHub Release
@@ -239,12 +252,15 @@ jobs:
           TAG="${GITHUB_REF#refs/tags/}"
           if [ "$TAG" = "$GITHUB_REF" ]; then
             VERSION_NAME=$(grep 'versionName = ' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
-            [ -z "$VERSION_NAME" ] && VERSION_NAME="1.2.5"
+            if [ -z "$VERSION_NAME" ]; then
+              echo "::error::Не удалось определить versionName из app/build.gradle.kts"
+              exit 1
+            fi
             TAG="v$VERSION_NAME"
           fi
           SHA_BODY=$(cat sha256sums.txt)
-          RELEASE_NOTES=$(printf "Релиз %s (коммит %s)\n\nХеши SHA-256:\n%s" "$TAG" "${{ github.sha }}" "$SHA_BODY")
-          gh release create "$TAG" nastavnik.apk sha256sums.txt \
+          RELEASE_NOTES=$(printf "Релиз %s (коммит %s)\n\nХеши SHA-256:\n\`\`\`text\n%s\n\`\`\`" "$TAG" "${{ github.sha }}" "$SHA_BODY")
+          gh release create "$TAG" nastavnik.apk nastavnik-mass.apk sha256sums.txt \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --title "Наставник $TAG" \
@@ -256,16 +272,17 @@ jobs:
               --title "Наставник $TAG" \
               --notes "$RELEASE_NOTES" \
               --latest
-            gh release upload "$TAG" nastavnik.apk sha256sums.txt \
+            gh release upload "$TAG" nastavnik.apk nastavnik-mass.apk sha256sums.txt \
               --repo "${{ github.repository }}" \
               --clobber
           }
 
       - name: Загрузка подписанных релизных APK в артефакты
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: published-release-apks
           path: |
             nastavnik.apk
+            nastavnik-mass.apk
             sha256sums.txt
           if-no-files-found: error

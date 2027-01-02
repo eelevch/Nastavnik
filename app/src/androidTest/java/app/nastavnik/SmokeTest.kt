@@ -14,6 +14,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import app.nastavnik.notes.CleanNoteParser
@@ -47,6 +48,12 @@ class SmokeTest {
     private val ctx = instr.targetContext
     private val device = UiDevice.getInstance(instr)
     private val pkg = ctx.packageName
+
+    @org.junit.Before
+    fun setUp() {
+        // Mascot animations keep sending accessibility events. Bound implicit waits per lookup.
+        Configurator.getInstance().waitForIdleTimeout = 500L
+    }
 
     @After
     fun tearDown() {
@@ -115,57 +122,46 @@ class SmokeTest {
         scenario.close()
     }
 
-    /** Снимки всех экранов приложения — по ним проверяется дизайн. */
+    /** Снимки основных экранов приложения — по ним проверяется дизайн. */
     @Test
     fun screensForReview() {
         shell("settings put global hide_error_dialogs 1")
         ctx.app.settings.setOnboardingDone(true)
-        for (screen in listOf(MainActivity.SCREEN_HOME, MainActivity.SCREEN_SETTINGS, MainActivity.SCREEN_HISTORY, MainActivity.SCREEN_ONBOARDING, MainActivity.SCREEN_CLEAN)) {
+        for (screen in listOf(
+            MainActivity.SCREEN_HOME,
+            MainActivity.SCREEN_NOTEBOOKS,
+            MainActivity.SCREEN_SETTINGS,
+            MainActivity.SCREEN_APPEARANCE,
+            MainActivity.SCREEN_SEARCH,
+            MainActivity.SCREEN_ONBOARDING,
+        )) {
             val scenario = ActivityScenario.launch<MainActivity>(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, screen))
-            SystemClock.sleep(2500)
+            SystemClock.sleep(2000)
             dismissSystemAnr()
             screenshot("screen_$screen")
             scenario.close()
         }
     }
 
-    /** Повторение на встроенном примере: вопрос → ответ → «Помню»; затем экран прогресса. */
+    /** Встроенные карточки и экран прогресса (экран повторения выведен из навигации в рефакторинге 2.5). */
     @Test
     fun reviewCardsAndProgress() {
         shell("settings put global hide_error_dialogs 1")
         ctx.app.settings.setOnboardingDone(true)
         runBlocking { ctx.app.study.addSample() }
-        val scenario = ActivityScenario.launch<MainActivity>(
-            Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_REVIEW),
-        )
-        dismissSystemAnr()
-        // Уверенность до ответа: «Знаю», а потом «Не помню» — тема становится опасной.
-        assertNotNull("нет карточки", device.wait(Until.findObject(By.text("Знаю")), 8000))
-        SystemClock.sleep(1500)
-        screenshot("review_question")
-        device.findObject(By.text("Знаю")).click()
-        assertNotNull("нет кнопки «Помню»", device.wait(Until.findObject(By.text("Помню")), 4000))
-        SystemClock.sleep(1500)
-        screenshot("review_answer")
-        device.findObject(By.text("Не помню")).click()
-        assertNotNull("нет пометки об иллюзии знания", device.wait(Until.findObject(By.textStartsWith("Был уверен")), 4000))
-        SystemClock.sleep(1000)
-        screenshot("review_overconfident")
-        val events = runBlocking { ctx.app.db.activity().observeAll().first() }
-        assertTrue("повторение не записалось", events.any { it.kind == Progress.KIND_CARD })
-        assertTrue("калибровка не записалась", events.any { it.kind == Learning.KIND_CALIB && it.errors == 1 })
-        scenario.close()
+        val cardCount = runBlocking { ctx.app.db.cards().observeCount().first() }
+        assertTrue("примерные карточки не добавились", cardCount > 0)
 
         val progress = ActivityScenario.launch<MainActivity>(
             Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_PROGRESS),
         )
         assertNotNull("нет экрана «Прогресс»", device.wait(Until.findObject(By.text("Прогресс")), 6000))
-        SystemClock.sleep(1500)
+        SystemClock.sleep(1200)
         screenshot("screen_progress")
         progress.close()
 
         val home = ActivityScenario.launch<MainActivity>(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_HOME))
-        SystemClock.sleep(2500)
+        SystemClock.sleep(2000)
         screenshot("home_with_cards")
         home.close()
     }
@@ -226,7 +222,7 @@ class SmokeTest {
         val settingsBtn = device.findObject(By.text("Настройки"))
         if (settingsBtn != null) {
             settingsBtn.click()
-            val opened = device.wait(Until.hasObject(By.textContains("Модель наставника")), 4000)
+            val opened = device.wait(Until.hasObject(By.textContains("Нейросеть и ключ API")), 5000)
             Log.i(TAG, "tap outside menu reached app below: $opened")
             assertTrue("касание мимо меню не дошло до приложения под ним", opened)
             assertFalse("меню не закрылось", device.hasObject(By.text("Где ошибка?")))

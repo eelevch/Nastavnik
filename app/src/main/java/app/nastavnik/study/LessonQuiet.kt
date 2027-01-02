@@ -12,6 +12,7 @@ import android.os.Build
 import android.service.notification.Condition
 import android.service.notification.ZenPolicy
 import app.nastavnik.app
+import app.nastavnik.schedule.Lesson
 import app.nastavnik.ui.MainActivity
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -28,7 +29,8 @@ import java.time.ZoneId
 object LessonQuiet {
     const val ACTION = "app.nastavnik.QUIET"
     private const val REQUEST = 7701
-    private val CONDITION: Uri = Uri.parse("condition://app.nastavnik/lesson")
+    private const val CONDITION_URI = "condition://app.nastavnik/lesson"
+    private fun conditionUri(): Uri = Uri.parse(CONDITION_URI)
 
     private fun nm(context: Context) = context.getSystemService(NotificationManager::class.java)
 
@@ -54,7 +56,7 @@ object LessonQuiet {
             .build()
         val activity = ComponentName(context, MainActivity::class.java)
         val rule = if (Build.VERSION.SDK_INT >= 35) {
-            AutomaticZenRule.Builder("Пара", CONDITION)
+            AutomaticZenRule.Builder("Пара", conditionUri())
                 .setType(AutomaticZenRule.TYPE_SCHEDULE_TIME)
                 .setConfigurationActivity(activity)
                 .setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
@@ -63,11 +65,42 @@ object LessonQuiet {
                 .setManualInvocationAllowed(false)
                 .build()
         } else {
-            AutomaticZenRule("Пара", null, activity, CONDITION, policy, NotificationManager.INTERRUPTION_FILTER_PRIORITY, true)
+            AutomaticZenRule("Пара", null, activity, conditionUri(), policy, NotificationManager.INTERRUPTION_FILTER_PRIORITY, true)
         }
         val id = nm.addAutomaticZenRule(rule) ?: return null
         context.app.settings.setQuietRuleId(id)
         return id
+    }
+
+    /**
+     * Вычисляет текущее и ближайшее окно тишины с учётом паузы «Я не на паре»
+     * (только текущая пара до [skipUntilMs] или весь день [skipTodayDate]).
+     */
+    internal fun computeQuietWindow(
+        lessonsByDay: List<Pair<LocalDate, List<Lesson>>>,
+        now: LocalDateTime,
+        skipUntilMs: Long,
+        skipTodayDate: String,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Pair<LocalDateTime?, LocalDateTime?> {
+        var current: LocalDateTime? = null
+        var next: LocalDateTime? = null
+        for ((date, lessons) in lessonsByDay) {
+            if (skipTodayDate.isNotEmpty() && date.toString() == skipTodayDate) continue
+            for (l in lessons) {
+                val s = l.startsAt() ?: continue
+                val e = l.endsAt() ?: s.plusMinutes(90)
+                val endMs = e.atZone(zone).toInstant().toEpochMilli()
+                if (skipUntilMs > 0L && endMs <= skipUntilMs + 1_000L) continue
+                if (!now.isBefore(s) && now.isBefore(e)) {
+                    if (current == null || e.isAfter(current)) current = e
+                } else if (s.isAfter(now) && (next == null || s.isBefore(next))) {
+                    next = s
+                }
+            }
+            if (next != null) break
+        }
+        return current to next
     }
 
     /** Включить или выключить тишину по текущему времени и запланировать следующую смену. */
@@ -83,23 +116,22 @@ object LessonQuiet {
         }
         val id = runCatching { ruleId(context) }.getOrNull() ?: return
         val now = LocalDateTime.now()
-        // Сейчас идёт пара — тихо до её конца; иначе громко до начала следующей.
-        var current: LocalDateTime? = null
-        var next: LocalDateTime? = null
-        for (d in 0L..7L) {
-            for (l in app.schedule.day(LocalDate.now().plusDays(d))) {
-                val s = l.startsAt() ?: continue
-                val e = l.endsAt() ?: s.plusMinutes(90)
-                if (!now.isBefore(s) && now.isBefore(e)) { if (current == null || e.isAfter(current)) current = e }
-                else if (s.isAfter(now) && (next == null || s.isBefore(next))) next = s
-            }
-            if (next != null) break
+        val today = LocalDate.now()
+        val lessonsByDay = (0L..7L).map { d ->
+            val date = today.plusDays(d)
+            date to app.schedule.day(date)
         }
+        val (current, next) = computeQuietWindow(
+            lessonsByDay = lessonsByDay,
+            now = now,
+            skipUntilMs = app.settings.quietSkipUntilMs(),
+            skipTodayDate = app.settings.quietSkipTodayDate(),
+        )
         val quiet = current != null
         runCatching {
             nm.setAutomaticZenRuleState(
                 id,
-                Condition(CONDITION, if (quiet) "Идёт пара" else "Перемена", if (quiet) Condition.STATE_TRUE else Condition.STATE_FALSE),
+                Condition(conditionUri(), if (quiet) "Идёт пара" else "Перемена", if (quiet) Condition.STATE_TRUE else Condition.STATE_FALSE),
             )
         }
         val at = (current ?: next) ?: return
@@ -108,6 +140,42 @@ object LessonQuiet {
             val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am!!.canScheduleExactAlarms()
             if (exact) am!!.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)
             else am!!.setWindow(AlarmManager.RTC_WAKEUP, ms, 60_000L, pi)
+        }
+    }
+
+    /** Пауза «Тихо на парах» только на этой паре — до её конца. */
+    suspend fun skipLesson(context: Context, lessonEndMs: Long, isPreview: Boolean = false) {
+        val app = context.app
+        val until = lessonEndMs.coerceAtLeast(System.currentTimeMillis() + 5 * 60_000L)
+        app.settings.setQuietSkipTodayDate("")
+        app.settings.setQuietSkipUntilMs(until)
+        runCatching { update(context) }
+        if (isPreview) {
+            runCatching { LiveNotifications.preview(context) }
+        } else {
+            runCatching { LiveNotifications.updateLesson(context) }
+        }
+    }
+
+    /** «Вообще сегодня нету»: выключает тишину и живое уведомление до завтра. */
+    suspend fun skipAllToday(context: Context) {
+        val app = context.app
+        val today = LocalDate.now()
+        val tomorrowMs = today.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        app.settings.setQuietSkipTodayDate(today.toString())
+        app.settings.setQuietSkipUntilMs(tomorrowMs)
+        runCatching { update(context) }
+        runCatching { LiveNotifications.cancel(context) }
+    }
+
+    /** Вернуть обычный режим «Тихо на парах». */
+    suspend fun restore(context: Context, isPreview: Boolean = false) {
+        context.app.settings.clearQuietSkip()
+        runCatching { update(context) }
+        if (isPreview) {
+            runCatching { LiveNotifications.preview(context) }
+        } else {
+            runCatching { LiveNotifications.updateLesson(context) }
         }
     }
 

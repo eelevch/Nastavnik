@@ -1,5 +1,6 @@
 package app.nastavnik.grades
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -112,15 +113,24 @@ class MoodleClient(baseUrl: String, client: OkHttpClient? = null) {
         val name = info.str("fullname").orEmpty()
         val courses = (call(token, "core_enrol_get_users_courses", mapOf("userid" to "$userId")) as? JsonArray).orEmpty()
             .mapNotNull { e -> e.jsonObject.let { o -> o["id"]?.jsonPrimitiveOrNull()?.longOrNull?.let { it to (o.str("fullname") ?: o.str("shortname") ?: "Курс $it") } } }
-        val totals = runCatching { call(token, "gradereport_overview_get_course_grades", mapOf("userid" to "$userId")).jsonObject["grades"]?.jsonArray }
-            .getOrNull().orEmpty()
+        val totals = try {
+            call(token, "gradereport_overview_get_course_grades", mapOf("userid" to "$userId")).jsonObject["grades"]?.jsonArray
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }.orEmpty()
             .associate { e -> val o = e.jsonObject; (o["courseid"]?.jsonPrimitiveOrNull()?.longOrNull ?: -1L) to (o.str("grade") to o.str("rawgrade")?.replace(',', '.')?.toDoubleOrNull()) }
         val result = courses.map { (id, title) ->
-            val items = runCatching {
+            val items = try {
                 call(token, "gradereport_user_get_grade_items", mapOf("courseid" to "$id", "userid" to "$userId")).jsonObject["usergrades"]?.jsonArray
                     ?.firstOrNull()?.jsonObject?.get("gradeitems")?.jsonArray.orEmpty()
                     .mapNotNull { parseItem(it.jsonObject) }
-            }.getOrDefault(emptyList())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
             val (total, raw) = totals[id] ?: (items.firstOrNull { it.type == "course" }?.let { it.grade to it.raw } ?: (null to null))
             CourseGrades(id, title, total?.takeIf { it.isNotBlank() && it != "-" }, raw, items.filter { it.type != "course" })
         }

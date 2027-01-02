@@ -240,21 +240,25 @@ class NoteBackground(context: Context) : Drawable() {
         val t = tail.toFloat()
         val w = t * 0.95f
         val tri = Path()
+        val minY = minOf(card.top + radius, (card.top + card.bottom) * 0.5f)
+        val maxY = maxOf(card.bottom - radius, minY)
+        val minX = minOf(card.left + radius, (card.left + card.right) * 0.5f)
+        val maxX = maxOf(card.right - radius, minX)
         when (side) {
             Side.RIGHT -> {
-                val y = tailAt.coerceIn(card.top + radius, card.bottom - radius)
+                val y = tailAt.coerceIn(minY, maxY)
                 tri.moveTo(card.left + 1, y - w); tri.lineTo(card.left - t, y); tri.lineTo(card.left + 1, y + w)
             }
             Side.LEFT -> {
-                val y = tailAt.coerceIn(card.top + radius, card.bottom - radius)
+                val y = tailAt.coerceIn(minY, maxY)
                 tri.moveTo(card.right - 1, y - w); tri.lineTo(card.right + t, y); tri.lineTo(card.right - 1, y + w)
             }
             Side.BELOW -> {
-                val x = tailAt.coerceIn(card.left + radius, card.right - radius)
+                val x = tailAt.coerceIn(minX, maxX)
                 tri.moveTo(x - w, card.top + 1); tri.lineTo(x, card.top - t); tri.lineTo(x + w, card.top + 1)
             }
             Side.ABOVE -> {
-                val x = tailAt.coerceIn(card.left + radius, card.right - radius)
+                val x = tailAt.coerceIn(minX, maxX)
                 tri.moveTo(x - w, card.bottom - 1); tri.lineTo(x, card.bottom + t); tri.lineTo(x + w, card.bottom - 1)
             }
             Side.NONE -> Unit
@@ -322,7 +326,9 @@ class NoteRoot(context: Context) : FrameLayout(context) {
     private val zoneLoc = IntArray(2)
 
     private fun isPen(e: MotionEvent): Boolean {
-        val tool = e.getToolType(e.actionIndex.coerceAtLeast(0))
+        if (e.pointerCount <= 0) return false
+        val idx = e.actionIndex.coerceIn(0, e.pointerCount - 1)
+        val tool = e.getToolType(idx)
         return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
     }
 

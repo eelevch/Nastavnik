@@ -1,7 +1,9 @@
 package app.nastavnik.grades
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -101,8 +103,13 @@ class LksClient(
     class LoginException(message: String) : GradesException(message, badLogin = true)
 
     private fun get(path: String): Pair<String, String> {
-        val r = runCatching { http.newCall(Request.Builder().url(base + path).get().build()).execute() }
-            .getOrElse { throw GradesException("ЛКС не отвечает. Проверь интернет (сайт открывается только из России).") }
+        val r = try {
+            http.newCall(Request.Builder().url(base + path).get().build()).execute()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw GradesException("ЛКС не отвечает. Проверь интернет (сайт открывается только из России).")
+        }
         r.use {
             if (it.code == 418 || it.code == 403) throw GradesException("ЛКС не пускает с этого адреса — нужен российский интернет")
             if (!it.isSuccessful) throw GradesException("ЛКС ответил ошибкой ${it.code}")
@@ -120,6 +127,7 @@ class LksClient(
         var tries = 0
         var result: LksJournal? = null
         while (result == null) {
+            ensureActive()
             val body = buildJsonObject {
                 put("startPeriod", start); put("interval", interval); put("col", 400); put("endPeriod", end); put("numPeriod", 0)
                 put("search", ""); put("lectures", false); put("seminars", false); put("practices", false); put("laboratories", false)
@@ -128,7 +136,14 @@ class LksClient(
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
                 .header("X-CSRF-TOKEN", csrf).header("X-Requested-With", "XMLHttpRequest").header("Accept", "application/json")
                 .header("Referer", "$base/journal").build()
-            val text = runCatching { http.newCall(req).execute() }.getOrElse { throw GradesException("ЛКС не отвечает") }.use { r ->
+            val resp = try {
+                http.newCall(req).execute()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                throw GradesException("ЛКС не отвечает")
+            }
+            val text = resp.use { r ->
                 if (r.code == 401 || r.code == 419) throw LoginException("Сессия ЛКС закончилась")
                 if (!r.isSuccessful) throw GradesException("Журнал ЛКС ответил ошибкой ${r.code}")
                 r.body?.string().orEmpty()
@@ -200,15 +215,18 @@ class LksClient(
         fun toSnapshot(j: LksJournal, student: String = ""): GradesSnapshot = GradesSnapshot(
             student,
             j.lessons.map { l ->
+                val perDateIndex = HashMap<String, Int>()
                 CourseGrades(
                     id = l.title.hashCode().toLong(),
                     name = l.title,
                     total = l.avgMark,
                     totalRaw = l.avgMark?.replace(',', '.')?.toDoubleOrNull(),
-                    items = l.entries.flatMapIndexed { i, e ->
+                    items = l.entries.flatMap { e ->
+                        val dateIdx = perDateIndex[e.date] ?: 0
+                        perDateIndex[e.date] = dateIdx + 1
                         e.marks.mapIndexed { k, m ->
                             GradeItem(
-                                id = (e.date + "#" + i + "#" + k).hashCode().toLong(),
+                                id = "${e.date}#$dateIdx#$k".hashCode().toLong(),
                                 name = e.date,
                                 grade = m.value + (m.second?.let { "/$it" } ?: ""),
                                 raw = m.value.replace(',', '.').toDoubleOrNull(),

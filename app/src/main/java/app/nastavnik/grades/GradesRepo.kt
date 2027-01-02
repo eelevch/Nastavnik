@@ -10,6 +10,7 @@ import app.nastavnik.R
 import app.nastavnik.data.SettingsRepo
 import app.nastavnik.ui.MainActivity
 import app.nastavnik.ui.Permissions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
 import java.io.File
 
 /**
@@ -24,7 +26,11 @@ import java.io.File
  * Пароль и токен — в зашифрованных настройках. Вход в ЛКС — только на одном устройстве (телефоне): журнал оттуда
  * уходит через облако на остальные (планшет) — там он показывается без входа ([synced]).
  */
-class GradesRepo(private val context: Context, private val settings: SettingsRepo) {
+class GradesRepo(
+    private val context: Context,
+    private val settings: SettingsRepo,
+    private val httpClient: OkHttpClient? = null,
+) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val file get() = File(context.filesDir, "grades/snapshot.json")
     private val lock = Mutex()
@@ -45,19 +51,28 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
     /** Журнал для облака — только с устройства, где вход (иначе это копия чужого). */
     fun journalForSync(): String? = if (settings.lksConfigured) runCatching { journalFile.readText() }.getOrNull() else null
 
+    private fun writeAtomically(target: File, content: String) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.path + ".tmp")
+        tmp.writeText(content)
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            tmp.renameTo(target)
+        }
+    }
+
     /** Журнал с другого устройства: сохранить и показать (уведомление о новых оценках — там, где вход). */
-    suspend fun applySynced(raw: String) = withContext(Dispatchers.IO) {
-        if (settings.lksConfigured) return@withContext
-        val j = runCatching { json.decodeFromString(LksJournal.serializer(), raw) }.getOrNull() ?: return@withContext
-        journalFile.parentFile?.mkdirs()
-        val tmp = File(journalFile.path + ".tmp")
-        tmp.writeText(raw)
-        tmp.renameTo(journalFile)
-        syncedFile.writeText("1")
-        _journal.value = j
-        val snap = LksClient.toSnapshot(j)
-        file.writeText(json.encodeToString(GradesSnapshot.serializer(), snap))
-        _snapshot.value = snap
+    suspend fun applySynced(raw: String) = lock.withLock {
+        withContext(Dispatchers.IO) {
+            if (settings.lksConfigured) return@withContext
+            val j = runCatching { json.decodeFromString(LksJournal.serializer(), raw) }.getOrNull() ?: return@withContext
+            writeAtomically(journalFile, raw)
+            writeAtomically(syncedFile, "1")
+            _journal.value = j
+            val snap = LksClient.toSnapshot(j)
+            writeAtomically(file, json.encodeToString(GradesSnapshot.serializer(), snap))
+            _snapshot.value = snap
+        }
     }
 
     /** На устройстве со входом ЛКС отключили — убрать копию. */
@@ -74,7 +89,7 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
 
     private fun lksClient(): Pair<LksClient, SessionCookies> {
         val jar = SessionCookies.parse(settings.lksCookies(), okhttp3.HttpUrl.Builder().scheme("https").host("lks.siriusuniversity.ru").build())
-        return LksClient(cookies = jar) to jar
+        return LksClient(cookies = jar, client = httpClient) to jar
     }
 
     /** Нужно войти в ЛКС заново (сессия закончилась) — экран покажет кнопку «Войти». */
@@ -92,8 +107,11 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
         jar.saveFromResponse(url, cookieHeader.split(';').mapNotNull { part ->
             val kv = part.trim().split('=', limit = 2)
             if (kv.size != 2 || kv[0].isBlank()) null
-            else okhttp3.Cookie.Builder().name(kv[0].trim()).value(kv[1].trim()).domain("lks.siriusuniversity.ru").path("/").secure().expiresAt(far).build()
+            else runCatching {
+                okhttp3.Cookie.Builder().name(kv[0].trim()).value(kv[1].trim()).domain("lks.siriusuniversity.ru").path("/").secure().expiresAt(far).build()
+            }.getOrNull()
         })
+        syncedFile.delete()
         settings.setLksCookies(jar.serialize())
         _needLogin.value = false
         refreshLks(force = true)
@@ -103,13 +121,10 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
         val j = client.journal()
         settings.setLksCookies(jar.serialize())
         withContext(Dispatchers.IO) {
-            journalFile.parentFile?.mkdirs()
-            val tmp = File(journalFile.path + ".tmp")
-            tmp.writeText(json.encodeToString(LksJournal.serializer(), j))
-            tmp.renameTo(journalFile)
+            writeAtomically(journalFile, json.encodeToString(LksJournal.serializer(), j))
         }
         _journal.value = j
-        saveLks(LksClient.toSnapshot(j))
+        saveLksLocked(LksClient.toSnapshot(j))
         // Свежий журнал — сразу в облако: планшет и родитель увидят оценки, не дожидаясь следующего открытия.
         (context.applicationContext as? NastavnikApp)?.sync?.soon()
     }
@@ -119,16 +134,18 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
     }
 
     /** Обновить журнал ЛКС (не чаще раза в 10 минут без [force]). */
-    suspend fun refreshLks(force: Boolean = false) {
-        if (!settings.lksConfigured) return
+    suspend fun refreshLks(force: Boolean = false) = lock.withLock {
+        if (!settings.lksConfigured) return@withLock
         loadJournal()
-        if (!force && System.currentTimeMillis() - (_journal.value?.loadedAt ?: 0) < 10 * 60_000L) return
+        if (!force && System.currentTimeMillis() - (_journal.value?.loadedAt ?: 0) < 10 * 60_000L) return@withLock
         _loading.value = true
         try {
             val (client, jar) = lksClient()
             refreshLksNow(client, jar)
             _error.value = null
             _needLogin.value = false
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: LksClient.LoginException) {
             // Сессия закончилась: войти заново может только человек (капча).
             _needLogin.value = true
@@ -145,13 +162,14 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
 
     /** Снимок со страницы ЛКС (разобран из таблиц). */
     suspend fun saveLks(snap: GradesSnapshot) = lock.withLock {
+        saveLksLocked(snap)
+    }
+
+    private suspend fun saveLksLocked(snap: GradesSnapshot) {
         load()
         val old = _snapshot.value
         withContext(Dispatchers.IO) {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.path + ".tmp")
-            tmp.writeText(json.encodeToString(GradesSnapshot.serializer(), snap))
-            tmp.renameTo(file)
+            writeAtomically(file, json.encodeToString(GradesSnapshot.serializer(), snap))
         }
         _snapshot.value = snap
         _error.value = null
@@ -171,10 +189,13 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
 
     fun disconnectLks() {
         settings.clearLks()
+        syncedFile.delete()
         file.delete()
         journalFile.delete()
         _snapshot.value = null
         _journal.value = null
+        _needLogin.value = false
+        _error.value = null
     }
 
     suspend fun load() = withContext(Dispatchers.IO) {
@@ -183,7 +204,7 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
 
     /** Вход: проверяем пароль на сайте и запоминаем токен. */
     suspend fun connect(url: String, login: String, password: String) {
-        val token = MoodleClient(url).login(login, password)
+        val token = MoodleClient(url, client = httpClient).login(login, password)
         settings.setGrades(url, login, password, token)
         _error.value = null
         refresh(force = true)
@@ -204,7 +225,7 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
         if (!force && System.currentTimeMillis() - last < 60 * 60 * 1000L) return@withLock
         _loading.value = true
         try {
-            val client = MoodleClient(settings.gradesUrl())
+            val client = MoodleClient(settings.gradesUrl(), client = httpClient)
             val snap = try {
                 client.snapshot(settings.gradesToken())
             } catch (e: GradesException) {
@@ -216,14 +237,13 @@ class GradesRepo(private val context: Context, private val settings: SettingsRep
             }
             val old = _snapshot.value
             withContext(Dispatchers.IO) {
-                file.parentFile?.mkdirs()
-                val tmp = File(file.path + ".tmp")
-                tmp.writeText(json.encodeToString(GradesSnapshot.serializer(), snap))
-                tmp.renameTo(file)
+                writeAtomically(file, json.encodeToString(GradesSnapshot.serializer(), snap))
             }
             _snapshot.value = snap
             _error.value = null
             notifyNew(MoodleClient.changes(old, snap))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             _error.value = e.message ?: "Не удалось обновить успеваемость"
         } finally {

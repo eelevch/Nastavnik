@@ -1,5 +1,7 @@
 # Наставник — учебный помощник для планшета со стилусом
 
+[![Сборка и публикация APK](https://github.com/eelevch/Nastavnik/actions/workflows/build.yml/badge.svg)](https://github.com/eelevch/Nastavnik/actions/workflows/build.yml)
+
 Android-приложение для планшета. Писать можно **где угодно**: в своём приложении для записей (Touchnotes,
 Samsung Notes, OneNote, Squid, Nebo, Xodo, Flexcil, GoodNotes… — выбирается в настройках) или прямо
 **в тетради «Наставника»** — с нажимом пера, маркером, ластиком, клеткой или линейкой, поверх фото и PDF.
@@ -31,17 +33,26 @@ Markdown, LaTeX и Word.
 
 ---
 
+## Две редакции
+
+- **Наставник · Сириус** (`sirius`, `app.nastavnik`) сохраняет расписание, ЛКС и карточки; APK релиза — `nastavnik.apk`, чтобы существующее обновление продолжало работать.
+- **Наставник** (`mass`, `app.nastavnik.mass`) — тетради, наставник, поиск, история и чистовики без разделов Сириуса и карточек. На телефоне доступны редактирование и импорт.
+
+Редакции устанавливаются рядом и хранят данные раздельно. Данные и настройки между ними автоматически не переносятся. Резервную копию следует сохранить до переноса и проверить совместимость восстановления. Каждая редакция выбирает свой APK при проверке обновлений.
+
+Облачная синхронизация пока доступна только в редакции Сириуса; в массовой версии доступна резервная копия. Подробные инструкции ниже описывают редакцию Сириуса, поэтому разделы о расписании, ЛКС и карточках к массовой версии не относятся.
+
+Для локальной сборки: `./gradlew assembleSiriusDebug assembleMassDebug`; результаты лежат в `app/build/outputs/apk/sirius/debug/` и `app/build/outputs/apk/mass/debug/`. Подписанные релизные APK публикуются вместе только после успешных проверок и при наличии релизного ключа в GitHub Actions. Debug-ключ предназначен только для тестирования.
+
 ## Установка
 
-### Вариант 1. Готовый APK из GitHub Actions (без Android SDK)
+### Вариант 1. Готовый APK из GitHub Releases / GitHub Actions (без Android SDK)
 
-1. Открой вкладку **Actions** в репозитории → последний успешный запуск «Сборка APK».
-2. Внизу, в **Artifacts**, скачай `nastavnik-debug-apk` (внутри архива `app-debug.apk`).
-3. Перекинь `app-debug.apk` на планшет и открой. Android попросит разрешить установку из этого источника — разреши.
-   Или по кабелю: `adb install -r app-debug.apk`.
+1. Для обычной установки открой раздел **Releases** репозитория и скачай нужную редакцию (`nastavnik.apk` для «Наставник · Сириус» или `nastavnik-mass.apk` для массовой редакции).
+2. Для тестовых сборок открой вкладку **Actions** → последний успешный запуск «Сборка и публикация APK» → **Artifacts** → `test-apks` (`nastavnik-sirius-debug.apk` и `nastavnik-mass-debug.apk`).
+3. Перекинь APK на устройство и открой (или по кабелю: `adb install -r nastavnik-sirius-debug.apk`).
 
-Все сборки подписаны одним и тем же debug-ключом из репозитория (`app/debug.keystore`),
-поэтому новая версия ставится поверх старой, и история не теряется.
+Тестовые сборки подписаны общим debug-ключом (`app/debug.keystore`), а публичные релизы подписываются релизным ключом и проверяются по SHA-256 и сертификату (`ApkTrust`).
 
 ### Вариант 2. Собрать самому на Windows
 
@@ -61,15 +72,17 @@ $env:ANDROID_HOME = "C:\Android"
 & C:\Android\cmdline-tools\latest\bin\sdkmanager.bat "platform-tools" "platforms;android-36" "build-tools;35.0.0"
 
 # 3. Сборка (в папке проекта)
-.\gradlew.bat assembleDebug
-# Готовый файл: app\build\outputs\apk\debug\app-debug.apk
+.\gradlew.bat assembleSiriusDebug assembleMassDebug
+# Готовые файлы:
+#   app\build\outputs\apk\sirius\debug\app-sirius-debug.apk
+#   app\build\outputs\apk\mass\debug\app-mass-debug.apk
 
 # 4. Установка на подключённый планшет (включи «Отладку по USB» в «Для разработчиков»)
 & C:\Android\platform-tools\adb.exe devices
-& C:\Android\platform-tools\adb.exe install -r app\build\outputs\apk\debug\app-debug.apk
+& C:\Android\platform-tools\adb.exe install -r app\build\outputs\apk\sirius\debug\app-sirius-debug.apk
 ```
 
-Юнит-тесты: `.\gradlew.bat testDebugUnitTest`.
+Юнит-тесты: `.\gradlew.bat :app:testSiriusDebugUnitTest :app:testMassDebugUnitTest :core:test :gateway:test`.
 
 ---
 
@@ -89,7 +102,7 @@ $env:ANDROID_HOME = "C:\Android"
 ## Нейросеть и ключ
 
 В *Настройках → Нейросеть* выбери, кто будет думать. Ключ для каждого провайдера хранится отдельно и
-только на планшете, в зашифрованном виде (`EncryptedSharedPreferences`); в логи он не попадает.
+только на устройстве, в аппаратном хранилище `KeyStoreVault` (Android KeyStore AES-256-GCM в TEE/StrongBox); в логи и резервные копии он не попадает.
 
 | Провайдер | Где взять ключ | Модели по умолчанию |
 |---|---|---|
@@ -276,12 +289,9 @@ export ANTHROPIC_MODEL=gpt-5-codex
 
 ## Проверка
 
-- `.\gradlew.bat testDebugUnitTest` — юнит-тесты (SSE, сборка запроса, ошибки API, разбор меток с координатами,
-  выбор места для заметки, распознавание прокрутки, парсер чистовика, `[[ГОТОВО]]`).
-- `.\gradlew.bat connectedDebugAndroidTest` — тесты на подключённом устройстве или эмуляторе: кнопка, стилус,
-  меню, снимок экрана, область, рамка точно на месте по координатам, рамка едет при прокрутке, чистовик → PDF.
-  В GitHub Actions они идут на эмуляторе планшета (задание `smoke`).
-- В отладочной сборке последний отправленный снимок лежит в кэше приложения (`last_shot.jpg`).
+- `./gradlew :app:testSiriusDebugUnitTest :app:testMassDebugUnitTest :core:test :gateway:test` — юнит-тесты всех модулей (SSE, сборка запроса, ошибки API, `NetworkPolicy`, `SyncCrypto`, `BackupArchive`, `ApkTrust`, WebView-политики, шлюз `:gateway`).
+- `./gradlew :app:connectedSiriusDebugAndroidTest` — инструментальные тесты на устройстве или эмуляторе (в GitHub Actions запускаются в 3 шардах в job `smoke`).
+- В *Настройках → Обновления* при наличии необработанного сбоя появляется кнопка копирования технического отчёта (`last_crash.txt`, без конспектов и ключей).
 
 ## Устройство проекта
 
@@ -302,8 +312,8 @@ app/src/main/java/app/nastavnik/
              NoteStorage (MediaStore), NoteApps, NoteExport (md/tex/docx), CheatSheet, Search
   study/     Study (Лейтнер, серии), StudyRepo, Reminders, Practice (вариант, тест, экзамены), Trainer (запросы
              для тренировки), Mentoring (память ошибок, озвучка), Speaker (TTS), StudyWidget (виджет)
-  data/      Room (Conversation, Message, CleanNoteEntity, карточки, активность), SettingsRepo (EncryptedSharedPreferences),
-             AppUsage (расходы), Backup/BackupLayout (резервная копия), Updates/Updater (обновление из GitHub Releases)
+  data/      Room (Conversation, Message, CleanNoteEntity, карточки, активность), KeyStoreVault + SettingsRepo,
+             AppUsage (расходы), Backup/BackupLayout (резервная копия с защитой от zip-бомб), Updates/Updater/ApkTrust
   ui/        MainActivity, Home, Notebooks/Notebook (+NotebookController), Training, Search, Settings (+SettingsExtra),
              History, Review, Progress, предпросмотр чистовика, Onboarding, ProjectionPermissionActivity (Compose)
 app/src/main/assets/

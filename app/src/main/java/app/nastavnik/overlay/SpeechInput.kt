@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -21,15 +23,24 @@ class SpeechInput(private val context: Context, private val callback: Callback) 
         fun onRmsChanged(rmsdB: Float) {}
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     var isListening = false
         private set
 
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else mainHandler.post(block)
+    }
+
     fun toggle() {
-        if (isListening) stop() else start()
+        runOnMain { if (isListening) stop() else start() }
     }
 
     fun start() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(::start)
+            return
+        }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             callback.onError("Нет доступа к микрофону. Разреши его в приложении «Наставник».", true)
             return
@@ -53,18 +64,19 @@ class SpeechInput(private val context: Context, private val callback: Callback) 
             isListening = true
             callback.onListening(true)
         } catch (e: Exception) {
+            isListening = false
             callback.onError("Не удалось включить микрофон: ${e.message}", false)
         }
     }
 
-    fun stop() {
-        recognizer?.stopListening()
+    fun stop() = runOnMain {
+        runCatching { recognizer?.stopListening() }
         isListening = false
         callback.onListening(false)
     }
 
-    fun destroy() {
-        recognizer?.destroy()
+    fun destroy() = runOnMain {
+        runCatching { recognizer?.destroy() }
         recognizer = null
         isListening = false
     }

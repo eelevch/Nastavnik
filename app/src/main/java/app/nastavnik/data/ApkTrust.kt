@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import app.nastavnik.BuildConfig
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
@@ -49,7 +50,10 @@ object ApkTrust {
         apkCertFingerprints: List<String>,
         currentCertFingerprints: List<String>,
         fileDigestSha256: String,
-        expectedDigestSha256: String? = null
+        expectedDigestSha256: String? = null,
+        failClosedOnEmptyCerts: Boolean = true,
+        requireStrictlyGreaterVersion: Boolean = BuildConfig.MASS,
+        requireExpectedDigest: Boolean = false,
     ): TrustResult {
         if (apkPackage == null || apkPackage != expectedPackage) {
             return TrustResult.Rejected("Пакет обновления ($apkPackage) не совпадает с установленным ($expectedPackage)")
@@ -57,11 +61,23 @@ object ApkTrust {
         if (apkVersionCode < currentVersionCode) {
             return TrustResult.Rejected("Попытка отката версии: $apkVersionCode < $currentVersionCode")
         }
-        if (expectedDigestSha256 != null && !fileDigestSha256.equals(expectedDigestSha256, ignoreCase = true)) {
+        if (requireStrictlyGreaterVersion && apkVersionCode == currentVersionCode) {
+            return TrustResult.Rejected("Обновление не новее установленной версии: $apkVersionCode == $currentVersionCode")
+        }
+        if (requireExpectedDigest && expectedDigestSha256.isNullOrBlank()) {
+            return TrustResult.Rejected("Не удалось получить контрольную сумму SHA-256 релиза. Установка отклонена.")
+        }
+        if (!expectedDigestSha256.isNullOrBlank() && !fileDigestSha256.equals(expectedDigestSha256, ignoreCase = true)) {
             return TrustResult.Rejected("Контрольная сумма SHA-256 ($fileDigestSha256) не совпадает с ожидаемой ($expectedDigestSha256)")
         }
+        if (failClosedOnEmptyCerts && (currentCertFingerprints.isEmpty() || apkCertFingerprints.isEmpty())) {
+            return TrustResult.Rejected(
+                "Не удалось проверить ключ подписи обновления. Установка отклонена.",
+                isSignatureMismatch = true,
+            )
+        }
         if (currentCertFingerprints.isNotEmpty() && apkCertFingerprints.isNotEmpty()) {
-            val matches = currentCertFingerprints.any { cur -> apkCertFingerprints.contains(cur) }
+            val matches = apkCertFingerprints.toSet() == currentCertFingerprints.toSet()
             if (!matches) {
                 return TrustResult.Rejected(
                     "Ключ подписи релиза изменился. Сделайте резервную копию настроек и переустановите приложение.",
@@ -76,12 +92,7 @@ object ApkTrust {
         return runCatching {
             val pm = context.packageManager
             val pkg = context.packageName
-            val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
-            }
+            val pi = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
             extractCertFingerprints(pi)
         }.getOrDefault(emptyList())
     }
@@ -89,30 +100,14 @@ object ApkTrust {
     fun getApkCertFingerprints(context: Context, apkFile: File): Pair<PackageInfo?, List<String>> {
         return runCatching {
             val pm = context.packageManager
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                PackageManager.GET_SIGNING_CERTIFICATES
-            } else {
-                @Suppress("DEPRECATION")
-                PackageManager.GET_SIGNATURES
-            }
-            val pi = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            val pi = pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
             pi to (pi?.let { extractCertFingerprints(it) } ?: emptyList())
         }.getOrDefault(null to emptyList())
     }
 
     private fun extractCertFingerprints(pi: PackageInfo): List<String> {
-        val certs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val signingInfo = pi.signingInfo ?: return emptyList()
-            if (signingInfo.hasMultipleSigners()) {
-                signingInfo.apkContentsSigners
-            } else {
-                signingInfo.signingCertificateHistory
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            pi.signatures
-        } ?: return emptyList()
-
+        val signingInfo = pi.signingInfo ?: return emptyList()
+        val certs = signingInfo.apkContentsSigners ?: return emptyList()
         return certs.map { computeCertFingerprint(it.toByteArray()) }
     }
 
@@ -120,13 +115,9 @@ object ApkTrust {
         context: Context,
         apkFile: File,
         expectedPackage: String = context.packageName,
-        currentVersionCode: Long = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
-        } else {
-            @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0).versionCode.toLong()
-        },
-        expectedDigestSha256: String? = null
+        currentVersionCode: Long = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode,
+        expectedDigestSha256: String? = null,
+        requireExpectedDigest: Boolean = false,
     ): TrustResult {
         val fileSha256 = try {
             computeSha256(apkFile)
@@ -141,12 +132,7 @@ object ApkTrust {
             return TrustResult.Rejected("Файл APK повреждён или не является пакетом Android")
         }
 
-        val apkVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            pi.longVersionCode
-        } else {
-            @Suppress("DEPRECATION")
-            pi.versionCode.toLong()
-        }
+        val apkVersionCode = pi.longVersionCode
 
         val currentCerts = getInstalledCertFingerprints(context)
         val result = verifyMetadata(
@@ -157,7 +143,8 @@ object ApkTrust {
             apkCertFingerprints = apkCerts,
             currentCertFingerprints = currentCerts,
             fileDigestSha256 = fileSha256,
-            expectedDigestSha256 = expectedDigestSha256
+            expectedDigestSha256 = expectedDigestSha256,
+            requireExpectedDigest = requireExpectedDigest,
         )
 
         if (result is TrustResult.Rejected) {

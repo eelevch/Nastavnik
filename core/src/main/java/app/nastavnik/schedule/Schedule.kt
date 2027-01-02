@@ -24,11 +24,17 @@ data class Lesson(
     val comment: String? = null,
     val online: String? = null,
 ) {
-    val day: LocalDate get() = LocalDate.parse(date)
+    val dayOrNull: LocalDate? get() = runCatching { LocalDate.parse(date) }.getOrNull()
+    val day: LocalDate get() = dayOrNull ?: LocalDate.MIN
     val startTime: LocalTime? get() = parseTime(start)
     val endTime: LocalTime? get() = parseTime(end)
-    fun startsAt(): LocalDateTime? = startTime?.let { day.atTime(it) }
-    fun endsAt(): LocalDateTime? = endTime?.let { day.atTime(it) }
+    fun startsAt(): LocalDateTime? = dayOrNull?.let { d -> startTime?.let { d.atTime(it) } }
+    fun endsAt(): LocalDateTime? {
+        val d = dayOrNull ?: return null
+        val e = endTime ?: return null
+        val s = startTime
+        return if (s != null && e.isBefore(s)) d.plusDays(1).atTime(e) else d.atTime(e)
+    }
 
     /** «А. Иванов, Б. Петров». */
     val teachersShort: String? get() = teachers.map(::shortName).filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.joinToString()
@@ -58,7 +64,9 @@ data class Week(
     /** Когда неделя загружена с сайта (мс). */
     val loadedAt: Long = 0,
 ) {
-    fun on(date: LocalDate): List<Lesson> = lessons.filter { it.date == date.toString() }.sortedBy { it.start }
+    fun on(date: LocalDate): List<Lesson> =
+        lessons.filter { it.date == date.toString() }
+            .sortedWith(compareBy({ it.startTime ?: LocalTime.MAX }, { it.start }, { it.pair ?: Int.MAX_VALUE }))
 }
 
 object ScheduleText {

@@ -7,11 +7,24 @@
         </trust-anchors>
     </base-config>
 
-    <!-- Разрешение локального трафика для домашних прокси (только loopback и приватные подсети) -->
+    <!-- Сертификат НУЦ Минцифры РФ строго для официальных доменов Сбера / Сбер ID / GigaChat (работает в РФ без VPN) -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">devices.sberbank.ru</domain>
+        <domain includeSubdomains="true">sberbank.ru</domain>
+        <domain includeSubdomains="true">sber.ru</domain>
+        <domain includeSubdomains="true">sberid.ru</domain>
+        <domain includeSubdomains="true">sberdevices.ru</domain>
+        <domain includeSubdomains="true">giga.chat</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/russian_trusted_ca" />
+        </trust-anchors>
+    </domain-config>
+
+    <!-- Разрешение локального трафика для домашних прокси (loopback и mDNS .local; внешние хосты — строго HTTPS) -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">localhost</domain>
         <domain includeSubdomains="true">127.0.0.1</domain>
-        <domain includeSubdomains="true">10.in-addr.arpa</domain>
         <domain includeSubdomains="true">local</domain>
     </domain-config>
 

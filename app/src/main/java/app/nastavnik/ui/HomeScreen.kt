@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -42,10 +42,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -57,8 +60,6 @@ import app.nastavnik.app
 import app.nastavnik.ink.NotebookMeta
 import app.nastavnik.ink.PageDrawer
 import app.nastavnik.ink.Paper
-import app.nastavnik.notes.NoteApps
-import app.nastavnik.overlay.BubbleService
 import app.nastavnik.study.Exam
 import app.nastavnik.schedule.Lesson
 import app.nastavnik.study.ExamPlan
@@ -81,9 +82,7 @@ import java.util.Locale
 @Composable
 fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Unit) {
     val context = LocalContext.current
-    var tick by remember { mutableIntStateOf(0) }
-    val overlay = remember(resumeTick, tick) { Permissions.overlay(context) }
-    val notReady = remember(resumeTick, tick) { context.app.settings.notReadyReason() }
+    val notReady = remember(resumeTick) { context.app.settings.notReadyReason() }
 
     var editing by remember { mutableStateOf(false) }
 
@@ -93,7 +92,7 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
         Modifier
             .fillMaxSize()
             .paperBackdrop()
-            .systemBarsPadding(),
+            .statusBarsPadding(),
     ) {
         BoxWithConstraints(
             Modifier
@@ -106,7 +105,12 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
                 Modifier
                     .widthIn(max = 1120.dp)
                     .fillMaxWidth()
-                    .padding(horizontal = if (wide) 32.dp else 18.dp, vertical = 18.dp),
+                    .padding(
+                        start = if (wide) 32.dp else 18.dp,
+                        end = if (wide) 32.dp else 18.dp,
+                        top = 18.dp,
+                        bottom = 28.dp + LocalBottomBarInset.current,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 val app = context.app
@@ -118,7 +122,6 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
                 HomeHeader(clock, dayStatus(lessons, clock, hasGroup)) {
                     RoundIconButton(R.drawable.ic_pen, "Изменить главную") { editing = !editing }
                     RoundIconButton(R.drawable.ic_search, "Поиск") { go(MainActivity.SCREEN_SEARCH) }
-                    RoundIconButton(R.drawable.ic_tune, "Настройки") { go(MainActivity.SCREEN_SETTINGS) }
                 }
                 InAppUpdateBanner()
 
@@ -133,7 +136,6 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
                     onSchedule = { go(MainActivity.SCREEN_SCHEDULE) },
                     extra = mapOf(
                         "notebooks" to { NotebooksSection(resumeTick, go, openNotebook) },
-                        "mentor" to { MentorStrip(resumeTick, tick, overlay) { tick++ } },
                     ),
                 )
             }
@@ -195,7 +197,8 @@ internal fun NotebooksSection(resumeTick: Int, go: (String) -> Unit, openNoteboo
                 busy = busy,
                 onNew = {
                     scope.launch {
-                        val (m, _) = withContext(Dispatchers.IO) { nbs.store.create(nbs.defaultTitle(), Paper.GRID) }
+                        val inf = context.app.settings.defaultInfiniteCanvas()
+                        val (m, _) = withContext(Dispatchers.IO) { nbs.store.create(nbs.defaultTitle(), Paper.GRID, infinite = inf) }
                         openNotebook(m.id)
                     }
                 },
@@ -212,27 +215,65 @@ private val CARD_W = 176.dp
 /** Карточка «Новая тетрадь» с быстрым импортом фото и PDF. */
 @Composable
 private fun NewNotebookCard(busy: Boolean, onNew: () -> Unit, onPhoto: () -> Unit, onPdf: () -> Unit) {
+    val exp = Brand.experimental
+    val cardShape = RoundedCornerShape(if (exp) 20.dp else 22.dp)
+    val accentTop = lerp(Brand.Accent, Color.White, if (exp) 0.14f else 0f)
+    val accentBottom = lerp(Brand.Accent, Color(0xFF0A1228), if (exp) 0.24f else 0.18f)
     Column(Modifier.width(CARD_W), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f / 1.25f)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Brush.linearGradient(listOf(Brand.Accent, Brand.Accent.copy(alpha = 0.82f))))
+                .clip(cardShape)
+                .background(
+                    if (exp) Brush.linearGradient(listOf(accentTop, Brand.Accent, accentBottom))
+                    else Brush.linearGradient(listOf(Brand.Accent, Brand.Accent.copy(alpha = 0.82f))),
+                )
+                .then(
+                    if (exp) Modifier
+                        .drawBehind {
+                            // Архитектурная чертёжная сетка «Spatial Atelier»
+                            val step = 18.dp.toPx()
+                            val gridCol = Color.White.copy(alpha = 0.12f)
+                            var x = step
+                            while (x < size.width) {
+                                drawLine(gridCol, Offset(x, 0f), Offset(x, size.height), 1f)
+                                x += step
+                            }
+                            var y = step
+                            while (y < size.height) {
+                                drawLine(gridCol, Offset(0f, y), Offset(size.width, y), 1f)
+                                y += step
+                            }
+                        }
+                        .border(
+                            1.dp,
+                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.08f))),
+                            cardShape,
+                        )
+                    else Modifier,
+                )
                 .clickable(onClick = onNew),
             contentAlignment = Alignment.Center,
         ) {
             if (busy) {
                 CircularProgressIndicator(Modifier.size(28.dp), color = Brand.OnInk, trackColor = Brand.OnInk.copy(alpha = 0.15f))
             } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (exp) 8.dp else 10.dp)) {
                     Box(
-                        Modifier.size(52.dp).clip(CircleShape).background(Brand.OnInk.copy(alpha = 0.12f)),
+                        Modifier
+                            .size(52.dp)
+                            .clip(if (exp) RoundedCornerShape(16.dp) else CircleShape)
+                            .background(Brand.OnInk.copy(alpha = if (exp) 0.18f else 0.12f))
+                            .then(if (exp) Modifier.border(0.85.dp, Brand.OnInk.copy(alpha = 0.34f), RoundedCornerShape(16.dp)) else Modifier),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(painterResource(R.drawable.ic_plus), contentDescription = null, tint = Brand.OnInk, modifier = Modifier.size(26.dp))
                     }
-                    Text("Новая тетрадь", style = MaterialTheme.typography.titleSmall, color = Brand.OnInk)
+                    Text(if (exp) "Новый конспект" else "Новая тетрадь", style = MaterialTheme.typography.titleSmall, color = Brand.OnInk)
+                    if (exp) {
+                        Text("Стилус · Аудио", style = MaterialTheme.typography.labelSmall, color = Brand.OnInk.copy(alpha = 0.78f))
+                    }
                 }
             }
         }
@@ -245,10 +286,11 @@ private fun NewNotebookCard(busy: Boolean, onNew: () -> Unit, onPhoto: () -> Uni
 
 @Composable
 private fun MiniAction(icon: Int, label: String, modifier: Modifier, onClick: () -> Unit) {
+    val actionShape = if (Brand.experimental) RoundedCornerShape(12.dp) else CircleShape
     Row(
         modifier
             .height(36.dp)
-            .glass(CircleShape, 3.dp, strong = true)
+            .glass(actionShape, 3.dp, strong = true)
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -285,7 +327,7 @@ private fun RecentNotebook(m: NotebookMeta, onOpen: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(1f / 1.25f)
                 .enter().glass(RoundedCornerShape(22.dp), 8.dp, strong = true)
-                .border(0.8.dp, Brand.Line.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                .then(if (!Brand.experimental) Modifier.border(0.8.dp, Brand.Line.copy(alpha = 0.5f), RoundedCornerShape(22.dp)) else Modifier)
                 .padding(6.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(PageDrawer.PAPER))
@@ -311,6 +353,21 @@ private fun RecentNotebook(m: NotebookMeta, onOpen: () -> Unit) {
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
+            if (m.audioTracks.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xD90D1321))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(painterResource(R.drawable.ic_mic), contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                    Text("${m.audioTracks.size}", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                }
+            }
             val subj = m.subject.trim()
             if (subj.isNotEmpty()) {
                 Text(
@@ -335,69 +392,6 @@ private fun RecentNotebook(m: NotebookMeta, onOpen: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-            )
-        }
-    }
-}
-
-/** Наставник поверх своего приложения для записей: одна строка — состояние и кнопка. */
-@Composable
-internal fun MentorStrip(resumeTick: Int, tick: Int, canStart: Boolean, changed: () -> Unit) {
-    val context = LocalContext.current
-    val running by BubbleService.runningFlow.collectAsStateWithLifecycle()
-    val missing = remember(resumeTick, tick) {
-        listOfNotNull(
-            "уведомления".takeIf { !Permissions.notifications(context) },
-            "микрофон".takeIf { !Permissions.mic(context) },
-        )
-    }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .enter().glass(RoundedCornerShape(26.dp), 10.dp)
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box {
-                MascotBadge(thinking = running, size = 46.dp)
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(13.dp)
-                        .clip(CircleShape)
-                        .background(Brand.Glass)
-                        .padding(2.dp)
-                        .clip(CircleShape)
-                        .background(if (running) Brand.Ok else Color(0xFFA3A2AB)),
-                )
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (running) "Наставник включён" else "Ассистент наставника",
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    if (running) "Кнопка наставника активна — подсказка прямо на записях"
-                    else "Кнопка у края экрана, стилусу не мешает",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                )
-            }
-            if (running) {
-                SoftButton("Выключить", icon = R.drawable.ic_power) { BubbleService.stop(context); changed() }
-            } else {
-                InkButton("Запустить", enabled = canStart, icon = R.drawable.ic_power) { BubbleService.start(context); changed() }
-            }
-        }
-        if (missing.isNotEmpty()) {
-            Text(
-                "Нет доступа: ${missing.joinToString(", ")}",
-                style = MaterialTheme.typography.bodySmall,
-                color = Brand.Error,
             )
         }
     }

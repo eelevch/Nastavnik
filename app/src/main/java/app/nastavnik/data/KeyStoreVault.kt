@@ -6,6 +6,7 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import app.nastavnik.BuildConfig
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -17,11 +18,17 @@ import javax.crypto.spec.GCMParameterSpec
  * Заменяет устаревший EncryptedSharedPreferences: ключи защищены StrongBox (при наличии)
  * или TEE аппаратным модулем безопасности.
  */
-class KeyStoreVault(private val context: Context) {
+class KeyStoreVault(
+    private val context: Context,
+    private val allowPlaintextFallback: Boolean = false,
+) {
     private val prefs: SharedPreferences = context.getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE)
     private val fallbackPrefs: SharedPreferences = context.getSharedPreferences(FALLBACK_PREFS, Context.MODE_PRIVATE)
     private val memoryFallback = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { runCatching { load(null) } }
+    @Volatile var secureStorageOk: Boolean = true
+        private set
+    @Volatile private var availableCached: Boolean? = null
 
     @Synchronized
     private fun getOrCreateKey(): SecretKey? {
@@ -40,19 +47,17 @@ class KeyStoreVault(private val context: Context) {
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)
-                if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                if (strongBox) {
                     b.setIsStrongBoxBacked(true)
                 }
                 return b.build()
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                try {
-                    keyGen.init(buildSpec(strongBox = true))
-                    return keyGen.generateKey()
-                } catch (_: Throwable) {
-                    // StrongBox отсутствует на устройстве — используем стандартный TEE
-                }
+            try {
+                keyGen.init(buildSpec(strongBox = true))
+                return keyGen.generateKey()
+            } catch (_: Throwable) {
+                // StrongBox отсутствует на устройстве — используем стандартный TEE
             }
 
             keyGen.init(buildSpec(strongBox = false))
@@ -60,11 +65,16 @@ class KeyStoreVault(private val context: Context) {
         }.getOrNull()
     }
 
-    fun isAvailable(): Boolean = runCatching {
-        val test = "test_keystore"
-        val enc = encrypt(test) ?: return false
-        decrypt(enc) == test
-    }.getOrDefault(false)
+    fun isAvailable(): Boolean {
+        availableCached?.let { return it }
+        val ok = runCatching {
+            val test = "test_keystore"
+            val enc = encrypt(test) ?: return@runCatching false
+            decrypt(enc) == test
+        }.getOrDefault(false)
+        availableCached = ok
+        return ok
+    }
 
     fun encrypt(plaintext: String): String? {
         return try {
@@ -108,8 +118,22 @@ class KeyStoreVault(private val context: Context) {
             val dec = decrypt(encrypted)
             if (dec != null) return dec
         }
-        val fallback = fallbackPrefs.getString(key, null)
-        if (fallback != null) return fallback
+        // Односторонняя миграция со старого fallback-хранилища в аппаратный KeyStore при чтении.
+        val legacyFallback = fallbackPrefs.getString(key, null)
+        if (legacyFallback != null) {
+            val reEncrypted = encrypt(legacyFallback)
+            if (reEncrypted != null) {
+                prefs.edit().putString(key, reEncrypted).apply()
+                fallbackPrefs.edit().remove(key).apply()
+                secureStorageOk = true
+                return legacyFallback
+            }
+            if (allowPlaintextFallback) return legacyFallback
+            memoryFallback[key] = legacyFallback
+            fallbackPrefs.edit().remove(key).apply()
+            secureStorageOk = false
+            return legacyFallback
+        }
         return memoryFallback[key] ?: defaultValue
     }
 
@@ -123,10 +147,20 @@ class KeyStoreVault(private val context: Context) {
             if (encrypted != null) {
                 prefs.edit().putString(key, encrypted).apply()
                 fallbackPrefs.edit().remove(key).apply()
-            } else {
+                memoryFallback.remove(key)
+                secureStorageOk = true
+            } else if (allowPlaintextFallback) {
+                prefs.edit().remove(key).apply()
                 fallbackPrefs.edit().putString(key, value).apply()
+                memoryFallback[key] = value
+            } else {
+                // Секреты никогда не пишутся в открытый SharedPreferences:
+                // держим только в памяти до перезапуска и показываем предупреждение в настройках.
+                prefs.edit().remove(key).apply()
+                fallbackPrefs.edit().remove(key).apply()
+                memoryFallback[key] = value
+                secureStorageOk = false
             }
-            memoryFallback[key] = value
         }
     }
 

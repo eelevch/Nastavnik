@@ -37,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.nastavnik.app
-import app.nastavnik.overlay.BubbleService
 
 private data class Step(
     val title: String,
@@ -53,55 +52,48 @@ private data class Step(
 fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
     val context = LocalContext.current
     val settings = context.app.settings
+    var name by rememberSaveable { mutableStateOf(settings.learnerName()) }
     var index by rememberSaveable { mutableIntStateOf(0) }
     var permTick by remember { mutableIntStateOf(0) }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permTick++ }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permTick++ }
-    var captureUnderstood by rememberSaveable { mutableStateOf(false) }
 
-    val overlay = remember(resumeTick, permTick) { Permissions.overlay(context) }
     val notif = remember(resumeTick, permTick) { Permissions.notifications(context) }
     val mic = remember(resumeTick, permTick) { Permissions.mic(context) }
     val hasKey = remember(resumeTick, permTick) { settings.notReadyReason() == null }
 
     val steps = listOf(
         Step(
-            "Привет! Я — Наставник",
-            "Пиши прямо в тетради стилусом или пальцем. Подсказываю, как решать, но не решаю за тебя. Дай пару разрешений.",
+            "Давай знакомиться",
+            "Я помогу найти ошибку в решении и подскажу следующий шаг.",
             done = true, actionLabel = null, action = null,
         ),
         Step(
             "Уведомления",
-            "Чтобы Android не выключал наставника в фоне (в шторке будет «Наставник рядом»).",
+            "Чтобы вовремя напоминать о парах и расписании.",
             done = notif, actionLabel = "Разрешить",
-            action = { if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-        ),
-        Step(
-            "Снимок экрана",
-            "Чтобы наставник видел твои записи. Система спросит при запуске сессии; на Android 14+ — каждый раз заново, выбирай «Весь экран».",
-            done = captureUnderstood, actionLabel = "Понятно",
-            action = { captureUnderstood = true },
+            action = { if (Build.VERSION.SDK_INT >= 33) runCatching { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) } },
         ),
         Step(
             "Микрофон",
             "Чтобы задавать вопросы голосом. Можно пропустить.",
             done = mic, actionLabel = "Разрешить",
-            action = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+            action = { runCatching { micLauncher.launch(Manifest.permission.RECORD_AUDIO) } },
             optional = true,
         ),
         Step(
             "Нейросеть и API-ключ",
-            "Выбери, кто будет думать: Claude, Gemini или любой OpenAI-совместимый сервис. Ключ хранится только на планшете, в зашифрованном виде.",
+            "Выбери, кто будет думать: Claude, Gemini или любой OpenAI-совместимый сервис. Ключ хранится только на устройстве, в зашифрованном виде.",
             done = hasKey, actionLabel = null, action = null,
         ),
         Step(
-            "Всё готово",
-            "Открой тетрадь и напиши решение — наставник готов помогать.",
+            if (name.isBlank()) "Всё готово" else "Всё готово, ${name.trim()}!",
+            "Открой тетрадь и запиши решение. Подключить ИИ можно в настройках.",
             done = true, actionLabel = null, action = null,
         ),
     )
     val step = steps[index.coerceIn(0, steps.lastIndex)]
-    val icons = listOf(R.drawable.ic_sparkle, R.drawable.ic_bell, R.drawable.ic_image, R.drawable.ic_mic, R.drawable.ic_tune, R.drawable.ic_power)
+    val icons = listOf(R.drawable.ic_sparkle, R.drawable.ic_bell, R.drawable.ic_mic, R.drawable.ic_tune, R.drawable.ic_power)
 
     // На планшете карточка — по центру экрана и не шире 620 dp.
     val topPad = (LocalConfiguration.current.screenHeightDp * 0.08f).dp
@@ -131,7 +123,9 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
                 .padding(26.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (index == 0 || index == steps.lastIndex) {
+            if (index == 0) {
+                WelcomeBanner()
+            } else if (index == steps.lastIndex) {
                 MascotIcon(
                     writing = index == steps.lastIndex,
                     thinking = index == 0,
@@ -149,6 +143,9 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
             }
             Text(step.title, style = MaterialTheme.typography.headlineMedium)
             Text(step.why, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (index == 0) {
+                NameField(name) { name = it }
+            }
             if (index in 1 until steps.lastIndex && step.done && step.actionLabel != "Понятно") {
                 Box(
                     Modifier
@@ -179,7 +176,16 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
             Spacer(Modifier.weight(1f))
             if (index < steps.lastIndex) {
                 val canSkip = step.done || step.optional || index == 0 || step.title.startsWith("Нейросеть") || step.title == "Уведомления"
-                InkButton(if (step.done || index == 0) "Далее" else "Пропустить", enabled = canSkip) { index++ }
+                val action = when {
+                    index == 0 && name.isNotBlank() -> "Создать профиль"
+                    index == 0 -> "Продолжить без имени"
+                    step.done -> "Далее"
+                    else -> "Пропустить"
+                }
+                InkButton(action, enabled = canSkip) {
+                    if (index == 0) settings.setLearnerName(name)
+                    index++
+                }
             }
         }
         Text(
@@ -191,10 +197,41 @@ fun OnboardingScreen(resumeTick: Int, onDone: () -> Unit, onSkip: () -> Unit) {
                 .clip(CircleShape)
                 .clickable {
                     settings.setOnboardingDone(true)
+                    settings.setLearnerName(name)
                     onSkip()
                 }
                 .padding(horizontal = 16.dp, vertical = 10.dp),
         )
       }
+    }
+}
+
+@Composable
+internal fun WelcomeBanner() {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(
+                androidx.compose.ui.graphics.Color(0xFF0027CF),
+                androidx.compose.ui.graphics.Color(0xFF344FEC),
+            ))).padding(horizontal = 16.dp, vertical = 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(painterResource(R.drawable.ic_launcher_foreground), null,
+            tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(80.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Наставник", style = MaterialTheme.typography.titleLarge, color = androidx.compose.ui.graphics.Color.White)
+            Text("Учимся вместе", style = MaterialTheme.typography.bodyMedium,
+                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f))
+        }
+    }
+}
+
+@Composable
+internal fun NameField(name: String, onChange: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        AppTextField(name, { onChange(it.take(32)) }, "Имя или псевдоним")
+        Text("Имя хранится на устройстве. Можно оставить поле пустым.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

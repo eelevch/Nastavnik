@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
+import app.nastavnik.ui.mass.LocalMassPalette
 
 /**
  * Высокопроизводительный текст с поддержкой математических формул и Markdown.
@@ -38,14 +39,16 @@ fun RichText(
     overflow: TextOverflow = TextOverflow.Clip,
     onTextLayout: (TextLayoutResult) -> Unit = {},
 ) {
-    val dark = Brand.dark
-    val defaultColor = if (dark) ComposeColor(0xFFEDECF1) else ComposeColor(0xFF16161A)
-    val mathColor = if (dark) ComposeColor(0xFF90CAF9) else ComposeColor(0xFF1976D2)
-    val codeBg = if (dark) ComposeColor(0x26FFFFFF) else ComposeColor(0x1216161A)
-    val quoteColor = if (dark) ComposeColor(0xFFB5B8C6) else ComposeColor(0xFF565966)
-    val baseSp = sizePx * 0.95f
+    val mp = LocalMassPalette.current
+    val dark = mp?.dark ?: Brand.dark
+    val defaultColor = mp?.ink ?: if (dark) ComposeColor(0xFFEDECF1) else ComposeColor(0xFF16161A)
+    val mathColor = mp?.accentText ?: if (dark) ComposeColor(0xFF90CAF9) else ComposeColor(0xFF1976D2)
+    val codeBg = mp?.surfaceAlt ?: if (dark) ComposeColor(0x26FFFFFF) else ComposeColor(0x1216161A)
+    val quoteColor = mp?.inkSoft ?: if (dark) ComposeColor(0xFFB5B8C6) else ComposeColor(0xFF565966)
+    val scaleFactor = if (mp != null) (MaterialTheme.typography.bodyMedium.fontSize.value / 14f).coerceIn(0.85f, 1.35f) else 1f
+    val baseSp = sizePx * 0.95f * scaleFactor
 
-    val formatted = remember(text, dark, streaming, sizePx) {
+    val formatted = remember(text, dark, mp != null, streaming, baseSp) {
         formatRichMathText(
             raw = text,
             mathColor = mathColor,

@@ -98,4 +98,18 @@ class NetworkPolicyTest {
             assertTrue(e.message!!.contains("требует обязательного HTTPS-соединения"))
         }
     }
+
+    @Test
+    fun domainsStartingWithFcOrFdAreNotTreatedAsPrivateIpv6() {
+        val policy = NetworkPolicy(
+            allowInsecureLocal = { true },
+            trustedProxyHosts = { setOf("fdroid.org", "fcm.example.com") },
+        )
+        for (url in listOf("http://fdroid.org/api/v1", "http://fcm.example.com/v1")) {
+            val e = assertThrows(IOException::class.java) {
+                policy.intercept(testChain(url))
+            }
+            assertTrue(e.message!!.contains("запрещено для внешних хостов"))
+        }
+    }
 }

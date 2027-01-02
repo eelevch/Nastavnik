@@ -1,6 +1,11 @@
 package app.nastavnik.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,6 +48,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlin.math.abs
@@ -116,7 +122,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -139,7 +144,6 @@ import app.nastavnik.overlay.SpeechInput
 import app.nastavnik.session.AnswerUi
 import app.nastavnik.session.AskKind
 import app.nastavnik.study.ruPlural
-import app.nastavnik.study.TrainResult
 import app.nastavnik.study.PracticeTask
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -159,6 +163,8 @@ fun NotebookScreen(
     onSettings: () -> Unit,
     onOpenNotebook: (Long) -> Unit = {},
     debugDemoTick: Int = 0,
+    pendingAsk: String? = null,
+    onPendingAskConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -168,17 +174,45 @@ fun NotebookScreen(
         if (!ctl.loaded) {
             ctl.load()
             // Первый раз — коротко, как устроен лист.
-            if (!context.app.settings.editorTipsShown()) tips = true
+            if (ctl.loaded && !context.app.settings.editorTipsShown()) tips = true
         } else if (BuildConfig.DEBUG) {
             NotebookVisionDemoStart.take(notebookId)?.let { mode ->
                 ctl.applyDebugVisionDemoWhenReady(mode)
             }
         }
     }
-    DisposableEffect(ctl) { onDispose { ctl.close() } }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(ctl, lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) ctl.flushSave()
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            ctl.close()
+        }
+    }
     val close = {
-        ctl.close()
+        ctl.close(discardUnused = true)
         onBack()
+    }
+    ctl.loadError?.let { problem ->
+        AlertDialog(
+            onDismissRequest = close,
+            title = { Text("Не удалось открыть тетрадь") },
+            text = { Text(problem) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { scope.launch { ctl.load() } }) { Text("Повторить") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = close) { Text("Назад") } },
+        )
+    }
+    if (ctl.saveFailed) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Правки ещё не сохранены") },
+            text = { Text("Проверьте свободное место на устройстве. При выходе можно потерять последние изменения.") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { ctl.flushSave() }) { Text("Повторить") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = close) { Text("Выйти") } },
+        )
     }
     BackHandler(onBack = close)
 
@@ -191,6 +225,9 @@ fun NotebookScreen(
     val wide = screenWidthDp >= 840
     // Окно чата больше не открывается само: с наставником можно общаться прямо на листе.
     var panel by rememberSaveable(notebookId) { mutableStateOf(false) }
+    BackHandler(enabled = ctl.selection != null) { ctl.clearSelection() }
+    BackHandler(enabled = panel) { panel = false }
+    val dock = rememberReferenceDock(notebookId) { if (!wide) panel = false }
     var quickProblem by remember { mutableStateOf<String?>(null) }
     val settingsRepo = context.app.settings
     val appSettings by remember { settingsRepo.flow() }.collectAsStateWithLifecycle(initialValue = settingsRepo.load())
@@ -206,12 +243,25 @@ fun NotebookScreen(
     fun askMentor(text: String, kind: AskKind) {
         val reason = context.app.settings.notReadyReason()
         if (reason != null) {
-            quickProblem = "$reason. Открой настройки → «Нейросеть»."
+            quickProblem = if (app.nastavnik.BuildConfig.MASS) {
+                "$reason. Открой «Настройки» → «ИИ-наставник»."
+            } else {
+                "$reason. Открой настройки → «Нейросеть»."
+            }
             return
         }
         quickProblem = null
         speechProblem = null
         ctl.ask(text, kind)
+    }
+
+    LaunchedEffect(notebookId, ctl.loaded, pendingAsk) {
+        val ask = pendingAsk
+        if (ctl.loaded && !ask.isNullOrBlank()) {
+            delay(250)
+            onPendingAskConsumed()
+            askMentor(ask, AskKind.QUICK)
+        }
     }
 
     val speech = remember(ctl) {
@@ -267,15 +317,44 @@ fun NotebookScreen(
     val desk = Brand.Desk.toArgb()
     SideEffect { ctl.ink.setTheme(dark, desk) }
 
+    val pdfExporter = rememberNotebookPdfExporter()
+    val audioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            ctl.startLectureRecording()
+        } else {
+            ctl.showHint("Нужен доступ к микрофону для «Аудио-чернил»")
+        }
+    }
+    val requestLectureRecord: () -> Unit = {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            ctl.startLectureRecording()
+        } else {
+            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    val topBarScope = rememberCoroutineScope()
+    val buildClean: () -> Unit = {
+        topBarScope.launch {
+            val images = ctl.pageImages()
+            val clean = context.app.clean
+            clean.cancel()
+            clean.addImages(images)
+            clean.build()
+            onCleanReady()
+        }
+    }
     if (tips) EditorTips { tips = false; context.app.settings.setEditorTipsShown() }
-    if (pagesOpen) PagesOverview(ctl, onAdd = { ctl.addPage(ctl.page?.paper ?: Paper.GRID) }) { pagesOpen = false }
+    if (pagesOpen) {
+        PagesOverview(
+            ctl = ctl,
+            onAdd = { ctl.addPage(ctl.page?.paper ?: Paper.GRID) },
+            onExportPdf = { pdfExporter.exportController(ctl) },
+        ) { pagesOpen = false }
+    }
     TextDialog(ctl)
 
     val mentorGaze: Offset? = when {
-        ctl.writing -> Offset(
-            x = (-0.90f + (ctl.penNormX - 0.5f) * 0.35f).coerceIn(-1f, -0.2f),
-            y = ((ctl.penNormY - 0.35f) * 1.15f).coerceIn(-0.85f, 0.85f),
-        )
         effectiveAnswer?.streaming == true && ctl.detectedPageLines.isNotEmpty() -> {
             val l = ctl.detectedPageLines[(ctl.debugVisionFocusIdx ?: 0).coerceIn(0, ctl.detectedPageLines.lastIndex)]
             Offset(
@@ -313,6 +392,10 @@ fun NotebookScreen(
                 },
                 onTogglePanel = { panel = !panel },
                 onPages = { pagesOpen = true },
+                onLibrary = { dock.choosing = true },
+                hasBook = dock.reading != null,
+                onExportPdf = { pdfExporter.exportController(ctl) },
+                onBuildClean = buildClean,
                 importers = importers,
             )
             val panelSlideState = animateFloatAsState(
@@ -323,10 +406,16 @@ fun NotebookScreen(
             // Наставник не закрывает лист, а сдвигает его: лист вписывается в оставшуюся слева часть.
             val insetPx = with(LocalDensity.current) { if (panel && wide) (effectivePanelWidth.dp + 12.dp).toPx() else 0f }
             LaunchedEffect(insetPx) { ctl.ink.setRightInset(insetPx) }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+            ReferenceWorkspace(
+                dock = dock,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                obstructed = panel && !wide,
+                lassoFromEditor = ctl.editTool == app.nastavnik.ink.EditTool.LASSO,
+                onExpand = { if (!wide) panel = false },
+                onExplainSnippet = { crop, title, pg ->
+                    ctl.askReferenceSnippet(crop, title, pg)
+                    if (!dockOn) panel = true
+                },
             ) {
                 BoxWithConstraints(
                     Modifier
@@ -352,8 +441,17 @@ fun NotebookScreen(
                         style = Brand.visionStyle,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    SelectionMenu(ctl)
+                    SelectionMenu(ctl, maxWidth, maxHeight)
                     EditorHint(ctl, Modifier.align(Alignment.TopCenter).padding(top = 14.dp))
+                    if (ctl.loaded) {
+                        LectureAudioHud(
+                            ctl = ctl,
+                            onRequestRecord = requestLectureRecord,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 12.dp, end = 12.dp),
+                        )
+                    }
 
                     val busyNow = state.busy || (ctl.debugVisionAnswer?.streaming == true)
                     if (!panel && dockOn && ctl.loaded) {
@@ -381,9 +479,18 @@ fun NotebookScreen(
                             gazeTarget = mentorGaze,
                         )
                     }
-                    // Лист увеличен — маленькая плашка с масштабом; нажатие возвращает по ширине.
+                    // Скрытая навигация и закладки для бесконечного полотна (нижний левый угол)
+                    if (ctl.isInfinite && ctl.loaded) {
+                        InfiniteCanvasHud(
+                            ctl = ctl,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 14.dp, bottom = 14.dp),
+                        )
+                    }
+                    // На обычном листе A4 при изменении зума — компактная пилюля возврата к 100%.
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = abs(ctl.zoom - 1f) > 0.04f,
+                        visible = !ctl.isInfinite && abs(ctl.zoom - 1f) > 0.04f,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 16.dp)
@@ -411,7 +518,7 @@ fun NotebookScreen(
                         ctl,
                         Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(start = 72.dp, end = 16.dp, bottom = 56.dp)
+                            .padding(start = 16.dp, end = 16.dp, bottom = 56.dp)
                             .graphicsLayer {
                                 if (wide) {
                                     translationX = -panelSlideState.value * (effectivePanelWidth.dp.toPx() + 16.dp.toPx()) * 0.5f
@@ -419,25 +526,8 @@ fun NotebookScreen(
                             },
                     )
 
-                    // Плавающая боковая панель инструментов (когда выбрано «Панель кистей: сбоку»).
-                    val railMaxHeight = maxHeight
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .zIndex(2f)
-                            .graphicsLayer {
-                                translationX = if (wide && ctl.railRight) {
-                                    -panelSlideState.value * (effectivePanelWidth.dp.toPx() + 16.dp.toPx())
-                                } else {
-                                    0f
-                                }
-                            },
-                    ) {
-                        EditorRail(ctl, railMaxHeight)
-                    }
-
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = !ctl.loaded,
+                        visible = (!ctl.loaded && ctl.loadError == null) || ctl.importing,
                         modifier = Modifier.align(Alignment.Center),
                         exit = fadeOut(),
                     ) { CircularProgressIndicator(color = Brand.Accent) }
@@ -548,6 +638,7 @@ private fun PanelSplitter(
 ) {
     var isDragging by remember { mutableStateOf(false) }
     val density = LocalDensity.current
+    val onDrag by androidx.compose.runtime.rememberUpdatedState(onDragDeltaDp)
     val lineWidth by animateDpAsState(if (isDragging) 3.dp else 1.5.dp, label = "splitterLine")
     val handleWidth by animateDpAsState(if (isDragging) 8.dp else 5.dp, label = "splitterHandleW")
     val handleColor by animateColorAsState(if (isDragging) Brand.Accent else Brand.InkSoft.copy(alpha = 0.5f), label = "splitterHandleColor")
@@ -564,7 +655,7 @@ private fun PanelSplitter(
                     onDragCancel = { isDragging = false },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
-                        onDragDeltaDp(dragAmount / density.density)
+                        onDrag(dragAmount / density.density)
                     }
                 )
             }
@@ -605,6 +696,10 @@ private fun NotebookTopBar(
     onToggleVoice: () -> Unit,
     onTogglePanel: () -> Unit,
     onPages: () -> Unit,
+    onLibrary: () -> Unit,
+    hasBook: Boolean,
+    onExportPdf: (() -> Unit)? = null,
+    onBuildClean: () -> Unit = {},
     importers: Importers,
 ) {
     var renaming by remember { mutableStateOf(false) }
@@ -615,142 +710,305 @@ private fun NotebookTopBar(
     var paperDialog by remember { mutableStateOf(false) }
     var examDialog by remember { mutableStateOf(false) }
     var deletePageConfirm by remember { mutableStateOf(false) }
+    var customizeBarDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var existingSubjects by remember { mutableStateOf<List<String>>(emptyList()) }
     var recentNotebooks by remember { mutableStateOf<List<app.nastavnik.ink.NotebookMeta>>(emptyList()) }
     LaunchedEffect(ctl.notebookId) {
-        withContext(Dispatchers.IO) {
-            val all = context.app.notebooks.store.list()
-            recentNotebooks = all.take(8)
-            existingSubjects = all.map { it.subject.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+        val (recent, subjects) = withContext(Dispatchers.IO) {
+            val all = runCatching { context.app.notebooks.store.list() }.getOrDefault(emptyList())
+            all.take(8) to all.map { it.subject.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
         }
+        recentNotebooks = recent
+        existingSubjects = subjects
     }
     if (paperDialog) PaperDialog(ctl) { paperDialog = false }
     if (examDialog) ExamDialog(onStart = { m -> examDialog = false; ctl.startExam(m) }, onDismiss = { examDialog = false })
+    if (customizeBarDialog) {
+        NotebookTopBarEditorDialog(
+            items = ctl.topBarItems,
+            onSave = { ctl.updateTopBarItems(it) },
+            onReset = { ctl.resetTopBarItems() },
+            onDismiss = { customizeBarDialog = false },
+        )
+    }
     val meta = ctl.meta
+    val subj = meta?.subject?.trim().orEmpty()
+    val mentorState by ctl.mentor.state.collectAsState()
+    val effectiveBusy = mentorState.busy || (ctl.debugVisionAnswer?.streaming == true)
+    val rowScroll = rememberScrollState()
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val isWide = screenWidthDp >= 900
+    val inlineTools = isWide
+
+    @Composable
+    fun renderBarItem(item: NotebookBarItem) {
+        when (item) {
+            NotebookBarItem.TITLE -> {
+                Box {
+                    Row(
+                        Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (recentNotebooks.size > 1) switchNotebookMenu = true else renaming = true
+                            }
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            meta?.title ?: "Тетрадь",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(
+                                max = when {
+                                    !inlineTools -> 210.dp
+                                    screenWidthDp < 1100 -> 114.dp
+                                    else -> 150.dp
+                                },
+                            ),
+                        )
+                        if (subj.isNotEmpty() && !inlineTools) {
+                            Text(
+                                subj,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Brand.Accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Brand.Accent.copy(alpha = 0.12f))
+                                    .clickable { choosingSubject = true }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (recentNotebooks.size > 1) {
+                            Icon(
+                                painterResource(R.drawable.ic_chevron),
+                                contentDescription = "Сменить тетрадь",
+                                tint = Brand.InkSoft,
+                                modifier = Modifier.size(14.dp).graphicsLayer { rotationZ = 90f },
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = switchNotebookMenu,
+                        onDismissRequest = { switchNotebookMenu = false },
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                    ) {
+                        recentNotebooks.forEach { nb ->
+                            val current = nb.id == ctl.notebookId
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        (if (current) "✓ " else "") + nb.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (current) Brand.Accent else Brand.Ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                onClick = {
+                                    switchNotebookMenu = false
+                                    onOpenNotebook(nb.id)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            NotebookBarItem.PAGES -> {
+                val pagesShape = if (Brand.experimental) RoundedCornerShape(11.dp) else CircleShape
+                Row(
+                    Modifier
+                        .height(34.dp)
+                        .glass(pagesShape, 4.dp, strong = true)
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BarIcon(R.drawable.ic_chevron_left, "Предыдущая страница", enabled = ctl.index > 0) { ctl.showPage(ctl.index - 1) }
+                    Text(
+                        "${ctl.index + 1} / ${ctl.pages.size.coerceAtLeast(1)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.clickable(onClick = onPages).semantics { contentDescription = "Все страницы" }.padding(horizontal = 3.dp),
+                    )
+                    BarIcon(R.drawable.ic_chevron, "Следующая страница", enabled = ctl.index < ctl.pages.lastIndex) { ctl.showPage(ctl.index + 1) }
+                    if (ctl.pages.size > 1) {
+                        BarIcon(R.drawable.ic_trash, "Удалить страницу") { deletePageConfirm = true }
+                    }
+                }
+            }
+            NotebookBarItem.ADD_PAGE -> {
+                BarButton(R.drawable.ic_plus, "Новая страница") {
+                    ctl.addPage(ctl.page?.paper ?: Paper.GRID)
+                }
+            }
+            NotebookBarItem.LOCK -> {
+                BarButton(
+                    if (ctl.lockMode) R.drawable.ic_lock else R.drawable.ic_unlock,
+                    if (ctl.lockMode) "Фиксация включена (только 2 пальца, зум зафиксирован)" else "Включить фиксацию листа",
+                    active = ctl.lockMode,
+                    onClick = { ctl.toggleLockMode() },
+                )
+            }
+            NotebookBarItem.UNDO -> {
+                BarButton(R.drawable.ic_undo, "Отменить", enabled = ctl.canUndo) { ctl.undo() }
+            }
+            NotebookBarItem.REDO -> {
+                BarButton(R.drawable.ic_redo, "Вернуть", enabled = ctl.canRedo) { ctl.redo() }
+            }
+            NotebookBarItem.TOOL_BAR_TOGGLE -> {
+                BarButton(
+                    R.drawable.ic_pen,
+                    if (ctl.toolBarExpanded) "Свернуть панель кистей" else "Развернуть панель кистей",
+                    active = ctl.toolBarExpanded,
+                ) {
+                    ctl.toggleToolBarExpanded()
+                }
+            }
+            NotebookBarItem.PAPER -> {
+                BarButton(R.drawable.ic_notebook, "Бумага листа") { paperDialog = true }
+            }
+            NotebookBarItem.IMPORT -> {
+                Box {
+                    BarButton(R.drawable.ic_camera, "Добавить фото или PDF") { addMenu = true }
+                }
+            }
+            NotebookBarItem.EXPORT_PDF -> {
+                if (onExportPdf != null) {
+                    BarButton(R.drawable.ic_pdf, "Экспорт в PDF", onClick = onExportPdf)
+                }
+            }
+            NotebookBarItem.AUTO_CHECK -> {
+                BarButton(
+                    R.drawable.ic_eye,
+                    if (ctl.autoCheck) "Выключить автопроверку" else "Включить автопроверку",
+                    active = ctl.autoCheck,
+                    onClick = { ctl.toggleAutoCheck() },
+                )
+            }
+            NotebookBarItem.CLEAR -> {
+                BarButton(R.drawable.ic_eraser, "Очистить страницу") { ctl.clearPage() }
+            }
+            NotebookBarItem.AUDIO_INK -> {
+                val activeAudio = ctl.audio.isRecording || ctl.audio.isPlaying || ctl.audioHudOpen
+                BarButton(
+                    icon = R.drawable.ic_mic,
+                    description = if (ctl.audio.isRecording) "Идёт запись аудио-чернил" else "Аудио-чернила лекции",
+                    active = activeAudio,
+                    onClick = { ctl.toggleAudioHud() },
+                )
+            }
+            NotebookBarItem.CHAT -> {
+                val chatDesc = if (panel) "Скрыть чат" else "Открыть чат"
+                if (dockOn) {
+                    BarButton(
+                        icon = R.drawable.ic_panel,
+                        description = chatDesc,
+                        active = panel,
+                        onClick = onTogglePanel,
+                    )
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .then(
+                                    if (listening) Modifier.clip(CircleShape).background(Brand.Accent)
+                                    else Modifier.glass(CircleShape, 4.dp, strong = true)
+                                )
+                                .clickable(onClick = onToggleVoice)
+                                .semantics { contentDescription = if (listening) "Остановить голос" else "Спросить голосом" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val micScale = if (listening) 1f + voiceRms * 0.22f else 1f
+                            Icon(
+                                painterResource(R.drawable.ic_mic),
+                                contentDescription = null,
+                                tint = if (listening) Brand.OnAccent else Brand.Ink,
+                                modifier = Modifier.size(17.dp).graphicsLayer { scaleX = micScale; scaleY = micScale },
+                            )
+                        }
+                        MascotBarButton(
+                            thinking = effectiveBusy,
+                            autoCheckProgress = ctl.autoCheckProgress,
+                            gazeTarget = gazeTarget,
+                            description = chatDesc,
+                            active = panel,
+                            onClick = onTogglePanel,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     Column(Modifier.fillMaxWidth()) {
+        // Единая тонкая верхняя строка на одном уровне (Назад слева, редактируемые элементы + кисти, Ещё справа)
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 2.dp),
+                .padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             BarButton(R.drawable.ic_arrow_back, "Назад", onClick = onBack)
-            Box {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            if (recentNotebooks.size > 1) switchNotebookMenu = true else renaming = true
-                        }
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(
-                        meta?.title ?: "Тетрадь",
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = if (ctl.toolBarTop) 150.dp else 220.dp),
-                    )
-                    if (recentNotebooks.size > 1) {
-                        Icon(
-                            painterResource(R.drawable.ic_chevron),
-                            contentDescription = "Сменить тетрадь",
-                            tint = Brand.InkSoft,
-                            modifier = Modifier.size(14.dp).graphicsLayer { rotationZ = 90f },
-                        )
+
+            if (inlineTools) {
+                // На планшете — всё в ОДНУ тонкую строку на одном уровне; панель кистей занимает всё свободное пространство
+                val hasSlot = NotebookBarItem.TOOL_BAR_TOGGLE in ctl.topBarItems
+                ctl.topBarItems.forEach { item ->
+                    if (item == NotebookBarItem.TOOL_BAR_TOGGLE) {
+                        TopToolBar(ctl, Modifier.weight(1f))
+                    } else {
+                        renderBarItem(item)
                     }
                 }
-                DropdownMenu(
-                    expanded = switchNotebookMenu,
-                    onDismissRequest = { switchNotebookMenu = false },
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(18.dp),
-                ) {
-                    recentNotebooks.forEach { nb ->
-                        val current = nb.id == ctl.notebookId
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    (if (current) "✓ " else "") + nb.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (current) Brand.Accent else Brand.Ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            onClick = {
-                                switchNotebookMenu = false
-                                onOpenNotebook(nb.id)
-                            },
-                        )
-                    }
-                }
-            }
-            val subj = meta?.subject?.trim().orEmpty()
-            if (subj.isNotEmpty() && !ctl.toolBarTop) {
-                Text(
-                    subj,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Brand.Accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Brand.Accent.copy(alpha = 0.12f))
-                        .clickable { choosingSubject = true }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
-            if (ctl.toolBarTop) {
-                // Кисти — в одной строке со всеми кнопками: шторка сверху в одну строку и ниже.
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    TopToolBar(ctl, Modifier.horizontalScroll(rememberScrollState()))
+                if (!hasSlot) {
+                    TopToolBar(ctl, Modifier.weight(1f))
                 }
             } else {
-                Spacer(Modifier.weight(1f))
-            }
-            // Страницы: стрелки, номер и кнопка быстрого удаления страницы
-            Row(
-                Modifier.glass(CircleShape, 4.dp, strong = true).padding(horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BarIcon(R.drawable.ic_chevron_left, "Предыдущая страница", enabled = ctl.index > 0) { ctl.showPage(ctl.index - 1) }
-                Text(
-                    "${ctl.index + 1} / ${ctl.pages.size.coerceAtLeast(1)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.clickable(onClick = onPages).padding(horizontal = 4.dp),
-                )
-                BarIcon(R.drawable.ic_chevron, "Следующая страница", enabled = ctl.index < ctl.pages.lastIndex) { ctl.showPage(ctl.index + 1) }
-                if (ctl.pages.size > 1) {
-                    BarIcon(R.drawable.ic_trash, "Удалить страницу") { deletePageConfirm = true }
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .horizontalScroll(rowScroll),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val items = ctl.topBarItems
+                    val titleIdx = items.indexOf(NotebookBarItem.TITLE)
+                    items.forEachIndexed { idx, item ->
+                        renderBarItem(item)
+                        if (isWide && idx == titleIdx && items.size > 1) {
+                            Spacer(Modifier.width(8.dp))
+                        }
+                    }
                 }
             }
-            // Режим фиксации листа: только 2 пальца + фиксированный зум
-            BarButton(
-                if (ctl.lockMode) R.drawable.ic_lock else R.drawable.ic_unlock,
-                if (ctl.lockMode) "Фиксация включена (только 2 пальца, зум зафиксирован)" else "Включить фиксацию листа",
-                active = ctl.lockMode,
-                onClick = { ctl.toggleLockMode() },
-            )
-            BarButton(R.drawable.ic_undo, "Отменить", enabled = ctl.canUndo) { ctl.undo() }
-            BarButton(R.drawable.ic_redo, "Вернуть", enabled = ctl.canRedo) { ctl.redo() }
-            // Всё остальное — в одном меню: страницы, бумага, контрольная, проверка.
+
+            BarButton(R.drawable.ic_book, "Учебники", active = hasBook, onClick = onLibrary)
+
+            // Закреплённое меню «Ещё»: настройка верхней панели + все действия всегда доступны.
             Box {
                 BarButton(R.drawable.ic_more, "Ещё") { moreMenu = true }
                 DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }, containerColor = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
-                    MenuItem(if (ctl.toolBarTop) "Панель кистей: сбоку" else "Панель кистей: сверху", R.drawable.ic_panel) {
+                    MenuItem("Учебники и материалы", R.drawable.ic_book) { moreMenu = false; onLibrary() }
+                    MenuItem("Настроить верхнюю панель…", R.drawable.ic_tune) {
                         moreMenu = false
-                        ctl.toggleToolBarPosition()
+                        customizeBarDialog = true
+                    }
+                    if (!isWide) {
+                        MenuItem(if (ctl.toolBarExpanded) "Свернуть панель кистей" else "Развернуть панель кистей", R.drawable.ic_pen) {
+                            moreMenu = false
+                            ctl.toggleToolBarExpanded()
+                        }
                     }
                     MenuItem(if (ctl.lockMode) "Выключить фиксацию" else "Фиксация (2 пальца + зум)", if (ctl.lockMode) R.drawable.ic_lock else R.drawable.ic_unlock) {
                         moreMenu = false
@@ -761,9 +1019,20 @@ private fun NotebookTopBar(
                     MenuItem("Фото или PDF как страница", R.drawable.ic_camera) { moreMenu = false; addMenu = true }
                     MenuItem("Все страницы", R.drawable.ic_pages) { moreMenu = false; onPages() }
                     MenuItem("Бумага…", R.drawable.ic_notebook) { moreMenu = false; paperDialog = true }
+                    if (onExportPdf != null) {
+                        MenuItem("Экспорт в PDF", R.drawable.ic_pdf) {
+                            moreMenu = false
+                            onExportPdf()
+                        }
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MenuItem(
+                        if (ctl.audio.isRecording) "Аудио-чернила (идёт запись)" else "Аудио-чернила лекции",
+                        R.drawable.ic_mic,
+                    ) { moreMenu = false; ctl.toggleAudioHud() }
                     MenuItem("Контрольная на время…", R.drawable.ic_timer) { moreMenu = false; examDialog = true }
                     MenuItem((if (ctl.autoCheck) "✓ " else "") + "Проверять, когда остановлюсь", R.drawable.ic_eye) { moreMenu = false; ctl.toggleAutoCheck() }
+                    MenuItem(if (panel) "Скрыть чат наставника" else "Открыть чат наставника", R.drawable.ic_panel) { moreMenu = false; onTogglePanel() }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MenuItem(if (subj.isNotEmpty()) "Группа: $subj" else "Добавить в группу…", R.drawable.ic_panel) { moreMenu = false; choosingSubject = true }
                     MenuItem("Переименовать", R.drawable.ic_pen) { moreMenu = false; renaming = true }
@@ -773,50 +1042,23 @@ private fun NotebookTopBar(
                     MenuItem("Очистить страницу", R.drawable.ic_eraser) { moreMenu = false; ctl.clearPage() }
                 }
                 DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }, containerColor = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
+                    MenuItem("Открыть рядом с конспектом", R.drawable.ic_book) { addMenu = false; onLibrary() }
+                    HorizontalDivider(color = Brand.Line)
                     MenuItem("Сфотографировать", R.drawable.ic_camera) { addMenu = false; importers.camera() }
                     MenuItem("Фото из галереи", R.drawable.ic_image) { addMenu = false; importers.gallery() }
                     MenuItem("Страницы из PDF", R.drawable.ic_pdf) { addMenu = false; importers.pdf() }
                 }
             }
-            val mentorState by ctl.mentor.state.collectAsState()
-            val effectiveBusy = mentorState.busy || (ctl.debugVisionAnswer?.streaming == true)
-            val chatDesc = if (panel) "Скрыть чат" else "Открыть чат"
-            if (dockOn) {
-                BarButton(
-                    icon = R.drawable.ic_panel,
-                    description = chatDesc,
-                    active = panel,
-                    onClick = onTogglePanel,
-                )
-            } else {
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .then(
-                            if (listening) Modifier.clip(CircleShape).background(Brand.Accent)
-                            else Modifier.glass(CircleShape, 4.dp, strong = true)
-                        )
-                        .clickable(onClick = onToggleVoice)
-                        .semantics { contentDescription = if (listening) "Остановить голос" else "Спросить голосом" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val micScale = if (listening) 1f + voiceRms * 0.22f else 1f
-                    Icon(
-                        painterResource(R.drawable.ic_mic),
-                        contentDescription = null,
-                        tint = if (listening) Brand.OnAccent else Brand.Ink,
-                        modifier = Modifier.size(17.dp).graphicsLayer { scaleX = micScale; scaleY = micScale },
-                    )
-                }
-                MascotBarButton(
-                    writing = ctl.writing,
-                    thinking = effectiveBusy,
-                    autoCheckProgress = ctl.autoCheckProgress,
-                    gazeTarget = gazeTarget,
-                    description = chatDesc,
-                    active = panel,
-                    onClick = onTogglePanel,
-                )
+        }
+
+        // Если не хватает места в верхней строке, тонкая полоса кистей 34.dp размещается сразу под верхней строкой
+        if (!isWide && ctl.toolBarExpanded) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+            ) {
+                TopToolBar(ctl, Modifier.fillMaxWidth())
             }
         }
     }
@@ -900,10 +1142,148 @@ private fun MenuItem(text: String, icon: Int, onClick: () -> Unit) {
     )
 }
 
-/** Круглая стеклянная кнопка вызова наставника с живым маскотом (следит за пером, показывает отсчёт и размышление). */
+/** Диалог редактирования верхней панели конспекта: перестановка элементов, добавление и скрытие. */
+@Composable
+private fun NotebookTopBarEditorDialog(
+    items: List<NotebookBarItem>,
+    onSave: (List<NotebookBarItem>) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var draft by remember(items) { mutableStateOf(items) }
+    val hidden = remember(draft) { NotebookBarItem.entries.filter { it !in draft } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Верхняя панель конспекта") },
+        text = {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "Меняй порядок кнопок стрелками, убирай лишние или добавляй нужные. Кнопки «Назад» и «Ещё ⋯» закреплены.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "На панели (${draft.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Brand.Ink,
+                )
+                if (draft.isEmpty()) {
+                    Text(
+                        "Все дополнительные кнопки скрыты. Добавь нужные из списка ниже.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Brand.InkSoft,
+                    )
+                }
+                draft.forEachIndexed { idx, item ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Brand.Ink.copy(alpha = 0.045f))
+                            .border(0.7.dp, Brand.Line.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            painterResource(barItemIcon(item)),
+                            contentDescription = null,
+                            tint = Brand.Accent,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(item.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.description, style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        BarIcon(R.drawable.ic_chevron_left, "Сдвинуть влево", enabled = idx > 0) {
+                            draft = NotebookBarItem.moveLeft(draft, item)
+                            onSave(draft)
+                        }
+                        BarIcon(R.drawable.ic_chevron, "Сдвинуть вправо", enabled = idx < draft.lastIndex) {
+                            draft = NotebookBarItem.moveRight(draft, item)
+                            onSave(draft)
+                        }
+                        BarIcon(R.drawable.ic_close, "Убрать с панели") {
+                            draft = NotebookBarItem.removeItem(draft, item)
+                            onSave(draft)
+                        }
+                    }
+                }
+                if (hidden.isNotEmpty()) {
+                    HorizontalDivider(color = Brand.Line.copy(alpha = 0.5f))
+                    Text(
+                        "Добавить на панель",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Brand.Ink,
+                    )
+                    hidden.forEach { item ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(0.7.dp, Brand.Line.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                                .clickable {
+                                    draft = NotebookBarItem.addItem(draft, item)
+                                    onSave(draft)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                painterResource(barItemIcon(item)),
+                                contentDescription = null,
+                                tint = Brand.InkSoft,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(item.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(item.description, style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(painterResource(R.drawable.ic_plus), contentDescription = "Добавить", tint = Brand.Accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { InkButton("Готово", onClick = onDismiss) },
+        dismissButton = {
+            SoftButton("Сбросить") {
+                draft = NotebookBarItem.DEFAULT_ORDER
+                onReset()
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(26.dp),
+    )
+}
+
+private fun barItemIcon(item: NotebookBarItem): Int = when (item) {
+    NotebookBarItem.TITLE -> R.drawable.ic_notebook
+    NotebookBarItem.PAGES -> R.drawable.ic_pages
+    NotebookBarItem.ADD_PAGE -> R.drawable.ic_plus
+    NotebookBarItem.LOCK -> R.drawable.ic_lock
+    NotebookBarItem.UNDO -> R.drawable.ic_undo
+    NotebookBarItem.REDO -> R.drawable.ic_redo
+    NotebookBarItem.TOOL_BAR_TOGGLE -> R.drawable.ic_pen
+    NotebookBarItem.PAPER -> R.drawable.ic_notebook
+    NotebookBarItem.IMPORT -> R.drawable.ic_camera
+    NotebookBarItem.EXPORT_PDF -> R.drawable.ic_pdf
+    NotebookBarItem.AUTO_CHECK -> R.drawable.ic_eye
+    NotebookBarItem.CLEAR -> R.drawable.ic_eraser
+    NotebookBarItem.AUDIO_INK -> R.drawable.ic_mic
+    NotebookBarItem.CHAT -> R.drawable.ic_panel
+}
+
+/** Круглая стеклянная кнопка вызова наставника с живым маскотом (показывает отсчёт и размышление). */
 @Composable
 private fun MascotBarButton(
-    writing: Boolean,
     thinking: Boolean,
     autoCheckProgress: Float = 0f,
     gazeTarget: Offset? = null,
@@ -912,18 +1292,19 @@ private fun MascotBarButton(
     onClick: () -> Unit,
 ) {
     val stops = Brand.mascotColor.resolveStops(Brand.Accent.toArgb())
+    val btnShape = if (Brand.experimental) RoundedCornerShape(11.dp) else CircleShape
     Box(
         Modifier
             .size(34.dp)
             .then(
-                if (active) Modifier.clip(CircleShape).background(Brand.Accent.copy(alpha = 0.22f))
-                else Modifier.glass(CircleShape, 4.dp, strong = true)
+                if (active) Modifier.clip(btnShape).background(Brand.Accent.copy(alpha = 0.22f))
+                else Modifier.glass(btnShape, 4.dp, strong = true)
             )
             .clickable(onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        if (autoCheckProgress > 0.02f && !thinking && !writing) {
+        if (autoCheckProgress > 0.02f && !thinking) {
             androidx.compose.foundation.Canvas(Modifier.fillMaxSize().padding(1.5.dp)) {
                 drawArc(
                     color = Color(stops.midArgb),
@@ -937,7 +1318,7 @@ private fun MascotBarButton(
                 )
             }
         }
-        MascotIcon(writing = writing, thinking = thinking, sizeDp = 24.dp, gazeTarget = gazeTarget)
+        MascotIcon(thinking = thinking, sizeDp = 24.dp, gazeTarget = gazeTarget)
     }
 }
 
@@ -949,10 +1330,18 @@ private fun BarButton(icon: Int, description: String, enabled: Boolean = true, a
         enabled -> Brand.Ink
         else -> Brand.Ink.copy(alpha = 0.3f)
     }
+    val exp = Brand.experimental
+    val btnShape = if (exp) RoundedCornerShape(11.dp) else CircleShape
     Box(
         Modifier
             .size(34.dp)
-            .then(if (active) Modifier.clip(CircleShape).background(Brand.Accent) else Modifier.glass(CircleShape, 4.dp, strong = true))
+            .then(
+                if (active) Modifier
+                    .clip(btnShape)
+                    .background(Brand.Accent)
+                    .then(if (exp) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.28f), btnShape) else Modifier)
+                else Modifier.glass(btnShape, 4.dp, strong = true),
+            )
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
@@ -981,11 +1370,20 @@ private fun BarIcon(icon: Int, description: String, enabled: Boolean = true, onC
 private fun PaperDialog(ctl: NotebookController, onDismiss: () -> Unit) {
     var all by remember { mutableStateOf(false) }
     val current = ctl.page?.paper
+    val hasBg = ctl.page?.background != null
+    val infinite = ctl.isInfinite
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Бумага") },
+        title = { Text("Лист и бумага") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (!hasBg) {
+                    Segmented(
+                        options = listOf(false to "Лист A4", true to "Бесконечное"),
+                        selected = infinite,
+                        onSelect = { on -> ctl.setInfiniteCanvas(on, allPages = all) },
+                    )
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Paper.entries.forEach { p ->
                         val on = p == current
@@ -1031,11 +1429,6 @@ private fun PaperDialog(ctl: NotebookController, onDismiss: () -> Unit) {
     )
 }
 
-@Composable
-private fun Divider() {
-    Box(Modifier.width(1.dp).height(22.dp).background(Brand.Ink.copy(alpha = 0.12f)))
-}
-
 // ---------------- наставник ----------------
 
 /** Быстрые вопросы наставнику: значок, название и что он сделает. */
@@ -1079,7 +1472,7 @@ private fun MentorPanel(
     val mentorState by ctl.mentor.state.collectAsState()
     val effectiveAnswer = mentorState.answer ?: ctl.debugVisionAnswer
     val busy = mentorState.busy || (ctl.debugVisionAnswer?.streaming == true)
-    var lastSpokenSeq by remember { mutableStateOf(0L) }
+    var lastSpokenSeq by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     val latestAnswer = ctl.chatMessages.lastOrNull { !it.isUser }?.answer ?: effectiveAnswer
     LaunchedEffect(voiceOnly, latestAnswer?.seq, latestAnswer?.streaming) {
         if (voiceOnly && latestAnswer != null && !latestAnswer.streaming && latestAnswer.seq != lastSpokenSeq && latestAnswer.marks.isNotEmpty()) {
@@ -1091,7 +1484,11 @@ private fun MentorPanel(
     fun ask(text: String, kind: AskKind) {
         val reason = context.app.settings.notReadyReason()
         if (reason != null) {
-            problem = "$reason. Открой настройки → «Нейросеть»."
+            problem = if (BuildConfig.MASS) {
+                "$reason. Открой «Настройки» → «ИИ-наставник»."
+            } else {
+                "$reason. Открой настройки → «Нейросеть»."
+            }
             return
         }
         problem = null
@@ -1145,23 +1542,44 @@ private fun MentorPanel(
                         modifier = Modifier.size(16.dp),
                     )
                 }
-                // Контекст страниц: компактный интуитивный бейдж
-                Box(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(Brand.Accent.copy(alpha = 0.12f))
-                        .clickable { selectPages = true }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    val count = ctl.selectedContextPages?.size ?: 1
-                    Text(
-                        if (count <= 1) "Стр. ${ctl.index + 1}" else "$count стр.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Brand.Accent,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                // Контекст страниц ИЛИ индикатор режима «Без скрина» (переключаемый по нажатию)
+                if (ctl.textOnlyChat) {
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Brand.Accent)
+                            .clickable { ctl.toggleTextOnlyChat() }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                            .semantics { contentDescription = "Режим без скриншота включён — нажми, чтобы вернуть скриншоты" },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_image_off), contentDescription = null, tint = Brand.OnAccent, modifier = Modifier.size(13.dp))
+                        Text(
+                            "Без скрина",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Brand.OnAccent,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                } else {
+                    Box(
+                        Modifier
+                            .clip(if (BuildConfig.MASS) RoundedCornerShape(6.dp) else CircleShape)
+                            .background(Brand.Accent.copy(alpha = 0.12f))
+                            .then(if (!BuildConfig.MASS) Modifier.clickable { selectPages = true } else Modifier)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        val count = if (BuildConfig.MASS) 1 else (ctl.selectedContextPages?.size ?: ctl.pages.size)
+                        Text(
+                            if (count <= 1) "Стр. ${ctl.index + 1}" else "$count стр.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Brand.Accent,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
-                if (ctl.ink.marks.isNotEmpty()) {
+                if (ctl.ink.marks.isNotEmpty() || !ctl.marksVisible) {
                     Box(
                         Modifier
                             .size(30.dp)
@@ -1216,7 +1634,7 @@ private fun MentorPanel(
                 Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
                     Column {
                         StatusLine(p, Tone.ERROR)
-                        if (p.contains("настройки")) LinkText("Открыть настройки", onClick = onSettings)
+                        if (p.contains("настройки", ignoreCase = true)) LinkText("Открыть настройки", onClick = onSettings)
                     }
                 }
             }
@@ -1231,7 +1649,7 @@ private fun MentorPanel(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Большой живой маскот по центру — реагирует на письмо, голос и размышления
+                    // Большой живой маскот по центру — реагирует на голос и размышления
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -1241,16 +1659,11 @@ private fun MentorPanel(
                         contentAlignment = Alignment.Center,
                     ) {
                         MascotIcon(
-                            writing = ctl.writing,
                             thinking = busy,
                             speaking = isSpeaking,
                             listening = listening,
                             voiceLevel = voiceRms,
                             sizeDp = 148.dp,
-                            gazeTarget = when {
-                                ctl.writing -> Offset(-0.75f, ((ctl.penNormY - 0.35f) * 1.1f).coerceIn(-0.85f, 0.85f))
-                                else -> null
-                            },
                         )
                     }
 
@@ -1322,17 +1735,37 @@ private fun MentorPanel(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ctl.meta?.tasks?.takeIf { it.isNotEmpty() }?.let { VariantCard(it) }
-                    Text(
-                        "Быстрые действия:",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Brand.InkSoft,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
-                    )
-                    ASKS.chunked(2).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { a ->
-                                AskTile(a, enabled = !busy, modifier = Modifier.weight(1f)) {
-                                    ask(a.action.prompt, AskKind.QUICK)
+                    if (ctl.textOnlyChat) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Brand.Accent.copy(alpha = 0.09f))
+                                .border(0.7.dp, Brand.Accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(painterResource(R.drawable.ic_image_off), contentDescription = null, tint = Brand.Accent, modifier = Modifier.size(18.dp))
+                            Text(
+                                "Режим обычной переписки: сообщения уходят без скриншота листа. Нажми значок снимка внизу, чтобы вернуть проверку листа.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Brand.Ink,
+                            )
+                        }
+                    } else {
+                        Text(
+                            "Быстрые действия:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Brand.InkSoft,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
+                        )
+                        ASKS.chunked(2).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { a ->
+                                    AskTile(a, enabled = !busy, modifier = Modifier.weight(1f)) {
+                                        ask(a.action.prompt, AskKind.QUICK)
+                                    }
                                 }
                             }
                         }
@@ -1383,8 +1816,8 @@ private fun MentorPanel(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Если чат уже ведётся, прямо под ним ряд быстрых действий
-                if (ctl.chatMessages.isNotEmpty()) {
+                // Если чат уже ведётся и включён режим со скриншотом, прямо под ним ряд быстрых действий
+                if (ctl.chatMessages.isNotEmpty() && !ctl.textOnlyChat) {
                     QuickAskChips(enabled = !busy, onAsk = ::ask)
                 }
 
@@ -1413,12 +1846,16 @@ private fun MentorPanel(
                     }
                 }
 
-                // Постоянная компактная строка (38dp): живой значок голосового ввода + инлайн-поле
+                // Постоянная компактная строка (38dp): «без скриншота» + микрофон + инлайн-поле
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    NoScreenshotToggleButton(
+                        active = ctl.textOnlyChat,
+                        onClick = { ctl.toggleTextOnlyChat() },
+                    )
                     VoiceWaveButton(
                         listening = listening,
                         voiceRms = voiceRms,
@@ -1435,6 +1872,7 @@ private fun MentorPanel(
                             }
                         },
                         enabled = !busy,
+                        placeholder = if (ctl.textOnlyChat) "Обычный чат (без скрина)…" else "Свой вопрос…",
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -1553,41 +1991,29 @@ private fun AssistantChatBubble(
                 if (answer.streaming && (answer.marks.isNotEmpty() || answer.actions.isNotEmpty())) {
                     ThinkingRow(answer.seq, "Дописываю…", ctl.detectedPageLines.size)
                 }
-                if (answer.done && !answer.streaming && isLatestTurn) {
+                if (answer.done && !answer.streaming && isLatestTurn && answer.marks.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        InkButton("Сделать чистовик", icon = R.drawable.ic_note, modifier = Modifier.weight(1f)) {
-                            scope.launch {
-                                val images = ctl.pageImages()
-                                val clean = context.app.clean
-                                clean.cancel()
-                                clean.addImages(images)
-                                clean.build()
-                                onCleanReady()
-                            }
-                        }
-                        if (answer.marks.isNotEmpty()) {
-                            Box(
-                                Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Brand.Ink.copy(alpha = 0.06f))
-                                    .clickable {
-                                        context.app.speaker.speak(answer.marks.joinToString(". ") { it.text })
-                                    }
-                                    .semantics { contentDescription = "Прочитать ответ вслух" },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_volume),
-                                    contentDescription = null,
-                                    tint = Brand.InkSoft,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                        Box(
+                            Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Brand.Ink.copy(alpha = 0.06f))
+                                .clickable {
+                                    context.app.speaker.speak(answer.marks.joinToString(". ") { it.text })
+                                }
+                                .semantics { contentDescription = "Прочитать ответ вслух" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_volume),
+                                contentDescription = null,
+                                tint = Brand.InkSoft,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 }
@@ -1798,6 +2224,48 @@ internal fun VoiceWaveButton(
  * Всегда ровно 38dp, аккуратная капсула, без трансформаций и раздувания.
  * Инлайн-поле ввода, при наборе текста справа появляется кнопка отправки.
  */
+/** Кнопка-переключатель «без скриншота» в чате: обычная переписка vs отправка скриншота листа. */
+@Composable
+internal fun NoScreenshotToggleButton(
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (active) Brand.Accent else Brand.Glass.copy(alpha = 0.7f),
+        animationSpec = tween(180),
+        label = "noShotBg",
+    )
+    val tint by animateColorAsState(
+        targetValue = if (active) Brand.OnAccent else Brand.InkSoft,
+        animationSpec = tween(180),
+        label = "noShotTint",
+    )
+    Box(
+        modifier = modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(0.8.dp, if (active) Brand.Accent else Brand.Line, CircleShape)
+            .clickable(onClick = onClick)
+            .semantics {
+                contentDescription = if (active) {
+                    "Без скриншота (включён обычный чат)"
+                } else {
+                    "Выключить скриншот (обычный чат)"
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(if (active) R.drawable.ic_image_off else R.drawable.ic_image),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
 @Composable
 internal fun CompactInputField(
     value: String,
@@ -1805,6 +2273,7 @@ internal fun CompactInputField(
     onSend: () -> Unit,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    placeholder: String = "Свой вопрос…",
 ) {
     Row(
         modifier = modifier
@@ -1830,14 +2299,16 @@ internal fun CompactInputField(
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = Brand.Ink),
             cursorBrush = SolidColor(Brand.Accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { onSend() }),
+            keyboardActions = KeyboardActions(onSend = { if (enabled) onSend() }),
             decorationBox = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty()) {
                         Text(
-                            "Свой вопрос…",
+                            placeholder,
                             style = MaterialTheme.typography.bodyMedium,
                             color = Brand.InkSoft,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     innerTextField()
@@ -2024,8 +2495,6 @@ private fun CalmNoteCard(
     var expanded by rememberSaveable(number, m.text) { mutableStateOf(false) }
     var actionsExpanded by remember(number, isLatest) { mutableStateOf(isLatest) }
     var notHereReported by rememberSaveable(number) { mutableStateOf(false) }
-    var carded by remember(m.text) { mutableStateOf<String?>(null) }
-    var carding by remember(m.text) { mutableStateOf(false) }
     val dotColor = when (m.kind) {
         app.nastavnik.ai.MarkKind.ERROR -> Brand.Error
         app.nastavnik.ai.MarkKind.OK -> Brand.Ok
@@ -2117,28 +2586,6 @@ private fun CalmNoteCard(
                         modifier = Modifier.clickable(enabled = !notHereReported) {
                             notHereReported = true
                             onNotHere()
-                        }.padding(vertical = 2.dp),
-                    )
-                }
-                when {
-                    carding -> Text("…", style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft, maxLines = 1, softWrap = false)
-                    carded != null -> Text(carded!!, style = MaterialTheme.typography.labelSmall, color = Brand.InkSoft, maxLines = 1, softWrap = false)
-                    else -> Text(
-                        "В карточки +",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Brand.InkSoft,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.clickable {
-                            carding = true
-                            scope.launch {
-                                val hint = if (m.detail != null) "${m.text}\n\n${m.detail}" else m.text
-                                carded = when (val r = context.app.trainer.cardFromHint(hint, topic)) {
-                                    is TrainResult.Ok -> "✓ Карточка"
-                                    is TrainResult.Failed -> r.message
-                                }
-                                carding = false
-                            }
                         }.padding(vertical = 2.dp),
                     )
                 }
@@ -2249,36 +2696,36 @@ private fun ExamCard(ctl: NotebookController) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(painterResource(R.drawable.ic_timer), contentDescription = null, tint = Brand.OnInk, modifier = Modifier.size(22.dp))
-            Text("Контрольная · осталось %d:%02d".format(min, sec), style = MaterialTheme.typography.titleMedium, color = Brand.OnInk)
+            Icon(painterResource(R.drawable.ic_timer), contentDescription = null, tint = Brand.OnAccent, modifier = Modifier.size(22.dp))
+            Text("Контрольная · осталось %d:%02d".format(min, sec), style = MaterialTheme.typography.titleMedium, color = Brand.OnAccent)
         }
         Text(
             "Наставник молчит, пока не сдашь работу. Потом он проверит всё целиком и поставит оценку.",
             style = MaterialTheme.typography.bodySmall,
-            color = Brand.OnInk.copy(alpha = 0.75f),
+            color = Brand.OnAccent.copy(alpha = 0.78f),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
                 Modifier
                     .clip(CircleShape)
-                    .background(Brand.OnInk)
+                    .background(Brand.OnAccent)
                     .clickable { ctl.submitExam() }
                     .padding(horizontal = 18.dp, vertical = 11.dp),
-            ) { Text("Сдать работу", style = MaterialTheme.typography.labelLarge, color = Brand.Ink) }
+            ) { Text("Сдать работу", style = MaterialTheme.typography.labelLarge, color = Brand.Accent) }
             Box(
                 Modifier
                     .clip(CircleShape)
-                    .background(Brand.OnInk.copy(alpha = 0.14f))
+                    .background(Brand.OnAccent.copy(alpha = 0.16f))
                     .clickable { ctl.cancelExam() }
                     .padding(horizontal = 18.dp, vertical = 11.dp),
-            ) { Text("Прервать", style = MaterialTheme.typography.labelLarge, color = Brand.OnInk) }
+            ) { Text("Прервать", style = MaterialTheme.typography.labelLarge, color = Brand.OnAccent) }
         }
     }
 }
 
 @Composable
 private fun ExamDialog(onStart: (Int) -> Unit, onDismiss: () -> Unit) {
-    var minutes by remember { mutableStateOf(45) }
+    var minutes by remember { androidx.compose.runtime.mutableIntStateOf(45) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Контрольная") },

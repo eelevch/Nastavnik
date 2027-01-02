@@ -17,10 +17,12 @@ import app.nastavnik.app
 import app.nastavnik.schedule.DayTimeline
 import app.nastavnik.schedule.Lesson
 import app.nastavnik.ui.MainActivity
+import app.nastavnik.ui.NotAtLessonActivity
 import app.nastavnik.ui.Permissions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -72,13 +74,18 @@ object LiveNotifications {
     }
 
     /** Обновить по текущему моменту и поставить следующее обновление. */
-    suspend fun updateLesson(context: Context) {
+    suspend fun updateLesson(context: Context, allowStartService: Boolean = true) {
         val app = context.app
+        runCatching { AppWidgets.refreshAll(context) }
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val alert = app.settings.lessonAlertMin()
         val now = LocalDateTime.now()
         val day = app.schedule.day(LocalDate.now())
         if (alert <= 0 || !Permissions.notifications(context)) { stop(context, nm); return }
+        if (app.settings.quietLessons() && app.settings.isQuietSkippedAllToday(now.toLocalDate().toString())) {
+            stop(context, nm)
+            return
+        }
         val s = visible(day, alert, now) ?: run { stop(context, nm); return }
         runCatching { nm.notify(LESSON_ID, build(context, s, now)) }
         val focus = s.focus!!
@@ -86,8 +93,21 @@ object LiveNotifications {
         when (mode(context)) {
             Mode.BOUNDARY -> schedule(context, boundary)
             Mode.INTERVAL -> schedule(context, minOf(ms(now.plusMinutes(3)), boundary))
-            Mode.SERVICE -> { schedule(context, boundary); LiveService.start(context) }
+            Mode.SERVICE -> {
+                if (allowStartService) {
+                    schedule(context, boundary)
+                    LiveService.start(context)
+                } else {
+                    // На Android 15+ нельзя запускать FGS типа specialUse напрямую из BOOT_COMPLETED — ставим точный будильник.
+                    schedule(context, minOf(ms(now.plusMinutes(1)), boundary))
+                }
+            }
         }
+    }
+
+    fun cancel(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        stop(context, nm)
     }
 
     private fun stop(context: Context, nm: NotificationManager) {
@@ -103,7 +123,7 @@ object LiveNotifications {
     )
 
     /** Уведомление по состоянию дня: идущая пара, перемена (крупно) или первая пара. */
-    fun build(context: Context, s: DayTimeline.State, now: LocalDateTime): Notification {
+    fun build(context: Context, s: DayTimeline.State, now: LocalDateTime, isPreview: Boolean = false): Notification {
         val focus = s.focus!!
         val start = focus.startsAt()!!
         val end = focus.endsAt() ?: start.plusMinutes(90)
@@ -146,6 +166,16 @@ object LiveNotifications {
                 tint = color(focus.type)
             }
         }
+        val settings = context.app.settings
+        val quietOn = settings.quietLessons()
+        val endMs = ms(end)
+        val skippedThis = quietOn && (
+            settings.isQuietSkippedAllToday(now.toLocalDate().toString()) ||
+                settings.quietSkipUntilMs() >= endMs - 1_000L ||
+                (isPreview && settings.isQuietSkippedAt(ms(now), now.toLocalDate().toString()))
+            )
+        val finalSub = if (skippedThis) "$sub · без тишины" else sub
+
         val b = Notification.Builder(context, NastavnikApp.CHANNEL_LESSONS)
             .setSmallIcon(R.drawable.ic_calendar)
             .setOngoing(true)
@@ -161,7 +191,31 @@ object LiveNotifications {
             .setShowWhen(true)
             .setContentTitle(title)
             .setContentText(text)
-            .setSubText(sub)
+            .setSubText(finalSub)
+        if (quietOn) {
+            if (skippedThis) {
+                val restoreIntent = Intent(context, NotAtLessonActivity::class.java)
+                    .putExtra(NotAtLessonActivity.EXTRA_RESTORE, true)
+                    .putExtra(NotAtLessonActivity.EXTRA_IS_PREVIEW, isPreview)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                val restorePi = PendingIntent.getActivity(
+                    context, 7706, restoreIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                b.addAction(Notification.Action.Builder(null, "Я на паре", restorePi).build())
+            } else {
+                val skipIntent = Intent(context, NotAtLessonActivity::class.java)
+                    .putExtra(NotAtLessonActivity.EXTRA_LESSON_END_MS, endMs)
+                    .putExtra(NotAtLessonActivity.EXTRA_LESSON_TITLE, focus.discipline)
+                    .putExtra(NotAtLessonActivity.EXTRA_IS_PREVIEW, isPreview)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                val skipPi = PendingIntent.getActivity(
+                    context, 7705, skipIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                b.addAction(Notification.Action.Builder(null, "Не на паре", skipPi).build())
+            }
+        }
         if (Build.VERSION.SDK_INT >= 36) {
             b.setStyle(
                 Notification.ProgressStyle()
@@ -181,19 +235,30 @@ object LiveNotifications {
     suspend fun preview(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val now = LocalDateTime.now().withSecond(0).withNano(0)
-        fun lesson(id: String, from: Long, to: Long, d: String, type: String, room: String, teacher: String) = Lesson(
+        val minOfDay = now.hour * 60 + now.minute
+        fun hm(m: Int): String {
+            val c = m.coerceIn(0, 23 * 60 + 59)
+            return "%02d:%02d".format(c / 60, c % 60)
+        }
+        fun lesson(id: String, startM: Int, endM: Int, d: String, type: String, room: String, teacher: String) = Lesson(
             id = id, date = now.toLocalDate().toString(),
-            start = "%02d:%02d".format(now.plusMinutes(from).hour, now.plusMinutes(from).minute),
-            end = "%02d:%02d".format(now.plusMinutes(to).hour, now.plusMinutes(to).minute),
+            start = hm(startM), end = hm(endM),
             discipline = d, type = type, classroom = room, teachers = listOf(teacher),
         )
-        val day = listOf(
-            lesson("p0", -125, -35, "Математический анализ", "Лекция", "Бета 3.3", "Иванов Пётр Сергеевич"),
-            lesson("p1", -25, 65, "Физика", "Практика", "Альфа 5.8", "Ваганов Михаил Георгиевич"),
-            lesson("p2", 75, 165, "Линейная алгебра", "Семинар", "Гамма 2.1", "Петрова Анна Игоревна"),
-        )
+        // Не перескакиваем через полночь: «Физика» всегда идёт прямо сейчас (даже в 00:05 или 23:55).
+        val p1Start = (minOfDay - 25).coerceAtLeast(0)
+        val p1End = (p1Start + 90).coerceAtMost(23 * 60 + 59).coerceAtLeast((minOfDay + 1).coerceAtMost(23 * 60 + 59))
+        val day = buildList {
+            if (p1Start >= 35) {
+                add(lesson("p0", (p1Start - 100).coerceAtLeast(0), p1Start - 10, "Математический анализ", "Лекция", "Бета 3.3", "Иванов Пётр Сергеевич"))
+            }
+            add(lesson("p1", p1Start, p1End, "Физика", "Практика", "Альфа 5.8", "Ваганов Михаил Георгиевич"))
+            if (p1End + 20 < 23 * 60 + 59) {
+                add(lesson("p2", p1End + 10, (p1End + 100).coerceAtMost(23 * 60 + 59), "Линейная алгебра", "Семинар", "Гамма 2.1", "Петрова Анна Игоревна"))
+            }
+        }
         val s = DayTimeline.at(day, now) ?: return
-        runCatching { nm.notify(LESSON_ID, Notification.Builder.recoverBuilder(context, build(context, s, now)).setTimeoutAfter(120_000L).build()) }
+        runCatching { nm.notify(LESSON_ID, Notification.Builder.recoverBuilder(context, build(context, s, now, isPreview = true)).setTimeoutAfter(120_000L).build()) }
     }
 
     private fun schedule(context: Context, at: Long) {
@@ -218,43 +283,62 @@ class LiveService : Service() {
     companion object {
         @Volatile var running = false
             private set
+        @Volatile private var starting = false
+        @Volatile private var stopRequested = false
 
         fun start(context: Context) {
-            if (running) return
+            stopRequested = false
+            if (running || starting) return
+            starting = true
             runCatching { ContextCompat.startForegroundService(context, Intent(context, LiveService::class.java)) }
+                .onFailure { starting = false }
         }
 
         fun stop(context: Context) {
-            if (running) runCatching { context.stopService(Intent(context, LiveService::class.java)) }
+            stopRequested = true
+            if (running || starting) {
+                runCatching { context.stopService(Intent(context, LiveService::class.java)) }
+            }
         }
     }
 
+    private val serviceScope = CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> },
+    )
     private var job: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        starting = false
         val placeholder = Notification.Builder(this, NastavnikApp.CHANNEL_LESSONS)
             .setSmallIcon(R.drawable.ic_calendar).setContentTitle("Учебный день").setOngoing(true).build()
         runCatching {
             if (Build.VERSION.SDK_INT >= 34) startForeground(LiveNotifications.LESSON_ID, placeholder, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(LiveNotifications.LESSON_ID, placeholder)
         }.onFailure { stopSelf(); return START_NOT_STICKY }
+        if (stopRequested) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!running) {
             running = true
-            job = CoroutineScope(Dispatchers.IO).launch {
+            job = serviceScope.launch {
                 while (isActive && running) {
                     runCatching { LiveNotifications.updateLesson(this@LiveService) }
                     delay(60_000L)
                 }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        starting = false
         running = false
         job?.cancel()
+        serviceScope.cancel()
         super.onDestroy()
     }
 }

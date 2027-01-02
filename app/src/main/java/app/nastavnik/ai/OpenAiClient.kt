@@ -1,6 +1,9 @@
 package app.nastavnik.ai
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -12,7 +15,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
 /**
@@ -84,25 +86,34 @@ class OpenAiClient(
 
     override suspend fun listModels(apiKey: String): List<String> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() && keyRequired) throw AiErrors.noKey(provider)
+        var handle: kotlinx.coroutines.DisposableHandle? = null
         try {
             val b = Request.Builder().url("$base/models")
             if (apiKey.isNotBlank()) b.header("authorization", "Bearer $apiKey")
             val req = b.get().build()
-            http.newCall(req).execute().use { resp ->
+            val call = http.newCall(req)
+            handle = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
+            call.execute().use { resp ->
                 if (!resp.isSuccessful) throw HttpCalls.errorFromResponse(resp, provider)
-                val obj = HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val obj = runCatching { HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject }.getOrNull()
+                    ?: throw AiErrors.badResponse()
                 (obj["data"] as? JsonArray).orEmpty().mapNotNull { HttpCalls.str(it as? JsonObject, "id") }.sorted()
             }
+        } catch (e: AiException) {
+            throw e
         } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             throw AiErrors.fromIo(e)
         } catch (e: IllegalArgumentException) {
             throw AiErrors.badBaseUrl(base)
+        } finally {
+            handle?.dispose()
         }
     }
 
-    /** Официальным OpenAI и OpenRouter ключ нужен всегда; своему прокси — как настроен. */
+    /** Публичным облачным сервисам ключ нужен всегда; своему локальному прокси — как настроен. */
     private val keyRequired: Boolean
-        get() = "api.openai.com" in base || "openrouter.ai" in base
+        get() = requiresApiKey(base)
 
     private fun validate(apiKey: String, request: ChatRequest) {
         if (apiKey.isBlank() && keyRequired) throw AiErrors.noKey(provider)
@@ -112,20 +123,31 @@ class OpenAiClient(
     private fun post(apiKey: String, request: ChatRequest, stream: Boolean): Request {
         val url = "$base/chat/completions"
         val builder = try {
-            Request.Builder().url(url)
+            Request.Builder().url(url).apply {
+                if (apiKey.isNotBlank()) header("authorization", "Bearer $apiKey")
+            }
         } catch (e: IllegalArgumentException) {
-            throw AiErrors.badBaseUrl(base)
+            throw AiErrors.badRequest("Некорректный адрес сервиса или символы в ключе API.")
         }
-        if (apiKey.isNotBlank()) builder.header("authorization", "Bearer $apiKey")
         return builder
             .header("content-type", "application/json")
             // OpenRouter показывает эти заголовки в статистике; другим сервисам они не мешают.
             .header("x-title", "Nastavnik")
-            .post(buildBody(request, stream).toString().toRequestBody(HttpCalls.JSON_MEDIA))
+            .post(streamingBody(request, stream))
             .build()
     }
 
     companion object {
+        fun requiresApiKey(baseUrl: String): Boolean {
+            val b = baseUrl.lowercase()
+            return "api.openai.com" in b ||
+                "openrouter.ai" in b ||
+                "llm.api.cloud.yandex.net" in b ||
+                "proxyapi.ru" in b ||
+                "aitunnel.ru" in b ||
+                "vsegpt.ru" in b
+        }
+
         /** Убираем хвост «/chat/completions» и лишний «/», если адрес вставили целиком. */
         fun normalizeBaseUrl(url: String): String = url.trim()
             .removeSuffix("/")
@@ -142,9 +164,11 @@ class OpenAiClient(
             return buildJsonObject {
                 put("model", request.modelId.trim())
                 put("messages", buildJsonArray {
-                    addJsonObject {
-                        put("role", "system")
-                        put("content", request.system)
+                    if (request.system.isNotBlank()) {
+                        addJsonObject {
+                            put("role", "system")
+                            put("content", request.system)
+                        }
                     }
                     turns.forEachIndexed { i, t ->
                         addJsonObject {
@@ -171,6 +195,49 @@ class OpenAiClient(
                 if (stream) put("stream", true)
                 // Быстрый ответ у моделей с рассуждениями (GPT-5, o-серия) — низкое усилие.
                 if (request.fast && reasoningModel(request.modelId)) put("reasoning_effort", "low")
+            }
+        }
+
+        /** Потоковое тело Chat Completions без полной буферизации Base64 и JSON в RAM. */
+        fun streamingBody(request: ChatRequest, stream: Boolean): StreamingJsonRequestBody {
+            val turns = Turns.normalize(request.turns)
+            return StreamingJsonRequestBody { w ->
+                w.obj {
+                    field("model", request.modelId.trim())
+                    fieldArr("messages") {
+                        if (request.system.isNotBlank()) {
+                            obj {
+                                field("role", "system")
+                                field("content", request.system)
+                            }
+                        }
+                        turns.forEachIndexed { i, t ->
+                            obj {
+                                field("role", t.role.wire)
+                                if (i == turns.lastIndex && request.images.isNotEmpty()) {
+                                    fieldArr("content") {
+                                        obj {
+                                            field("type", "text")
+                                            field("text", t.text)
+                                        }
+                                        request.images.forEach { img ->
+                                            obj {
+                                                field("type", "image_url")
+                                                fieldObj("image_url") {
+                                                    fieldBase64("url", img.bytes, prefix = "data:${img.mediaType};base64,")
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    field("content", t.text)
+                                }
+                            }
+                        }
+                    }
+                    if (stream) field("stream", true)
+                    if (request.fast && reasoningModel(request.modelId)) field("reasoning_effort", "low")
+                }
             }
         }
 

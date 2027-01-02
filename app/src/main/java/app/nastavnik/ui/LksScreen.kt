@@ -3,9 +3,9 @@ package app.nastavnik.ui
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,12 +50,23 @@ import kotlinx.serialization.json.jsonPrimitive
 
 const val LKS_URL = "https://lks.siriusuniversity.ru"
 
+internal fun isAllowedLksWebUrl(url: String?): Boolean {
+    val raw = url?.trim().orEmpty()
+    if (raw.isEmpty()) return false
+    val uri = runCatching { java.net.URI(raw) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    val host = uri.host?.lowercase()?.trimEnd('.').orEmpty()
+    if (host.isEmpty()) return false
+    return host == "lks.siriusuniversity.ru" || host.endsWith(".siriusuniversity.ru") ||
+        host.endsWith(".yandexcloud.net") || host.endsWith(".yandex.ru") || host.endsWith(".yandex.net")
+}
+
 /**
  * Встроенное окно ЛКС. Сайт пускает только с российских адресов, поэтому работает именно с телефона.
  * Укреплённая песочница: без доступа к локальным файлам/контенту, защита от tapjacking (filterTouchesWhenObscured),
  * внешняя навигация открывается в браузере, а данные сессии зачищаются сразу после извлечения cookie.
  */
-class LksWeb(private val context: android.content.Context, private val onCapture: (String, String) -> Unit) {
+class LksWeb(private val context: android.content.Context, @Suppress("UNUSED_PARAMETER") private val onCapture: (String, String) -> Unit) {
     var onPage: ((String) -> Unit)? = null
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -69,43 +80,34 @@ class LksWeb(private val context: android.content.Context, private val onCapture
         filterTouchesWhenObscured = true
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-        addJavascriptInterface(object {
-            @JavascriptInterface fun capture(url: String, text: String) = onCapture(url, text)
-        }, "NastavnikLks")
-        // Перехват ответов сайта — как можно раньше, до скриптов страницы.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            runCatching { WebViewCompat.addDocumentStartJavaScript(this, LksExtract.CAPTURE_JS, setOf(LKS_URL)) }
-        }
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
                 return handleNavigation(request.url.toString())
             }
 
-            @Deprecated("Deprecated in Java")
+            @Suppress("OVERRIDE_DEPRECATION")
             override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
                 return handleNavigation(url)
             }
 
             private fun handleNavigation(url: String): Boolean {
-                val uri = android.net.Uri.parse(url)
-                val host = uri.host?.lowercase().orEmpty()
-                val isAllowed = (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) &&
-                    (host == "lks.siriusuniversity.ru" || host.endsWith(".siriusuniversity.ru") ||
-                     host.endsWith(".yandexcloud.net") || host.endsWith(".yandex.ru") || host.endsWith(".yandex.net"))
-                if (!isAllowed) {
+                if (isAllowedLksWebUrl(url)) return false
+                val uri = runCatching { android.net.Uri.parse(url) }.getOrNull() ?: return true
+                val scheme = uri.scheme?.lowercase().orEmpty()
+                if (scheme == "https") {
                     runCatching {
                         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                         context.startActivity(intent)
                     }
-                    return true
                 }
-                return false
+                return true
             }
 
+            override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean = true
+
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(LksExtract.CAPTURE_JS, null)
                 url?.let { onPage?.invoke(it) }
             }
 
@@ -158,6 +160,10 @@ fun LksScreen(onBack: () -> Unit, onDone: () -> Unit) {
     var done by remember { mutableStateOf(false) }
     val web = remember { LksWeb(context) { _, _ -> } }
 
+    BackHandler {
+        if (web.view.canGoBack()) web.view.goBack() else onBack()
+    }
+
     DisposableEffect(activity) {
         val isRelease = !BuildConfig.DEBUG
         if (isRelease && activity != null) {
@@ -184,11 +190,18 @@ fun LksScreen(onBack: () -> Unit, onDone: () -> Unit) {
                 val cookies = CookieManager.getInstance().getCookie(LKS_URL).orEmpty()
                 if (cookies.isNotBlank()) {
                     done = true
-                    status = "Вошёл. Забираю оценки…"
+                    status = "Проверяю вход и забираю оценки…"
                     scope.launch {
-                        app.grades.connectLksSession(cookies)
-                        web.wipeData()
-                        onDone()
+                        runCatching { app.grades.connectLksSession(cookies) }
+                        if (app.grades.needLogin.value) {
+                            // Ещё не завершился вход (промежуточный редирект) — продолжаем в этом же окне.
+                            app.settings.clearLks()
+                            done = false
+                            status = "Заверши вход в ЛКС на странице ниже."
+                        } else {
+                            runCatching { web.wipeData() }
+                            onDone()
+                        }
                     }
                 }
             }
@@ -197,8 +210,10 @@ fun LksScreen(onBack: () -> Unit, onDone: () -> Unit) {
         web.onPage = { url -> tryCaptureCookies(url) }
         web.load("$LKS_URL/login")
         onDispose {
+            web.onPage = null
+            runCatching { (web.view.parent as? android.view.ViewGroup)?.removeView(web.view) }
             web.wipeData()
-            web.view.destroy()
+            runCatching { web.view.destroy() }
         }
     }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {

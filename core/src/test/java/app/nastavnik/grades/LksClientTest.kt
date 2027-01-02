@@ -175,4 +175,37 @@ class LksClientTest {
         assertEquals(flatAverage, j.averageMark!!, 0.0001)
         assertTrue(kotlin.math.abs(j.averageMark!! - oldAverageOfAverages) > 0.8)
     }
+
+    @Test fun backdatedEntryDoesNotShiftLaterGradeIds() {
+        val before = LksClient.toSnapshot(
+            LksJournal(
+                listOf(
+                    LksLesson(
+                        title = "Матанализ",
+                        entries = listOf(
+                            LksEntry(date = "2026-10-20", marks = listOf(LksMark("5"))),
+                            LksEntry(date = "2026-10-29", marks = listOf(LksMark("4"))),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val after = LksClient.toSnapshot(
+            LksJournal(
+                listOf(
+                    LksLesson(
+                        title = "Матанализ",
+                        entries = listOf(
+                            LksEntry(date = "2026-10-15", marks = listOf(LksMark("3"))),
+                            LksEntry(date = "2026-10-20", marks = listOf(LksMark("5"))),
+                            LksEntry(date = "2026-10-29", marks = listOf(LksMark("4"))),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val fresh = MoodleClient.changes(before, after)
+        assertEquals(1, fresh.size)
+        assertEquals("3", fresh.single().second.grade)
+    }
 }

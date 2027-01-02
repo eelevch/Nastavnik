@@ -67,7 +67,13 @@ import java.util.Locale
 /** Все тетради: новая (с выбором бумаги), из фото, из PDF, и сетка тетрадей с превью первой страницы. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NotebooksScreen(resumeTick: Int, onBack: () -> Unit, onOpen: (Long) -> Unit, readOnly: Boolean = false) {
+fun NotebooksScreen(
+    resumeTick: Int,
+    onBack: () -> Unit,
+    onOpen: (Long) -> Unit,
+    readOnly: Boolean = false,
+    showBack: Boolean = true,
+) {
     val context = LocalContext.current
     val nbs = context.app.notebooks
     val scope = rememberCoroutineScope()
@@ -75,7 +81,7 @@ fun NotebooksScreen(resumeTick: Int, onBack: () -> Unit, onOpen: (Long) -> Unit,
     var list by remember { mutableStateOf<List<NotebookMeta>?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(reload, resumeTick) { list = withContext(Dispatchers.IO) { nbs.store.list() } }
+    LaunchedEffect(reload, resumeTick) { list = withContext(nbs.disk) { nbs.store.list() } }
 
     val importers = rememberImporters(
         onImages = { uris ->
@@ -91,12 +97,13 @@ fun NotebooksScreen(resumeTick: Int, onBack: () -> Unit, onOpen: (Long) -> Unit,
                 busy = "Открываю PDF…"
                 val m = nbs.importPdf(uri)
                 busy = null
-                if (m != null) onOpen(m.id) else problem = "Не получилось открыть PDF. Может, он защищён паролем?"
+                if (m != null) onOpen(m.id) else problem = "Для записи поверх PDF выберите документ до ${app.nastavnik.ink.Notebooks.MAX_PDF_PAGES} страниц без пароля. Для чтения откройте «Учебники»."
             }
         },
     )
 
-    ScreenScaffold(title = if (readOnly) "Конспекты" else "Тетради", onBack = onBack) {
+    val pdfExporter = rememberNotebookPdfExporter()
+    ScreenScaffold(title = if (readOnly) "Конспекты" else "Тетради", onBack = if (showBack) onBack else null) {
         if (readOnly) {
             // Телефон: тетради приходят с планшета — смотреть можно, писать стилусом — там.
             Text(
@@ -109,7 +116,15 @@ fun NotebooksScreen(resumeTick: Int, onBack: () -> Unit, onOpen: (Long) -> Unit,
                 return@ScreenScaffold
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items.forEach { m -> NotebookCard(m, onOpen = { onOpen(m.id) }, onChanged = { reload++ }, readOnly = true) }
+                items.forEach { m ->
+                    NotebookCard(
+                        m = m,
+                        onOpen = { onOpen(m.id) },
+                        onChanged = { reload++ },
+                        readOnly = true,
+                        onExportPdf = { pdfExporter.exportMeta(m) },
+                    )
+                }
             }
             return@ScreenScaffold
         }
@@ -152,7 +167,8 @@ fun NotebooksScreen(resumeTick: Int, onBack: () -> Unit, onOpen: (Long) -> Unit,
                     PaperChoice(p) {
                         scope.launch {
                             val subj = newNotebookSubject.trim()
-                            val (m, _) = withContext(Dispatchers.IO) { nbs.store.create(nbs.defaultTitle(), p, subject = subj) }
+                            val inf = context.app.settings.defaultInfiniteCanvas()
+                            val (m, _) = withContext(Dispatchers.IO) { nbs.store.create(nbs.defaultTitle(), p, subject = subj, infinite = inf) }
                             onOpen(m.id)
                         }
                     }
@@ -209,7 +225,13 @@ fun NotebooksScreen(resumeTick: Int, onBack: () -> Unit, onOpen: (Long) -> Unit,
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             filtered.forEach { m ->
-                NotebookCard(m, onOpen = { onOpen(m.id) }, onChanged = { reload++ }, existingSubjects = uniqueSubjects)
+                NotebookCard(
+                    m = m,
+                    onOpen = { onOpen(m.id) },
+                    onChanged = { reload++ },
+                    existingSubjects = uniqueSubjects,
+                    onExportPdf = { pdfExporter.exportMeta(m) },
+                )
             }
         }
     }
@@ -244,7 +266,8 @@ internal fun PaperPreview(p: Paper) {
     val line = Color(PageDrawer.RULE)
     val margin = Color(PageDrawer.MARGIN)
     Canvas(Modifier.fillMaxSize().padding(6.dp)) {
-        val cell = size.width / 10f
+        if (size.width <= 1f || size.height <= 1f) return@Canvas
+        val cell = (size.width / 10f).coerceAtLeast(2f)
         when (p) {
             Paper.GRID -> {
                 var y = cell
@@ -271,10 +294,18 @@ internal fun PaperPreview(p: Paper) {
     }
 }
 
-private val dateFmt = SimpleDateFormat("d MMMM, HH:mm", Locale("ru"))
+private val dateFmt: SimpleDateFormat
+    get() = SimpleDateFormat("d MMMM, HH:mm", Locale.forLanguageTag("ru"))
 
 @Composable
-private fun NotebookCard(m: NotebookMeta, onOpen: () -> Unit, onChanged: () -> Unit, readOnly: Boolean = false, existingSubjects: List<String> = emptyList()) {
+private fun NotebookCard(
+    m: NotebookMeta,
+    onOpen: () -> Unit,
+    onChanged: () -> Unit,
+    readOnly: Boolean = false,
+    existingSubjects: List<String> = emptyList(),
+    onExportPdf: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val nbs = context.app.notebooks
     val scope = rememberCoroutineScope()
@@ -287,7 +318,7 @@ private fun NotebookCard(m: NotebookMeta, onOpen: () -> Unit, onChanged: () -> U
         value = withContext(Dispatchers.IO) {
             val f = nbs.store.thumb(m.id)
             if (!f.exists()) runCatching { nbs.store.loadPages(m).firstOrNull()?.let { nbs.saveThumb(m, it) } }
-            f.takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
+            f.takeIf { it.exists() }?.let { runCatching { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }.getOrNull() }
         }
     }
     Column(
@@ -314,6 +345,21 @@ private fun NotebookCard(m: NotebookMeta, onOpen: () -> Unit, onChanged: () -> U
                 Image(t, contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
             } else {
                 Icon(painterResource(R.drawable.ic_notebook), contentDescription = null, tint = Brand.Ink.copy(alpha = 0.3f), modifier = Modifier.size(36.dp))
+            }
+            if (m.audioTracks.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xD90D1321))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(painterResource(R.drawable.ic_mic), contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                    Text("${m.audioTracks.size}", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                }
             }
         }
         if (m.subject.isNotBlank()) {
@@ -345,9 +391,27 @@ private fun NotebookCard(m: NotebookMeta, onOpen: () -> Unit, onChanged: () -> U
                     Icon(painterResource(R.drawable.ic_more), contentDescription = "Действия с тетрадью", tint = Brand.Ink, modifier = Modifier.size(20.dp))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
+                    if (onExportPdf != null) {
+                        DropdownMenuItem(text = { Text("Экспорт в PDF") }, onClick = { menu = false; onExportPdf() })
+                    }
                     DropdownMenuItem(text = { Text(if (m.subject.isNotBlank()) "Группа: ${m.subject}" else "Добавить в группу…") }, onClick = { menu = false; choosingSubject = true })
                     DropdownMenuItem(text = { Text("Переименовать") }, onClick = { menu = false; renaming = true })
                     DropdownMenuItem(text = { Text("Удалить") }, onClick = { menu = false; confirm = true })
+                }
+            } else if (onExportPdf != null) {
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable { onExportPdf() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_pdf),
+                        contentDescription = "Экспорт в PDF",
+                        tint = Brand.Ink,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         }
@@ -420,7 +484,14 @@ private fun NotebookCard(m: NotebookMeta, onOpen: () -> Unit, onChanged: () -> U
             text = { Text("«${m.title}» и все её страницы удалятся без возможности вернуть.", color = MaterialTheme.colorScheme.onSurfaceVariant) },
             confirmButton = {
                 InkButton("Удалить", danger = true) {
-                    scope.launch { withContext(Dispatchers.IO) { nbs.store.delete(m.id) }; onChanged() }
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            nbs.store.delete(m.id)
+                            nbs.forget(m.id)
+                        }
+                        context.app.sync.soon()
+                        onChanged()
+                    }
                     confirm = false
                 }
             },

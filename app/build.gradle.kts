@@ -18,16 +18,34 @@ android {
         targetSdk = 36
         // Номер сборки GitHub Actions: каждая новая сборка «новее» предыдущей — по нему приложение
         // находит обновление в GitHub Releases и ставит его поверх.
-        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 182
-        versionCode = maxOf(build, 10529)
-        versionName = "1.5.29"
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 20501
+        versionCode = maxOf(build, 20501)
+        versionName = "2.5.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        testProguardFiles("proguard-rules.pro")
         buildConfigField("boolean", "STUDENT", "false")
+        buildConfigField("boolean", "SELF_UPDATE", "true")
         buildConfigField("String", "APK_NAME", "\"nastavnik.apk\"")
+        val gatewayUrl = (project.findProperty("nastavnikGatewayUrl") as? String)?.trim().orEmpty()
+        buildConfigField("String", "GATEWAY_URL", "\"$gatewayUrl\"")
     }
 
-    testBuildType = "release"
+    flavorDimensions += "edition"
+    productFlavors {
+        create("sirius") {
+            dimension = "edition"
+            buildConfigField("boolean", "MASS", "false")
+            resValue("string", "edition_name", "Наставник · Сириус")
+        }
+        create("mass") {
+            dimension = "edition"
+            applicationIdSuffix = ".mass"
+            versionName = "2.5.1"
+            versionCode = 20501
+            buildConfigField("boolean", "MASS", "true")
+            buildConfigField("String", "APK_NAME", "\"nastavnik-mass.apk\"")
+            resValue("string", "edition_name", "Наставник")
+        }
+    }
 
     val keystorePropsFile = rootProject.file("keystore.properties")
     val keystoreProps = Properties()
@@ -97,6 +115,18 @@ android {
     androidResources {
         // Шрифты KaTeX уже сжаты (woff2), а WebView читает assets напрямую.
         noCompress += listOf("woff2")
+        localeFilters += listOf("ru", "en")
+    }
+
+    packaging {
+        resources {
+            excludes += listOf(
+                "DebugProbesKt.bin",
+                "META-INF/*.kotlin_module",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+            )
+        }
     }
 
     testOptions {
@@ -135,6 +165,7 @@ dependencies {
     implementation(libs.androidx.security.crypto)
     implementation(libs.okhttp)
     implementation(libs.androidx.webkit)
+    implementation(libs.androidx.input.motionprediction)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 

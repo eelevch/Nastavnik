@@ -30,6 +30,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -56,6 +57,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,7 +99,7 @@ private enum class DockMode { IDLE, COMPOSE }
  * - tap — быстрый вопрос / возврат скрытого ответа;
  * - long press — голосовой вопрос;
  * - double tap — открыть полный чат;
- * умеет уклоняться в противоположный нижний угол, если перо приближается к нему.
+ * положение можно изменить перетаскиванием.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -126,16 +128,12 @@ fun BoxScope.MentorDock(
     var question by rememberSaveable(ctl.notebookId) { mutableStateOf("") }
     var dragDismissPx by remember(answer?.seq) { mutableFloatStateOf(0f) }
 
-    val defaultEnd = !ctl.railRight
-    val penNearBottom = ctl.writing && ctl.penNormY > 0.68f
-    val dodge = penNearBottom && if (defaultEnd) ctl.penNormX > 0.60f else ctl.penNormX < 0.40f
-    val alignEnd = if (dodge) !defaultEnd else defaultEnd
-    val targetBias = if (alignEnd) 1f else -1f
-    val animBias by animateFloatAsState(
-        targetValue = targetBias,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 260f),
-        label = "dockBias",
-    )
+    val density = LocalDensity.current
+
+    // Убрано автоматическое уклонение (penNearBottom / dodge), из-за которого при письме маркером внизу
+    // кнопка хаотично прыгала из стороны в сторону. Теперь кнопка стабильна и свободно перетаскивается куда удобно.
+    val alignEnd = ctl.dockX >= 0.5f
+    val openBelow = ctl.dockY < 0.34f
 
     val pending = answer != null && answer.actions.isNotEmpty() && ctl.actionStates[answer.seq] == "PENDING"
     val hasContent = answer != null && (answer.marks.isNotEmpty() || answer.errorText != null || pending)
@@ -172,10 +170,10 @@ fun BoxScope.MentorDock(
 
     BackHandler(enabled = mode == DockMode.COMPOSE) { mode = DockMode.IDLE }
 
-    val origin = TransformOrigin(if (alignEnd) 1f else 0f, 1f)
+    val origin = TransformOrigin(if (alignEnd) 1f else 0f, if (openBelow) 0f else 1f)
     val enterAnim = fadeIn(tween(180)) +
         scaleIn(initialScale = 0.85f, transformOrigin = origin) +
-        slideInVertically(tween(180)) { it / 6 }
+        slideInVertically(tween(180)) { if (openBelow) -it / 6 else it / 6 }
     val exitAnim = fadeOut(tween(140)) +
         scaleOut(targetScale = 0.92f, transformOrigin = origin)
 
@@ -188,40 +186,73 @@ fun BoxScope.MentorDock(
     )
 
     val pulse = rememberInfiniteTransition(label = "orbPulse")
-    val breatheScale by pulse.animateFloat(
+    val breatheScaleState = pulse.animateFloat(
         initialValue = 1f,
         targetValue = 1.035f,
         animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "orbBreathe",
     )
-    val badgeAlpha by pulse.animateFloat(
+    val badgeAlphaState = pulse.animateFloat(
         initialValue = 0.6f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "badgePulse",
     )
 
+    val latestToggleVoice by rememberUpdatedState(onToggleVoice)
+    val latestOpenChat by rememberUpdatedState(onOpenChat)
+
     var orbPressed by remember { mutableStateOf(false) }
-    val pressScale by animateFloatAsState(
-        targetValue = if (orbPressed) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = 600f),
+    var draggingOrb by remember { mutableStateOf(false) }
+    var dragPosX by remember { mutableFloatStateOf(0f) }
+    var dragPosY by remember { mutableFloatStateOf(0f) }
+    val pressScaleState = animateFloatAsState(
+        targetValue = when {
+            draggingOrb -> 1.08f
+            orbPressed -> 0.90f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = 560f),
         label = "orbPress",
     )
-    val effectiveBreathe = if (mode == DockMode.IDLE && !busy) breatheScale else 1f
+    val shouldBreathe = mode == DockMode.IDLE && !busy && !draggingOrb
     val showBadge = !showReply && ((unreadSeq != 0L && answer?.seq == unreadSeq) || pending)
     val colAlign = if (alignEnd) Alignment.End else Alignment.Start
-    val density = LocalDensity.current
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
-            .align(BiasAlignment(animBias, 1f))
-            .padding(16.dp)
+            .fillMaxSize()
             .zIndex(3f),
-        horizontalAlignment = colAlign,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val scale = ctl.dockScale / 100f
+        val orbSizeDp = 62.dp * scale
+        val padDp = 12.dp
+        val orbPx = with(density) { orbSizeDp.toPx() }
+        val padPx = with(density) { padDp.toPx() }
+        val maxWpx = with(density) { maxWidth.toPx() }
+        val maxHpx = with(density) { maxHeight.toPx() }
+        val minX = padPx
+        val maxX = (maxWpx - orbPx - padPx).coerceAtLeast(minX)
+        val minY = padPx
+        val maxY = (maxHpx - orbPx - padPx).coerceAtLeast(minY)
+        val spanX = (maxX - minX).coerceAtLeast(1f)
+        val spanY = (maxY - minY).coerceAtLeast(1f)
+
+        val orbX = if (draggingOrb) dragPosX else (minX + spanX * ctl.dockX).coerceIn(minX, maxX)
+        val orbY = if (draggingOrb) dragPosY else (minY + spanY * ctl.dockY).coerceIn(minY, maxY)
+
+        // Всплывающие элементы (голос, статус, композер, ответ) — рядом с орбом, не двигая его.
+        val popupMaxW = (maxWidth - 24.dp).coerceAtMost(356.dp).coerceAtLeast(220.dp)
+        val popupHorizontalBias = ((ctl.dockX * 2f) - 1f).coerceIn(-1f, 1f)
+        val popupVerticalBias = if (openBelow) -1f else 1f
+        val popupTopPad = if (openBelow) with(density) { (orbY + orbPx + 8.dp.toPx()).toDp() }.coerceAtLeast(12.dp) else 12.dp
+        val popupBottomPad = if (!openBelow) with(density) { (maxHpx - orbY + 8.dp.toPx()).toDp() }.coerceAtLeast(12.dp) else 12.dp
+
         Column(
-            modifier = Modifier.widthIn(max = 340.dp),
+            modifier = Modifier
+                .align(BiasAlignment(popupHorizontalBias, popupVerticalBias))
+                .padding(start = 12.dp, end = 12.dp, top = popupTopPad, bottom = popupBottomPad)
+                .widthIn(max = popupMaxW),
             horizontalAlignment = colAlign,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -291,13 +322,17 @@ fun BoxScope.MentorDock(
                 ) {
                     problem?.let { p ->
                         StatusLine(p, Tone.ERROR)
-                        if (p.contains("настройки")) LinkText("Открыть настройки", onClick = onOpenSettings)
+                        if (p.contains("настройки", ignoreCase = true)) LinkText("Открыть настройки", onClick = onOpenSettings)
                     }
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        NoScreenshotToggleButton(
+                            active = ctl.textOnlyChat,
+                            onClick = { ctl.toggleTextOnlyChat() },
+                        )
                         VoiceWaveButton(listening = listening, voiceRms = voiceRms, onClick = onToggleVoice)
                         CompactInputField(
                             value = question,
@@ -311,6 +346,7 @@ fun BoxScope.MentorDock(
                                 }
                             },
                             enabled = !busy,
+                            placeholder = if (ctl.textOnlyChat) "Без скрина…" else "Свой вопрос…",
                             modifier = Modifier.weight(1f),
                         )
                         Box(
@@ -327,6 +363,17 @@ fun BoxScope.MentorDock(
                         ) {
                             Icon(painterResource(R.drawable.ic_panel), contentDescription = null, tint = Brand.InkSoft, modifier = Modifier.size(16.dp))
                         }
+                    }
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Размер кнопки", color = Brand.Ink)
+                        LinkText("−", Modifier.padding(4.dp)) { ctl.resizeDock(ctl.dockScale - 25) }
+                        LinkText("${ctl.dockScale}%") { ctl.resizeDock(100) }
+                        LinkText("+", Modifier.padding(4.dp)) { ctl.resizeDock(ctl.dockScale + 25) }
                     }
 
                     val primaryActions = remember {
@@ -533,30 +580,58 @@ fun BoxScope.MentorDock(
             }
         }
 
-        // Сам живой орб в углу листа
+        // Сам живой орб: свободно перетаскивается в любую точку листа и запоминает позицию.
         Box(
             modifier = Modifier
-                .size(62.dp)
-                .offset { IntOffset(0, nodY.value.dp.roundToPx()) },
+                .offset { IntOffset(orbX.roundToInt(), (orbY + nodY.value.dp.toPx()).roundToInt()) }
+                .size(orbSizeDp),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(56.dp * scale)
                     .graphicsLayer {
-                        val s = effectiveBreathe * pressScale
+                        val b = if (shouldBreathe) breatheScaleState.value else 1f
+                        val s = b * pressScaleState.value
                         scaleX = s
                         scaleY = s
                     }
                     .drawBehind {
+                        val glowR = (size.minDimension * 0.85f).coerceAtLeast(1f)
                         drawCircle(
                             brush = Brush.radialGradient(
-                                listOf(glowColor.copy(alpha = glowAlpha), Color.Transparent),
+                                listOf(glowColor.copy(alpha = if (draggingOrb) 0.45f else glowAlpha), Color.Transparent),
+                                radius = glowR,
                             ),
-                            radius = size.minDimension * 0.85f,
+                            radius = glowR,
                         )
                     }
                     .glass(CircleShape, 10.dp, strong = true)
+                    .then(if (draggingOrb) Modifier.border(1.5.dp, Brand.Accent.copy(alpha = 0.7f), CircleShape) else Modifier)
+                    .pointerInput(minX, maxX, minY, maxY, spanX, spanY) {
+                        detectDragGestures(
+                            onDragStart = {
+                                draggingOrb = true
+                                orbPressed = false
+                                mode = DockMode.IDLE
+                                dragPosX = (minX + spanX * ctl.dockX).coerceIn(minX, maxX)
+                                dragPosY = (minY + spanY * ctl.dockY).coerceIn(minY, maxY)
+                            },
+                            onDragEnd = {
+                                val nx = ((dragPosX - minX) / spanX).coerceIn(0f, 1f)
+                                val ny = ((dragPosY - minY) / spanY).coerceIn(0f, 1f)
+                                draggingOrb = false
+                                ctl.moveDock(nx, ny)
+                            },
+                            onDragCancel = {
+                                draggingOrb = false
+                            },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            dragPosX = (dragPosX + dragAmount.x).coerceIn(minX, maxX)
+                            dragPosY = (dragPosY + dragAmount.y).coerceIn(minY, maxY)
+                        }
+                    }
                     .pointerInput(answer?.seq, listening, unreadSeq, dismissedSeq) {
                         detectTapGestures(
                             onPress = {
@@ -565,8 +640,9 @@ fun BoxScope.MentorDock(
                                 orbPressed = false
                             },
                             onTap = {
+                                if (draggingOrb) return@detectTapGestures
                                 if (listening) {
-                                    onToggleVoice()
+                                    latestToggleVoice()
                                 } else if (unreadSeq != 0L && answer != null && unreadSeq == answer.seq && dismissedSeq == answer.seq) {
                                     dismissedSeq = 0L
                                     unreadSeq = 0L
@@ -574,37 +650,47 @@ fun BoxScope.MentorDock(
                                     mode = if (mode == DockMode.IDLE) DockMode.COMPOSE else DockMode.IDLE
                                 }
                             },
-                            onLongPress = { onToggleVoice() },
+                            onLongPress = {
+                                if (!draggingOrb) latestToggleVoice()
+                            },
                             onDoubleTap = {
-                                mode = DockMode.IDLE
-                                onOpenChat()
+                                if (!draggingOrb) {
+                                    mode = DockMode.IDLE
+                                    latestOpenChat()
+                                }
                             },
                         )
                     }
                     .semantics {
-                        contentDescription = "Наставник: нажми — вопрос, удерживай — голос, двойное нажатие — чат"
+                        contentDescription = "Наставник: нажми — вопрос, потяни — перенести, удерживай — голос, двойное нажатие — чат"
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 val writingNow = ctl.writing
-                if (ctl.autoCheckProgress > 0.02f && !busy && !writingNow) {
+                if (!busy && !writingNow) {
                     Canvas(Modifier.fillMaxSize().padding(2.dp)) {
-                        drawArc(
-                            color = glowColor,
-                            startAngle = -90f,
-                            sweepAngle = ctl.autoCheckProgress * 360f,
-                            useCenter = false,
-                            style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round),
-                        )
+                        val progress = ctl.autoCheckProgress
+                        if (progress > 0.02f) {
+                            drawArc(
+                                color = glowColor,
+                                startAngle = -90f,
+                                sweepAngle = progress * 360f,
+                                useCenter = false,
+                                style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                        }
                     }
                 }
+                val hasError = answer?.errorText != null || answer?.marks?.any { it.kind == app.nastavnik.ai.MarkKind.ERROR } == true
+                val isHappy = answer?.done == true || answer?.allGood == true
                 MascotIcon(
-                    writing = writingNow,
                     thinking = busy,
                     speaking = isSpeaking,
                     listening = listening,
+                    happy = !busy && isHappy,
+                    alert = !busy && hasError,
                     voiceLevel = voiceRms,
-                    sizeDp = 46.dp,
+                    sizeDp = 46.dp * scale,
                     gazeTarget = gazeTarget,
                 )
             }
@@ -615,8 +701,9 @@ fun BoxScope.MentorDock(
                         .align(Alignment.TopEnd)
                         .padding(3.dp)
                         .size(9.dp)
+                        .graphicsLayer { alpha = badgeAlphaState.value }
                         .clip(CircleShape)
-                        .background(Brand.Accent.copy(alpha = badgeAlpha)),
+                        .background(Brand.Accent),
                 )
             }
         }

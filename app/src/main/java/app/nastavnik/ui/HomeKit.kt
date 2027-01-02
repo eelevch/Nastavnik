@@ -94,16 +94,45 @@ private fun greeting(hour: Int) = when (hour) {
     else -> "Доброй ночи"
 }
 
-/** Шапка: дата с приветствием мелко, крупно — что сейчас; справа кнопки. */
+/** Шапка: дата с приветствием мелко (в экспериментальном стиле — акцентной капсулой), крупно — что сейчас; справа кнопки. */
 @Composable
 fun HomeHeader(now: LocalDateTime, status: String, actions: @Composable RowScope.() -> Unit) {
+    val exp = Brand.experimental
+    val dateLine = now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", ru)).replaceFirstChar { it.titlecase(ru) } + " · " + greeting(now.hour) +
+        LocalContext.current.app.settings.learnerName().let { if (it.isBlank()) "" else ", $it" }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (exp) 8.dp else 2.dp)) {
+            if (exp) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Brand.Accent.copy(alpha = if (Brand.dark) 0.16f else 0.10f))
+                        .border(0.75.dp, Brand.Accent.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(Brand.Accent))
+                    Text(
+                        dateLine.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Brand.Accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Text(
+                    dateLine,
+                    style = MaterialTheme.typography.labelLarge, color = Brand.InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
-                now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", ru)).replaceFirstChar { it.titlecase(ru) } + " · " + greeting(now.hour),
-                style = MaterialTheme.typography.labelLarge, color = Brand.InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                status,
+                style = if (exp) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            Text(status, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         actions()
     }
@@ -157,18 +186,23 @@ private fun DayStrip(day: List<Lesson>, now: LocalDateTime, focus: Lesson?) {
     val target = day.indexOf(focus).takeIf { it >= 0 } ?: day.lastIndex
     LaunchedEffect(target) { list.animateScrollToItem((target - 1).coerceAtLeast(0)) }
     LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        itemsIndexed(day, key = { _, l -> l.id }) { _, l ->
+        itemsIndexed(day, key = { i, l -> "${i}_${l.id}" }) { _, l ->
             val start = l.startsAt()
             val end = l.endsAt() ?: start?.plusMinutes(90)
             val past = end != null && !now.isBefore(end)
             val live = start != null && end != null && !now.isBefore(start) && now.isBefore(end)
-            val shape = RoundedCornerShape(16.dp)
+            val exp = Brand.experimental
+            val shape = RoundedCornerShape(if (exp) 14.dp else 16.dp)
             Column(
                 Modifier
                     .width(124.dp)
                     .clip(shape)
-                    .background(if (live) Brand.Accent.copy(alpha = 0.12f) else Brand.Ink.copy(alpha = if (past) 0.02f else 0.04f))
-                    .border(if (live) 1.2.dp else 0.dp, if (live) Brand.Accent else Brand.Line.copy(alpha = 0f), shape)
+                    .background(if (live) Brand.Accent.copy(alpha = if (exp && Brand.dark) 0.18f else 0.12f) else Brand.Ink.copy(alpha = if (past) 0.02f else 0.04f))
+                    .border(
+                        if (live) 1.2.dp else if (exp) 0.6.dp else 0.dp,
+                        if (live) Brand.Accent else if (exp) Brand.Line else Brand.Line.copy(alpha = 0f),
+                        shape,
+                    )
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -193,35 +227,53 @@ fun HomeTile(
     extra: @Composable ColumnScope.() -> Unit = {},
 ) {
     val src = remember { MutableInteractionSource() }
+    val exp = Brand.experimental
+    val shape = RoundedCornerShape(if (exp) 18.dp else 24.dp)
+    val badgeShape = if (exp) RoundedCornerShape(11.dp) else CircleShape
     Column(
         modifier
             .heightIn(min = 124.dp)
             .enter()
             .pressable(src)
-            .glass(RoundedCornerShape(24.dp), 10.dp)
-            .border(0.8.dp, Brand.Line.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
+            .glass(shape, 10.dp)
+            .then(if (exp) Modifier else Modifier.border(0.8.dp, Brand.Line.copy(alpha = 0.45f), shape))
             .clickable(src, indication = ripple(), onClick = onClick)
             .padding(14.dp),
     ) {
         Box(
-            Modifier.size(32.dp).clip(CircleShape).background(if (accent) Brand.Accent else Brand.Accent.copy(alpha = 0.12f)),
+            Modifier
+                .size(36.dp)
+                .clip(badgeShape)
+                .background(if (accent) Brand.Accent else Brand.Accent.copy(alpha = if (exp && Brand.dark) 0.18f else 0.12f))
+                .then(if (exp && !accent) Modifier.border(0.75.dp, Brand.Accent.copy(alpha = 0.25f), badgeShape) else Modifier),
             contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(icon), contentDescription = null, tint = if (accent) Brand.OnAccent else Brand.Accent, modifier = Modifier.size(17.dp)) }
-        Text(big, style = MaterialTheme.typography.headlineSmall, maxLines = 1, modifier = Modifier.padding(top = 10.dp))
+        ) { Icon(painterResource(icon), contentDescription = null, tint = if (accent) Brand.OnAccent else Brand.Accent, modifier = Modifier.size(18.dp)) }
+        Text(big, style = if (exp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall, maxLines = 1, modifier = Modifier.padding(top = 10.dp))
         Text(caption, style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft, maxLines = 2, overflow = TextOverflow.Ellipsis)
         extra()
     }
 }
 
-/** Плитка «Карточки»: сколько ждёт повторения. */
+/** Плитка «Конспекты» для компактного размера на телефоне. */
 @Composable
-fun CardsTile(modifier: Modifier, due: Int, go: (String) -> Unit) = HomeTile(
+fun NotebooksTile(modifier: Modifier, count: Int, go: (String) -> Unit) = HomeTile(
     modifier = modifier,
-    icon = R.drawable.ic_cards,
-    big = if (due > 0) due.toString() else "✓",
-    caption = if (due > 0) ruPlural(due, "карточка ждёт", "карточки ждут", "карточек ждут") else "всё повторено",
-    accent = due > 0,
-    onClick = { go(MainActivity.SCREEN_REVIEW) },
+    icon = R.drawable.ic_notebook,
+    big = if (count > 0) count.toString() else "Открыть",
+    caption = if (count > 0) ruPlural(count, "конспект", "конспекта", "конспектов") else "конспекты",
+    accent = false,
+    onClick = { go(MainActivity.SCREEN_NOTEBOOKS) },
+)
+
+/** Плитка «Прогресс»: активность и темы с ошибками. */
+@Composable
+fun ProgressTile(modifier: Modifier, go: (String) -> Unit) = HomeTile(
+    modifier = modifier,
+    icon = R.drawable.ic_chart,
+    big = "Рост",
+    caption = "активность и темы",
+    accent = false,
+    onClick = { go(MainActivity.SCREEN_PROGRESS) },
 )
 
 /** Ближайший экзамен. */
@@ -278,15 +330,12 @@ fun SectionsGrid(go: (String) -> Unit, columns: Int, items: List<Triple<Int, Str
     }
 }
 
-/** Разделы планшета для сетки. */
+/** Разделы планшета для сетки на главном экране. */
 val TABLET_SECTIONS = listOf(
     Triple(R.drawable.ic_calendar, "Расписание", MainActivity.SCREEN_SCHEDULE),
     Triple(R.drawable.ic_chart, "Оценки", MainActivity.SCREEN_GRADES),
-    Triple(R.drawable.ic_target, "Тренировка", MainActivity.SCREEN_TRAINING),
     Triple(R.drawable.ic_chart, "Прогресс", MainActivity.SCREEN_PROGRESS),
     Triple(R.drawable.ic_calendar, "Экзамены", MainActivity.SCREEN_EXAMS),
-    Triple(R.drawable.ic_history, "История", MainActivity.SCREEN_HISTORY),
-    Triple(R.drawable.ic_note, "Чистовик", MainActivity.SCREEN_CLEAN),
 )
 
 /**
@@ -317,7 +366,7 @@ fun PlanCard(resumeTick: Int) {
             }
         }
         if (!usage) LinkText("Учитывать время в телефоне") {
-            context.startActivity(DayPlan.usageIntent())
+            runCatching { context.startActivity(DayPlan.usageIntent()) }
         }
     }
 }

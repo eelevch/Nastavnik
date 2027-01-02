@@ -3,8 +3,8 @@ package app.nastavnik.study
 import android.content.Context
 import android.media.MediaPlayer
 import android.media.AudioAttributes
+import app.nastavnik.BuildConfig
 import app.nastavnik.NastavnikApp
-import app.nastavnik.ai.AiProvider
 import kotlinx.coroutines.*
 import java.io.File
 import kotlin.coroutines.resume
@@ -25,10 +25,18 @@ class Speaker(private val context: Context) {
     private var audioFile: File? = null
     private val _problem = MutableStateFlow<String?>(null)
     val problem = _problem.asStateFlow()
-    fun neuralEnabled() = prefs.getBoolean("neural", true)
+    fun neuralEnabled() = prefs.getBoolean("neural", !BuildConfig.MASS)
     fun setNeural(enabled: Boolean) { stop(); prefs.edit().putBoolean("neural", enabled).apply() }
-    fun neuralVoice() = prefs.getString("neural_voice", "Aoede") ?: "Aoede"
-    fun setNeuralVoice(name: String) { stop(); prefs.edit().putString("neural_voice", name).apply() }
+    internal fun fishModel() = FishModel.fromId(prefs.getString("fish_model", null))
+    internal fun setFishModel(model: FishModel) {
+        if (model == fishModel()) return
+        stop()
+        _problem.value = null
+        prefs.edit().putString("fish_model", model.id).apply()
+    }
+
+    fun neuralVoice() = prefs.getString("fish_voice", null) ?: NeuralSpeech.DEFAULT_VOICE
+    fun setNeuralVoice(name: String) { stop(); prefs.edit().putString("fish_voice", name).apply() }
     val neuralVoices get() = NeuralSpeech.voices
     private var tts: TextToSpeech? = null
     private val prefs = context.applicationContext.getSharedPreferences("speaker", Context.MODE_PRIVATE)
@@ -50,42 +58,60 @@ class Speaker(private val context: Context) {
     val wordBeat = _wordBeat.asStateFlow()
 
     /** Прочитать текст подсказки (Markdown + LaTeX). Новое чтение прерывает предыдущее. */
-    fun speak(markdown: String) {
+    fun speak(markdown: String) = play(markdown, preview = false)
+
+    fun previewFish() = play("Привет! Я помогу разобраться с задачей.", preview = true)
+
+    private fun play(markdown: String, preview: Boolean) {
         val text = SpeakText.from(markdown)
         if (text.isBlank()) return
         stop()
         _problem.value = null
         if (neuralEnabled()) {
             val app = context.applicationContext as? NastavnikApp
-            val prefVoice = app?.settings?.ttsVoice() ?: "female"
-            val geminiKey = app?.settings?.apiKey(AiProvider.GEMINI).orEmpty()
+            val key = app?.settings?.fishKey().orEmpty()
+            if (key.isBlank()) {
+                if (preview) _problem.value = "Введи API-ключ Fish Audio." else speakSystem(text)
+                return
+            }
+            val voice = neuralVoice()
+            val selected = fishModel()
             _isSpeaking.value = true
             val generation = playbackGeneration
             neuralJob = scope.launch {
+                var model = selected
+                var playing = false
                 try {
                     // Последовательные фрагменты позволяют читать длинные ответы целиком.
                     for (chunk in NeuralSpeech.chunks(text)) {
-                        val (bytes, ext) = withContext(Dispatchers.IO) {
-                            // Бесплатный живой нейронный голос (Edge Neural TTS) работает без ключа!
-                            // Если пользователь выбрал Gemini и есть ключ — пробуем Gemini, иначе сразу бесплатный Edge Neural.
-                            runCatching {
-                                EdgeNeuralSpeech.generate(chunk, female = prefVoice != "male") to ".mp3"
-                            }.getOrElse {
-                                if (geminiKey.isNotBlank()) {
-                                    NeuralSpeech.generate(geminiKey, chunk, neuralVoice()) to ".wav"
-                                } else {
-                                    throw it
-                                }
-                            }
+                        playing = false
+                        val (used, bytes) = NeuralSpeech.withFreeFallback(model) { requested ->
+                            ensureActive()
+                            model = requested
+                            NeuralSpeech.generate(key, chunk, voice, requested, client = app?.http)
                         }
+                        if (used != selected) {
+                            _problem.value = "${selected.label} вернула HTTP 402. Для этого ответа используется ${used.label}."
+                        }
+                        playing = true
                         ensureActive()
-                        val file = File.createTempFile("mentor-voice-", ext, context.cacheDir)
+                        val file = File.createTempFile("mentor-voice-", ".mp3", context.cacheDir)
                         audioFile = file
                         withContext(Dispatchers.IO) { file.writeBytes(bytes) }
                         ensureActive()
                         suspendCancellableCoroutine<Unit> { continuation ->
                             val media = MediaPlayer()
                             player = media
+                            continuation.invokeOnCancellation {
+                                runCatching {
+                                    media.setOnPreparedListener(null)
+                                    media.setOnCompletionListener(null)
+                                    media.setOnErrorListener(null)
+                                    media.reset()
+                                    media.release()
+                                }
+                                if (player === media) player = null
+                            }
                             media.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                             media.setOnCompletionListener { if (continuation.isActive) continuation.resume(Unit) }
@@ -93,24 +119,34 @@ class Speaker(private val context: Context) {
                                 if (continuation.isActive) continuation.resumeWithException(IllegalStateException("Не удалось воспроизвести голос"))
                                 true
                             }
-                            media.setDataSource(file.absolutePath)
-                            media.setOnPreparedListener { it.start() }
+                            file.inputStream().use { media.setDataSource(it.fd) }
+                            media.setOnPreparedListener { mp ->
+                                if (!continuation.isActive) return@setOnPreparedListener
+                                runCatching { mp.start() }.onFailure { err ->
+                                    if (continuation.isActive) continuation.resumeWithException(err)
+                                }
+                            }
                             media.prepareAsync()
                         }
                         releaseAudio()
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
-                    // Если нет сети — плавно переключаемся на встроенный системный TTS без ошибок
+                } catch (e: Exception) {
                     if (generation == playbackGeneration) {
+                        _problem.value = if (playing) {
+                            "Fish Audio · ${model.label}. Аудио получено, но Android не смог его воспроизвести."
+                        } else NeuralSpeech.failureMessage(e, model)
                         releaseAudio()
                         _isSpeaking.value = false
-                        speakSystem(text)
+                        if (!preview) speakSystem(text)
+                        return@launch
                     }
                 } finally {
-                    if (generation == playbackGeneration) {
+                    if (generation == playbackGeneration && player != null) {
                         releaseAudio()
+                    }
+                    if (generation == playbackGeneration && tts?.isSpeaking != true) {
                         _isSpeaking.value = false
                     }
                 }
@@ -131,15 +167,20 @@ class Speaker(private val context: Context) {
     }
 
     private fun initTts() {
-        tts = TextToSpeech(context.applicationContext) { status ->
-            ready = status == TextToSpeech.SUCCESS
-            if (ready) {
-                setupBestVoice()
-                setupProgressListener()
-                pending?.let { say(it) }
+        tts = runCatching {
+            TextToSpeech(context.applicationContext) { status ->
+                scope.launch {
+                    ready = status == TextToSpeech.SUCCESS
+                    val toSpeak = pending
+                    pending = null
+                    if (ready) {
+                        setupBestVoice()
+                        setupProgressListener()
+                        toSpeak?.let { say(it) }
+                    }
+                }
             }
-            pending = null
-        }
+        }.getOrNull()
     }
 
     private fun setupProgressListener() {
@@ -249,8 +290,18 @@ class Speaker(private val context: Context) {
     }
 
     private fun say(text: String) {
+        val engine = tts ?: return
+        val maxLen = (TextToSpeech.getMaxSpeechInputLength() - 100).coerceAtLeast(500)
         _isSpeaking.value = true
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hint_${System.currentTimeMillis()}")
+        if (text.length <= maxLen) {
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hint_${System.currentTimeMillis()}")
+        } else {
+            val parts = NeuralSpeech.chunks(text, maxLen)
+            parts.forEachIndexed { idx, part ->
+                val queueMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                engine.speak(part, queueMode, null, "hint_${System.currentTimeMillis()}_$idx")
+            }
+        }
     }
 
     private fun releaseAudio() {

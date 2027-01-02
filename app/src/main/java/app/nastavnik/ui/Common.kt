@@ -21,16 +21,20 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -74,24 +78,102 @@ fun Modifier.softCard(shape: Shape = RoundedCornerShape(24.dp), elevation: Dp = 
         .then(if (color != null) Modifier.background(color) else Modifier)
 
 /**
- * Карточка, как в приложении для родителя: ровная, цвета карточки темы (белая в светлой), без тени, блика и
- * кромки. Параметры [elevation] и [strong] остались от «стекла» — ни на что не влияют.
+ * Карточка: в стандартном стиле — ровная белая поверхность; в экспериментальном («Spatial Atelier») —
+ * студийная поверхность с направленной верхней specular-кромкой, тонким бликом и калиброванной глубиной.
  */
 @Suppress("UNUSED_PARAMETER")
-fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), elevation: Dp = 10.dp, strong: Boolean = false): Modifier =
-    this
-        .clip(shape)
-        .background(Brand.Glass)
+fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), elevation: Dp = 10.dp, strong: Boolean = false): Modifier {
+    val exp = Brand.experimental
+    val actualShape = if (exp && (shape == RoundedCornerShape(24.dp) || shape == RoundedCornerShape(28.dp) || shape == RoundedCornerShape(26.dp))) {
+        RoundedCornerShape(18.dp)
+    } else {
+        shape
+    }
+    return if (exp) {
+        val topRim = if (Brand.dark) Color.White.copy(alpha = if (strong) 0.22f else 0.16f) else Color.White.copy(alpha = 0.96f)
+        val bottomRim = if (Brand.dark) Color.White.copy(alpha = 0.04f) else Color(0x1E0F172A)
+        val surfaceBrush = if (Brand.dark) {
+            Brush.verticalGradient(
+                0f to lerp(Brand.Glass, Color.White, if (strong) 0.055f else 0.032f),
+                0.32f to Brand.Glass,
+                1f to lerp(Brand.Glass, Color.Black, 0.08f),
+            )
+        } else {
+            Brush.verticalGradient(
+                0f to Brand.Glass,
+                1f to lerp(Brand.Glass, Brand.Paper, if (strong) 0.14f else 0.24f),
+            )
+        }
+        this
+            .shadow(
+                elevation = if (Brand.dark) 0.dp else if (strong) 6.dp else 3.dp,
+                shape = actualShape,
+                ambientColor = Color(0x140D1321),
+                spotColor = Brand.Accent.copy(alpha = 0.10f),
+            )
+            .clip(actualShape)
+            .background(surfaceBrush)
+            .border(0.85.dp, Brush.verticalGradient(listOf(topRim, bottomRim)), actualShape)
+    } else {
+        this
+            .clip(shape)
+            .background(Brand.Glass)
+    }
+}
 
 /**
  * Фон всех экранов под стеклом — по настройке «Фон»: мягкие пятна, «живые» (медленно плывут),
- * градиент или ровный цвет темы.
+ * градиент или ровный цвет темы. В экспериментальном стиле «Spatial Atelier» рисует тонкую
+ * чертёжную сетку точек (26 dp) и двойное асимметричное свечение авроры.
  */
 fun Modifier.paperBackdrop(): Modifier = drawBehind {
     drawRect(Brand.Paper)
     val w = size.width
     val h = size.height
     val m = maxOf(w, h)
+    if (Brand.experimental && Brand.backdrop == Backdrop.PLAIN) {
+        val primaryAlpha = if (Brand.dark) 0.16f else 0.085f
+        val secondaryAlpha = if (Brand.dark) 0.10f else 0.055f
+        val r1 = (m * 0.62f).coerceAtLeast(1f)
+        val c1 = Offset(w * 0.86f, h * 0.06f)
+        drawCircle(
+            Brush.radialGradient(
+                0.0f to Brand.Accent.copy(alpha = primaryAlpha),
+                0.55f to Brand.Accent.copy(alpha = primaryAlpha * 0.28f),
+                1.0f to Color.Transparent,
+                center = c1,
+                radius = r1,
+            ),
+            radius = r1,
+            center = c1,
+        )
+        val r2 = (m * 0.54f).coerceAtLeast(1f)
+        val c2 = Offset(w * 0.08f, h * 0.88f)
+        val coolTint = lerp(Brand.Accent, Color(0xFF38BDF8), 0.45f)
+        drawCircle(
+            Brush.radialGradient(
+                0.0f to coolTint.copy(alpha = secondaryAlpha),
+                1.0f to Color.Transparent,
+                center = c2,
+                radius = r2,
+            ),
+            radius = r2,
+            center = c2,
+        )
+        // Архитектурная чертёжная сетка точек с шагом 26 dp
+        val pitch = 26.dp.toPx().coerceAtLeast(12f)
+        val dotColor = if (Brand.dark) Color.White.copy(alpha = 0.055f) else Color(0xFF0F172A).copy(alpha = 0.065f)
+        val dotR = 1.dp.toPx()
+        var gy = pitch * 0.5f
+        while (gy < h) {
+            var gx = pitch * 0.5f
+            while (gx < w) {
+                drawCircle(dotColor, radius = dotR, center = Offset(gx, gy))
+                gx += pitch
+            }
+            gy += pitch
+        }
+    }
     when (Brand.backdrop) {
         Backdrop.PLAIN -> Unit
         Backdrop.IMAGE -> Brand.backdropImage?.let { img ->
@@ -111,8 +193,10 @@ fun Modifier.paperBackdrop(): Modifier = drawBehind {
             drawRect(Brush.linearGradient(listOf(Brand.BlobWarm.copy(alpha = 0.9f), Brand.Paper.copy(alpha = 0f)), Offset(0f, h), Offset(w * 0.6f, h * 0.3f)))
         }
         Backdrop.BLOBS, Backdrop.LIVE -> {
-            fun blob(c: Color, x: Float, y: Float, r: Float) =
-                drawCircle(Brush.radialGradient(listOf(c, c.copy(alpha = 0f)), center = Offset(x, y), radius = r), r, Offset(x, y))
+            fun blob(c: Color, x: Float, y: Float, r: Float) {
+                val safeR = r.coerceAtLeast(1f)
+                drawCircle(Brush.radialGradient(listOf(c, c.copy(alpha = 0f)), center = Offset(x, y), radius = safeR), safeR, Offset(x, y))
+            }
             val t = if (Brand.backdrop == Backdrop.LIVE) Brand.phase * 2 * PI.toFloat() else 0f
             blob(Brand.BlobCool, w * (0.88f + 0.07f * sin(t)), h * (0.06f + 0.05f * cos(t)), m * (0.5f + 0.04f * sin(t * 2)))
             blob(Brand.BlobWarm, w * (0.04f + 0.08f * cos(t + 2.1f)), h * (0.42f + 0.07f * sin(t + 2.1f)), m * 0.42f)
@@ -218,19 +302,20 @@ fun ScreenScaffold(
     }
 }
 
-/** Круглая белая кнопка-значок (назад, настройки). */
+/** Круглая (или в экспериментальном стиле скруглённо-квадратная) кнопка-значок. */
 @Composable
 fun RoundIconButton(icon: Int, description: String, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
+    val shape = if (Brand.experimental) RoundedCornerShape(14.dp) else CircleShape
     Box(
         Modifier
             .size(44.dp)
             .pressable(source)
-            .glass(CircleShape, 6.dp, strong = true)
+            .glass(shape, 6.dp, strong = true)
             .clickable(interactionSource = source, indication = ripple(bounded = false, radius = 22.dp), onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(icon), contentDescription = description, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
+        Icon(painterResource(icon), contentDescription = description, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
     }
 }
 
@@ -254,12 +339,32 @@ fun SectionCard(title: String?, content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun SectionLabel(text: String) {
-    Text(
-        text.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 6.dp, top = 6.dp),
-    )
+    if (Brand.experimental) {
+        Row(
+            modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(width = 3.dp, height = 12.dp)
+                    .clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(Brand.Accent, Brand.Accent.copy(alpha = 0.45f)))),
+            )
+            Text(
+                text.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    } else {
+        Text(
+            text.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 6.dp, top = 6.dp),
+        )
+    }
 }
 
 /** Подзаголовок внутри карточки с пояснением. */
@@ -271,7 +376,7 @@ fun FieldLabel(text: String, hint: String? = null) {
     }
 }
 
-/** Главная кнопка-пилюля: графитовая; [danger] — красная, для удаления. */
+/** Главная кнопка-пилюля: графитовая; [danger] — красная, для удаления; [color] — явный смысловой цвет. */
 @Composable
 fun InkButton(
     text: String,
@@ -279,28 +384,42 @@ fun InkButton(
     enabled: Boolean = true,
     danger: Boolean = false,
     icon: Int? = null,
+    color: Color? = null,
     onClick: () -> Unit,
 ) {
     val bg by animateColorAsState(
         when {
             !enabled -> Brand.Ink.copy(alpha = 0.18f)
             danger -> Brand.Error
+            color != null -> color
             else -> Brand.Accent
         },
         tween(220),
         label = "inkBtn",
     )
-    val fg = if (danger || !enabled) Color.White else Brand.OnAccent
+    val fg = if (danger || !enabled || color != null) Color.White else Brand.OnAccent
     val source = remember { MutableInteractionSource() }
+    val exp = Brand.experimental
+    val shape = if (exp) RoundedCornerShape(14.dp) else CircleShape
     Row(
         modifier
             .pressable(source)
-            .heightIn(min = 50.dp)
-            .shadow(if (enabled) 8.dp else 0.dp, CircleShape, ambientColor = bg.copy(alpha = 0.3f), spotColor = bg.copy(alpha = 0.45f))
-            .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(lerp(bg, Color.White, 0.12f), bg)))
+            .heightIn(min = if (exp) 48.dp else 50.dp)
+            .shadow(
+                if (enabled) (if (exp) 6.dp else 8.dp) else 0.dp,
+                shape,
+                ambientColor = bg.copy(alpha = 0.28f),
+                spotColor = bg.copy(alpha = 0.40f),
+            )
+            .clip(shape)
+            .then(
+                if (exp) Modifier
+                    .background(Brush.verticalGradient(listOf(lerp(bg, Color.White, 0.16f), bg)))
+                    .border(0.85.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.34f), Color.Transparent)), shape)
+                else Modifier.background(Brush.verticalGradient(listOf(lerp(bg, Color.White, 0.12f), bg)))
+            )
             .clickable(interactionSource = source, indication = ripple(), enabled = enabled, onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 14.dp),
+            .padding(horizontal = 22.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
@@ -309,18 +428,20 @@ fun InkButton(
     }
 }
 
-/** Второстепенная кнопка-пилюля из стекла. */
+/** Второстепенная кнопка из стекла. */
 @Composable
 fun SoftButton(text: String, modifier: Modifier = Modifier, icon: Int? = null, onClick: () -> Unit) {
     val fg = MaterialTheme.colorScheme.onSurface
     val source = remember { MutableInteractionSource() }
+    val exp = Brand.experimental
+    val shape = if (exp) RoundedCornerShape(14.dp) else CircleShape
     Row(
         modifier
             .pressable(source)
-            .heightIn(min = 50.dp)
-            .glass(CircleShape, 4.dp, strong = true)
+            .heightIn(min = if (exp) 48.dp else 50.dp)
+            .glass(shape, 4.dp, strong = true)
             .clickable(interactionSource = source, indication = ripple(), onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
@@ -367,33 +488,58 @@ fun IconBadge(icon: Int, size: Int = 42) {
     }
 }
 
-/** Переключатель из нескольких коротких вариантов: выбранный — белая «таблетка» на сером. */
+/** Переключатель с физически скользящим плавным индикатором (и в стандартном, и в экспериментальном стиле). */
 @Composable
 fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-    Row(
+    if (options.isEmpty()) return
+    val exp = Brand.experimental
+    val outerShape = RoundedCornerShape(if (exp) 14.dp else 16.dp)
+    val thumbShape = RoundedCornerShape(if (exp) 10.dp else 12.dp)
+    val selIdx = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    val trackBg = if (exp) Brand.Ink.copy(alpha = if (Brand.dark) 0.14f else 0.06f) else Brand.Line
+    BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Brand.Line)
+            .height(48.dp)
+            .clip(outerShape)
+            .background(trackBg)
             .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        options.forEach { (value, label) ->
-            val on = value == selected
-            val fg by animateColorAsState(if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, tween(180), label = "segFg")
-            val bg by animateColorAsState(if (on) Brand.Glass else Color.Transparent, spring(dampingRatio = 0.85f, stiffness = 550f), label = "segBg")
-            val scale by animateFloatAsState(if (on) 1f else 0.98f, spring(dampingRatio = 0.75f, stiffness = 600f), label = "segScale")
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(42.dp)
-                    .graphicsLayer { scaleX = scale; scaleY = scale }
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(bg)
-                    .selectable(selected = on, role = Role.RadioButton) { onSelect(value) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(label, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1, textAlign = TextAlign.Center)
+        val segW = maxWidth / options.size
+        val thumbOffset by animateDpAsState(
+            targetValue = segW * selIdx,
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
+            label = "segSlide",
+        )
+        Box(
+            Modifier
+                .offset { androidx.compose.ui.unit.IntOffset(thumbOffset.roundToPx(), 0) }
+                .width(segW)
+                .fillMaxHeight()
+                .shadow(if (exp && !Brand.dark) 2.dp else 0.dp, thumbShape, ambientColor = Brand.Ink.copy(alpha = 0.08f))
+                .clip(thumbShape)
+                .background(if (exp && Brand.dark) Brand.Accent.copy(alpha = 0.24f) else Brand.Glass)
+                .then(if (exp) Modifier.border(0.6.dp, if (Brand.dark) Brand.Accent.copy(alpha = 0.45f) else Brand.Line, thumbShape) else Modifier),
+        )
+        Row(Modifier.fillMaxSize()) {
+            options.forEach { (value, label) ->
+                val on = value == selected
+                val fg by animateColorAsState(
+                    if (on) (if (exp) Brand.Ink else MaterialTheme.colorScheme.onSurface)
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tween(180),
+                    label = "segFg",
+                )
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(thumbShape)
+                        .selectable(selected = on, role = Role.RadioButton) { onSelect(value) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(label, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1, textAlign = TextAlign.Center)
+                }
             }
         }
     }
@@ -488,14 +634,22 @@ fun ChipButton(text: String, selected: Boolean = false, enabled: Boolean = true,
     )
     val scale by animateFloatAsState(if (selected) 1.04f else 1f, spring(dampingRatio = 0.65f, stiffness = 600f), label = "chipScale")
     val source = remember { MutableInteractionSource() }
+    val exp = Brand.experimental
+    val chipShape = if (exp) RoundedCornerShape(12.dp) else CircleShape
     Box(
         Modifier
             .pressable(source)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .heightIn(min = 40.dp)
-            .clip(CircleShape)
+            .clip(chipShape)
             .background(bg)
-            .border(0.6.dp, Brand.Line, CircleShape)
+            .then(
+                if (exp && selected) Modifier.border(
+                    0.85.dp,
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent)),
+                    chipShape,
+                ) else Modifier.border(0.6.dp, Brand.Line, chipShape),
+            )
             .clickable(interactionSource = source, indication = ripple(), enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,

@@ -19,10 +19,14 @@ class MeteredBackend(private val inner: AiBackend, private val meter: UsageMeter
         meter.check()
         // Сервис не понял параметры быстрого ответа (старая модель, прокси) — повторяем обычным запросом.
         if (request.fast) {
+            var emitted = false
             try {
-                return streamMetered(apiKey, request, onUpdate)
+                return streamMetered(apiKey, request) { u ->
+                    if (u is StreamUpdate.Text && u.delta.isNotEmpty()) emitted = true
+                    onUpdate(u)
+                }
             } catch (e: AiException) {
-                if (e.kind != AiException.Kind.BAD_REQUEST) throw e
+                if (e.kind != AiException.Kind.BAD_REQUEST || emitted || e.cause is HttpCalls.StreamStarted) throw e
             }
             return streamMetered(apiKey, request.copy(fast = false), onUpdate)
         }
@@ -66,7 +70,7 @@ class MeteredBackend(private val inner: AiBackend, private val meter: UsageMeter
         } else {
             inner.complete(apiKey, request)
         }
-        meter.record(request.modelId, c.usage ?: Usage(TokenEstimate.request(request), TokenEstimate.text(c.text)))
+        meter.record(c.model ?: request.modelId, c.usage ?: Usage(TokenEstimate.request(request), TokenEstimate.text(c.text)))
         return c
     }
 

@@ -1,34 +1,49 @@
 package app.nastavnik.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.nastavnik.theme.MascotColor
@@ -51,14 +66,50 @@ fun MascotIcon(
     thinking: Boolean = false,
     speaking: Boolean = false,
     listening: Boolean = false,
+    happy: Boolean = false,
+    alert: Boolean = false,
     voiceLevel: Float = 0f,
     sizeDp: Dp = 26.dp,
     colorOverride: MascotColor? = null,
     gazeTarget: Offset? = null,
+    emotionOverride: MascotEmotion? = null,
+    forceSphere: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val activePreset = colorOverride ?: Brand.mascotColor
     val stops = activePreset.resolveStops(Brand.Accent.toArgb())
+    val context = LocalContext.current
+    val resolvedEmotion = emotionOverride ?: MascotEmotion.resolveState(
+        thinking = thinking,
+        listening = listening,
+        speaking = speaking,
+        writing = writing,
+        happy = happy,
+        alert = alert,
+    )
+    val customEnabled = !forceSphere && Brand.customMascotEnabled
+    val customVersion = CustomMascotSprites.version
+    val customSprite by produceState<ImageBitmap?>(null, customEnabled, resolvedEmotion, customVersion) {
+        value = if (customEnabled) CustomMascotSprites.loadImageBitmap(context, resolvedEmotion) else null
+    }
+    if (customEnabled && customSprite != null) {
+        CustomSpriteMascot(
+            bitmap = customSprite!!,
+            emotion = resolvedEmotion,
+            thinking = thinking || resolvedEmotion == MascotEmotion.THINKING,
+            speaking = speaking || resolvedEmotion == MascotEmotion.SPEAKING,
+            listening = listening || resolvedEmotion == MascotEmotion.LISTENING,
+            writing = writing || resolvedEmotion == MascotEmotion.WRITING,
+            happy = happy || resolvedEmotion == MascotEmotion.SUCCESS,
+            alert = alert || resolvedEmotion == MascotEmotion.ALERT,
+            voiceLevel = voiceLevel,
+            ringColor = Color(stops.midArgb),
+            sparkColor = Color(stops.sparkArgb),
+            sizeDp = sizeDp,
+            modifier = modifier,
+        )
+        return
+    }
 
     val colorSpec = tween<Color>(380)
     val coreColor by animateColorAsState(Color(stops.coreArgb), colorSpec, label = "mascotCore")
@@ -67,9 +118,10 @@ fun MascotIcon(
     val haloColor by animateColorAsState(Color(stops.haloArgb), colorSpec, label = "mascotHalo")
     val sparkColor by animateColorAsState(Color(stops.sparkArgb), colorSpec, label = "mascotSpark")
 
-    // Непрерывный таймер (120 FPS) без сброса фазы.
+    // Непрерывный таймер (120 FPS) без сброса фазы; при отключённых системных анимациях не крутим цикл.
     var timeSec by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         val start = withFrameNanos { it }
         while (true) {
             withFrameNanos { now -> timeSec = (now - start) / 1_000_000_000f }
@@ -154,7 +206,7 @@ fun MascotIcon(
         // 1. Внешнее свечение и концентрические звуковые волны.
         val haloAlpha = (0.16f + 0.20f * activeAura + 0.04f * hoverSin + 0.08f * smoothVoice * voicePresence)
             .coerceIn(0.05f, 0.48f)
-        val haloRadius = r * (1.28f + 0.16f * activeAura + 0.16f * smoothVoice * voicePresence)
+        val haloRadius = (r * (1.28f + 0.16f * activeAura + 0.16f * smoothVoice * voicePresence)).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 0.0f to haloColor.copy(alpha = haloAlpha),
@@ -243,7 +295,7 @@ fun MascotIcon(
                             0.86f to rimColor,
                             1.0f to rimColor,
                             center = coreCenter,
-                            radius = r * 1.24f,
+                            radius = (r * 1.24f).coerceAtLeast(1f),
                         ),
                         radius = r,
                         center = center,
@@ -262,7 +314,7 @@ fun MascotIcon(
                             0.0f to sparkColor.copy(alpha = blobAlphaA),
                             1.0f to Color.Transparent,
                             center = blobACenter,
-                            radius = r * 0.78f,
+                            radius = (r * 0.78f).coerceAtLeast(1f),
                         ),
                         radius = r * 0.78f,
                         center = blobACenter,
@@ -278,7 +330,7 @@ fun MascotIcon(
                             0.0f to coreColor.copy(alpha = blobAlphaB),
                             1.0f to Color.Transparent,
                             center = blobBCenter,
-                            radius = r * 0.70f,
+                            radius = (r * 0.70f).coerceAtLeast(1f),
                         ),
                         radius = r * 0.70f,
                         center = blobBCenter,
@@ -291,7 +343,7 @@ fun MascotIcon(
                             0.0f to Color.White.copy(alpha = 0.20f + 0.08f * writingMix),
                             1.0f to Color.Transparent,
                             center = sheenCenter,
-                            radius = r * 0.72f,
+                            radius = (r * 0.72f).coerceAtLeast(1f),
                         ),
                         radius = r * 0.72f,
                         center = sheenCenter,
@@ -299,7 +351,7 @@ fun MascotIcon(
                 }
 
                 // Тонкая световая кромка для чёткого контура на светлом и тёмном фоне.
-                val rimStrokeWidth = (r * 0.042f).coerceIn(0.8f, 1.5f.dp.toPx())
+                val rimStrokeWidth = (r * 0.042f).coerceIn(0.8f, 1.5f.dp.toPx().coerceAtLeast(0.8f))
                 drawCircle(
                     brush = Brush.verticalGradient(
                         0.0f to Color.White.copy(alpha = 0.30f),
@@ -361,7 +413,7 @@ fun MascotIcon(
                     }
                 }
 
-                // Радостные белые дуги `^ ^` при письме (когда нет пространственного трекинга пера).
+                // Радостные белые дуги `^ ^` в режиме письма.
                 if (effectiveWritingArcs > 0.01f) {
                     val stroke = Stroke(width = (r * 0.145f).coerceAtLeast(1.4f), cap = StrokeCap.Round)
                     val arcScale = 0.74f + 0.26f * effectiveWritingArcs
@@ -460,5 +512,126 @@ fun MascotBadge(
             colorOverride = colorOverride,
             gazeTarget = gazeTarget,
         )
+    }
+}
+
+/**
+ * Отрисовка пользовательского спрайта наставника с плавным переключением эмоций и живыми эффектами
+ * (лёгкое парение, подпрыгивание при письме/радости, дуга размышления, звуковые волны).
+ */
+@Composable
+private fun CustomSpriteMascot(
+    bitmap: ImageBitmap,
+    emotion: MascotEmotion,
+    thinking: Boolean,
+    speaking: Boolean,
+    listening: Boolean,
+    writing: Boolean,
+    happy: Boolean,
+    alert: Boolean,
+    voiceLevel: Float,
+    ringColor: Color,
+    sparkColor: Color,
+    sizeDp: Dp,
+    modifier: Modifier = Modifier,
+) {
+    var timeSec by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+        val start = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now -> timeSec = (now - start) / 1_000_000_000f }
+        }
+    }
+    val smoothVoice by animateFloatAsState(
+        targetValue = voiceLevel.coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 560f),
+        label = "spriteVoice",
+    )
+    val voiceActive = speaking || listening
+    val hoverY = sin(timeSec * 2.3f) * 2.2f +
+        (if (writing) sin(timeSec * 8.5f) * 1.6f else 0f) +
+        (if (happy) -abs(sin(timeSec * 5.2f)) * 3.5f else 0f)
+    val tiltDeg = when {
+        alert -> sin(timeSec * 12f) * 3.5f
+        writing -> sin(timeSec * 3.6f) * 2.5f
+        else -> sin(timeSec * 1.7f) * 1.4f
+    }
+    val scalePulse = 1f +
+        (if (voiceActive) smoothVoice * 0.07f else 0f) +
+        (if (happy) 0.04f * abs(sin(timeSec * 5.2f)) else 0f)
+
+    Box(
+        modifier = modifier.size(sizeDp),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Фоновое сияние / орбита размышления / звуковые волны
+        if (thinking || voiceActive || alert || happy) {
+            Canvas(Modifier.fillMaxSize()) {
+                val r = size.minDimension * 0.46f
+                val c = Offset(size.width * 0.5f, size.height * 0.5f)
+                if (voiceActive) {
+                    val pulseR = r * (0.94f + smoothVoice * 0.14f + sin(timeSec * 6f) * 0.03f)
+                    drawCircle(
+                        color = ringColor.copy(alpha = 0.28f + smoothVoice * 0.25f),
+                        radius = pulseR,
+                        center = c,
+                        style = Stroke(width = (size.minDimension * 0.045f).coerceAtLeast(1.5f)),
+                    )
+                }
+                if (thinking) {
+                    val spin = (timeSec * 220f) % 360f
+                    val arcInset = size.minDimension * 0.05f
+                    drawArc(
+                        color = sparkColor,
+                        startAngle = spin - 90f,
+                        sweepAngle = 84f,
+                        useCenter = false,
+                        topLeft = Offset(arcInset, arcInset),
+                        size = Size(size.width - arcInset * 2f, size.height - arcInset * 2f),
+                        style = Stroke(width = (size.minDimension * 0.055f).coerceAtLeast(2f), cap = StrokeCap.Round),
+                    )
+                }
+                if (alert) {
+                    drawCircle(
+                        color = Brand.Error.copy(alpha = 0.26f + 0.14f * sin(timeSec * 6f)),
+                        radius = r,
+                        center = c,
+                        style = Stroke(width = (size.minDimension * 0.045f).coerceAtLeast(1.5f)),
+                    )
+                }
+                if (happy) {
+                    drawCircle(
+                        color = Brand.Ok.copy(alpha = 0.28f),
+                        radius = r,
+                        center = c,
+                        style = Stroke(width = (size.minDimension * 0.045f).coerceAtLeast(1.5f)),
+                    )
+                }
+            }
+        }
+
+        AnimatedContent(
+            targetState = emotion to bitmap,
+            transitionSpec = {
+                (fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.92f))
+                    .togetherWith(fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.94f))
+            },
+            label = "customSpriteEmotion",
+        ) { (_, bmp) ->
+            Image(
+                bitmap = bmp,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size(sizeDp * 0.88f)
+                    .graphicsLayer {
+                        translationY = hoverY
+                        rotationZ = tiltDeg
+                        scaleX = scalePulse
+                        scaleY = scalePulse
+                    },
+            )
+        }
     }
 }

@@ -1,6 +1,17 @@
 package app.nastavnik.ui
 
+import android.graphics.BitmapFactory
 import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import app.nastavnik.ink.NotebookMeta
+import app.nastavnik.ink.PageDrawer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -33,6 +44,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -95,12 +107,11 @@ enum class PhoneTab(val title: String, val icon: Int) {
     TODAY("Сегодня", R.drawable.ic_home),
     SCHEDULE("Расписание", R.drawable.ic_calendar),
     GRADES("Оценки", R.drawable.ic_chart),
-    STUDY("Учёба", R.drawable.ic_cards),
+    SETTINGS("Настройки", R.drawable.ic_tune),
 }
 
 /**
- * Телефон: только то, что нужно в дороге и между парами — сегодня, расписание, карта кампуса и повторение.
- * Тетради для стилуса, наставник поверх записей и чистовики — на планшете.
+ * Телефон: только то, что нужно в дороге и между парами — сегодня (с конспектами), расписание, оценки и настройки.
  */
 @Composable
 fun PhoneShell(
@@ -109,18 +120,23 @@ fun PhoneShell(
     tabBarPosition: TabBarPosition = TabBarPosition.BOTTOM,
     sideCapsuleBias: Float = 0.78f,
     showSideCapsuleLabels: Boolean = true,
+    showBottomTabLabels: Boolean = true,
     resumeTick: Int,
     go: (String) -> Unit,
+    openNotebook: (Long) -> Unit = {},
+    onRunDiagnostic: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val isWeak = remember(context) { app.nastavnik.data.DeviceProfile.isWeakDevice(context) }
-    val useRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isWeak && tabBarPosition == TabBarPosition.BOTTOM
+    val isLowRam = remember(context) {
+        (context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice == true
+    }
+    val useRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isLowRam && tabBarPosition == TabBarPosition.BOTTOM
     val contentLayer = rememberGraphicsLayer()
     var rootHeightPx by remember { mutableIntStateOf(0) }
 
     val bottomInset = when (tabBarPosition) {
-        TabBarPosition.BOTTOM -> 84.dp
-        TabBarPosition.BOTTOM_CAPSULE -> 88.dp
+        TabBarPosition.BOTTOM -> if (showBottomTabLabels) 96.dp else 80.dp
+        TabBarPosition.BOTTOM_CAPSULE -> if (showBottomTabLabels) 88.dp else 76.dp
         TabBarPosition.LEFT, TabBarPosition.RIGHT, TabBarPosition.BOTH -> 24.dp
     }
     val capsuleItems = PhoneTab.entries.map { entry ->
@@ -163,10 +179,17 @@ fun PhoneShell(
                     modifier = Modifier.fillMaxSize(),
                 ) { t ->
                     when (t) {
-                        PhoneTab.TODAY -> TodayTab(resumeTick, go, onTab = onTab)
+                        PhoneTab.TODAY -> TodayTab(resumeTick, go, onTab = onTab, openNotebook = openNotebook)
                         PhoneTab.SCHEDULE -> ScheduleScreen(onBack = null)
-                        PhoneTab.GRADES -> GradesScreen(onBack = null, onSettings = { go(MainActivity.SCREEN_SETTINGS) }, onLks = { go(MainActivity.SCREEN_LKS) })
-                        PhoneTab.STUDY -> StudyTab(resumeTick, go)
+                        PhoneTab.GRADES -> GradesScreen(onBack = null, onSettings = { onTab(PhoneTab.SETTINGS) }, onLks = { go(MainActivity.SCREEN_LKS) })
+                        PhoneTab.SETTINGS -> SettingsScreen(
+                            onBack = null,
+                            onAppearance = { go(MainActivity.SCREEN_APPEARANCE) },
+                            onOnboarding = { go(MainActivity.SCREEN_ONBOARDING) },
+                            onLks = { go(MainActivity.SCREEN_LKS) },
+                            go = go,
+                            onRunDiagnostic = onRunDiagnostic,
+                        )
                     }
                 }
             }
@@ -175,12 +198,14 @@ fun PhoneShell(
             TabBarPosition.BOTTOM -> TabBar(
                 tab = tab,
                 onTab = onTab,
+                showLabels = showBottomTabLabels,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 contentLayer = if (useRealBlur) contentLayer else null,
                 rootHeightPx = rootHeightPx,
             )
             TabBarPosition.BOTTOM_CAPSULE -> PhoneBottomCapsule(
                 items = capsuleItems,
+                showLabels = showBottomTabLabels,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
             TabBarPosition.LEFT, TabBarPosition.RIGHT, TabBarPosition.BOTH -> EdgeBezelCapsule(
@@ -203,6 +228,7 @@ fun PhoneShell(
 private fun TabBar(
     tab: PhoneTab,
     onTab: (PhoneTab) -> Unit,
+    showLabels: Boolean = true,
     modifier: Modifier,
     contentLayer: GraphicsLayer? = null,
     rootHeightPx: Int = 0,
@@ -210,6 +236,7 @@ private fun TabBar(
     TabRowBar(
         items = PhoneTab.entries.map { Triple(it.title, it.icon, it == tab) },
         onClick = { onTab(PhoneTab.entries[it]) },
+        showLabels = showLabels,
         modifier = modifier,
         contentLayer = contentLayer,
         rootHeightPx = rootHeightPx,
@@ -222,24 +249,27 @@ fun TabRowBar(
     items: List<Triple<String, Int, Boolean>>,
     onClick: (Int) -> Unit,
     modifier: Modifier,
+    showLabels: Boolean = true,
     contentLayer: GraphicsLayer? = null,
     rootHeightPx: Int = 0,
 ) {
     val density = LocalDensity.current
     var barHeightPx by remember { mutableIntStateOf(0) }
+    val hasBlur = contentLayer != null && rootHeightPx > 0 && barHeightPx > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val fade = Brush.verticalGradient(
         0.00f to Color.Transparent,
-        0.22f to Brand.Paper.copy(alpha = if (contentLayer != null) 0.22f else 0.34f),
-        0.48f to Brand.Paper.copy(alpha = if (contentLayer != null) 0.56f else 0.74f),
-        0.76f to Brand.Paper.copy(alpha = if (contentLayer != null) 0.84f else 0.94f),
-        1.00f to Brand.Paper.copy(alpha = if (contentLayer != null) 0.95f else 0.99f),
+        0.14f to Brand.Paper.copy(alpha = if (hasBlur) 0.28f else 0.38f),
+        0.34f to Brand.Paper.copy(alpha = if (hasBlur) 0.68f else 0.80f),
+        0.56f to Brand.Paper.copy(alpha = if (hasBlur) 0.88f else 0.95f),
+        0.78f to Brand.Paper.copy(alpha = if (hasBlur) 0.95f else 0.99f),
+        1.00f to Brand.Paper.copy(alpha = if (hasBlur) 0.98f else 1.00f),
     )
     Box(
         modifier
             .fillMaxWidth()
             .onSizeChanged { barHeightPx = it.height },
     ) {
-        if (contentLayer != null && rootHeightPx > 0 && barHeightPx > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (hasBlur) {
             Box(
                 Modifier
                     .matchParentSize()
@@ -248,9 +278,10 @@ fun TabRowBar(
                         drawContent()
                         drawRect(
                             Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.36f to Color.Black,
-                                1f to Color.Black,
+                                0.00f to Color.Transparent,
+                                0.16f to Color.Black.copy(alpha = 0.65f),
+                                0.32f to Color.Black,
+                                1.00f to Color.Black,
                             ),
                             blendMode = BlendMode.DstIn,
                         )
@@ -261,7 +292,7 @@ fun TabRowBar(
                         .matchParentSize()
                         .clipToBounds()
                         .graphicsLayer {
-                            val r = with(density) { 28.dp.toPx() }
+                            val r = with(density) { 42.dp.toPx() }
                             renderEffect = BlurEffect(r, r, TileMode.Mirror)
                         }
                         .drawWithContent {
@@ -275,51 +306,132 @@ fun TabRowBar(
             }
         }
         Box(Modifier.matchParentSize().background(fade))
-        Row(Modifier.fillMaxWidth().padding(top = 34.dp).navigationBarsPadding().height(64.dp)) {
-            items.forEachIndexed { i, (title, icon, sel) ->
-                val fg by animateColorAsState(
-                    if (sel) Brand.Accent else Brand.InkSoft.copy(alpha = 0.68f),
-                    tween(240, easing = Motion.Emphasized),
-                    label = "tabColor",
-                )
-                val iconScale by animateFloatAsState(
-                    if (sel) 1.08f else 1f,
-                    spring(dampingRatio = 0.88f, stiffness = 500f),
-                    label = "tabIconScale",
-                )
-                val source = remember { MutableInteractionSource() }
-                Column(
-                    Modifier.weight(1f).fillMaxHeight()
-                        .pressable(source)
-                        .clickable(source, indication = null) { onClick(i) }
-                        .semantics { contentDescription = title; selected = sel },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        painterResource(icon),
-                        contentDescription = null,
-                        tint = fg,
-                        modifier = Modifier.size(24.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+        val exp = Brand.experimental
+        val selIdx = items.indexOfFirst { it.third }.coerceAtLeast(0)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = if (showLabels) 58.dp else 52.dp)
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Box(
+                Modifier
+                    .then(
+                        if (exp) {
+                            Modifier
+                                .widthIn(max = 460.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .glass(RoundedCornerShape(22.dp), 12.dp, strong = true)
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
                     )
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = fg,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 4.dp),
+                    .height(if (showLabels) 60.dp else 52.dp),
+            ) {
+            if (exp && items.isNotEmpty()) {
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val slotW = maxWidth / items.size
+                    val pillX by androidx.compose.animation.core.animateDpAsState(
+                        targetValue = slotW * selIdx,
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
+                        label = "expTabPill",
                     )
+                    Box(
+                        Modifier
+                            .offset { androidx.compose.ui.unit.IntOffset(pillX.roundToPx(), 0) }
+                            .width(slotW)
+                            .fillMaxHeight()
+                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Brand.Accent.copy(alpha = if (Brand.dark) 0.24f else 0.14f),
+                                            Brand.Accent.copy(alpha = if (Brand.dark) 0.10f else 0.06f),
+                                        ),
+                                    ),
+                                )
+                                .border(0.75.dp, Brand.Accent.copy(alpha = if (Brand.dark) 0.38f else 0.22f), RoundedCornerShape(14.dp)),
+                        )
+                        // Светящаяся студийная полоска активной вкладки снизу
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 2.dp)
+                                .width(22.dp)
+                                .height(2.5.dp)
+                                .clip(CircleShape)
+                                .background(Brand.Accent),
+                        )
+                    }
                 }
             }
+            Row(Modifier.fillMaxSize()) {
+                items.forEachIndexed { i, (title, icon, sel) ->
+                    val fg by animateColorAsState(
+                        if (sel) Brand.Accent else Brand.InkSoft.copy(alpha = 0.68f),
+                        tween(220, easing = Motion.Emphasized),
+                        label = "tabColor",
+                    )
+                    val iconScale by animateFloatAsState(
+                        if (sel) (if (showLabels) 1.08f else 1.10f) else 1f,
+                        spring(dampingRatio = 0.88f, stiffness = 500f),
+                        label = "tabIconScale",
+                    )
+                    val source = remember { MutableInteractionSource() }
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .pressable(source)
+                            .clickable(source, indication = null) { onClick(i) }
+                            .then(if (showLabels || exp) Modifier else Modifier.padding(bottom = 11.dp))
+                            .semantics { contentDescription = title; selected = sel },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = if (showLabels || exp) Arrangement.Center else Arrangement.Bottom,
+                    ) {
+                        Icon(
+                            painterResource(icon),
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier
+                                .size(if (showLabels) 23.dp else 27.dp)
+                                .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+                        )
+                        if (showLabels) {
+                            Text(
+                                title,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = fg,
+                                maxLines = 1,
+                                modifier = Modifier.padding(top = 3.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         }
     }
 }
 
 /** «Сегодня»: шапка с тем, что сейчас, и блоки из конструктора (кнопка «Изменить главную»). */
 @Composable
-private fun TodayTab(resumeTick: Int, go: (String) -> Unit, onTab: (PhoneTab) -> Unit) {
+private fun TodayTab(
+    resumeTick: Int,
+    go: (String) -> Unit,
+    onTab: (PhoneTab) -> Unit,
+    openNotebook: (Long) -> Unit,
+) {
     val context = LocalContext.current
     val app = context.app
     val version by app.schedule.version.collectAsStateWithLifecycle()
@@ -327,8 +439,6 @@ private fun TodayTab(resumeTick: Int, go: (String) -> Unit, onTab: (PhoneTab) ->
     val lessons by produceState<List<Lesson>?>(null, version, resumeTick, now.toLocalDate()) { value = app.schedule.day(LocalDate.now()) }
     val sync by app.sync.status.collectAsStateWithLifecycle()
     val hasGroup = app.settings.scheduleGroup().isNotBlank()
-    val nowMs = remember(resumeTick) { System.currentTimeMillis() }
-    val dueCards by remember(nowMs) { app.db.cards().observeDueCount(nowMs) }.collectAsStateWithLifecycle(initialValue = 0)
     val journal by app.grades.journal.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { app.grades.refreshLks() }
     val avgGrade = journal?.averageMark
@@ -338,15 +448,13 @@ private fun TodayTab(resumeTick: Int, go: (String) -> Unit, onTab: (PhoneTab) ->
         HomeHeader(now, dayStatus(lessons, now, hasGroup)) {
             RoundIconButton(R.drawable.ic_pen, "Изменить главную") { editing = !editing }
             if (app.sync.configured) SyncDot(sync.running, sync.ok) { app.sync.soon(0) }
-            RoundIconButton(R.drawable.ic_tune, "Настройки") { go(MainActivity.SCREEN_SETTINGS) }
+            RoundIconButton(R.drawable.ic_search, "Поиск") { go(MainActivity.SCREEN_SEARCH) }
         }
         InAppUpdateBanner()
         QuickActionsStrip(
             onSchedule = { onTab(PhoneTab.SCHEDULE) },
             onGrades = { onTab(PhoneTab.GRADES) },
-            onReview = { go(MainActivity.SCREEN_REVIEW) },
             onNotebooks = { go(MainActivity.SCREEN_NOTEBOOKS) },
-            dueCards = dueCards,
             avgGrade = avgGrade,
         )
         HomeBoard(
@@ -356,18 +464,19 @@ private fun TodayTab(resumeTick: Int, go: (String) -> Unit, onTab: (PhoneTab) ->
             resumeTick = resumeTick,
             go = go,
             onSchedule = { onTab(PhoneTab.SCHEDULE) },
+            extra = mapOf(
+                "notebooks" to { PhoneNotebooksCard(resumeTick, go, openNotebook) },
+            ),
         )
     }
 }
 
-/** Быстрые действия на телефоне: расписание, средний балл, карточки и конспекты. */
+/** Быстрые действия на телефоне: расписание, средний балл и конспекты. */
 @Composable
 private fun QuickActionsStrip(
     onSchedule: () -> Unit,
     onGrades: () -> Unit,
-    onReview: () -> Unit,
     onNotebooks: () -> Unit,
-    dueCards: Int,
     avgGrade: Double?,
 ) {
     Row(
@@ -382,12 +491,6 @@ private fun QuickActionsStrip(
             badgeColor = avgGrade?.let { markColor("%.1f".format(Locale.US, it)) },
             onClick = onGrades,
         )
-        QuickChip(
-            icon = R.drawable.ic_cards,
-            title = if (dueCards > 0) "Карточки ($dueCards)" else "Карточки",
-            accent = dueCards > 0,
-            onClick = onReview,
-        )
         QuickChip(icon = R.drawable.ic_notebook, title = "Конспекты", onClick = onNotebooks)
     }
 }
@@ -401,11 +504,12 @@ private fun QuickChip(
     onClick: () -> Unit,
 ) {
     val src = remember { MutableInteractionSource() }
+    val chipShape = RoundedCornerShape(if (Brand.experimental) 13.dp else 16.dp)
     Row(
         Modifier
             .pressable(src)
-            .clip(RoundedCornerShape(16.dp))
-            .glass(RoundedCornerShape(16.dp), 6.dp)
+            .clip(chipShape)
+            .glass(chipShape, 6.dp)
             .clickable(src, indication = ripple(), onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -426,13 +530,6 @@ private fun QuickChip(
     }
 }
 
-/** Число, которое «докручивается» до значения. */
-@Composable
-fun AnimatedCount(n: Int) {
-    val shown by animateFloatAsState(n.toFloat(), tween(700), label = "count")
-    Text(shown.toInt().toString(), style = MaterialTheme.typography.displaySmall)
-}
-
 /** Точка синхронизации: дышит, пока идёт; зелёная — всё хорошо, красная — ошибка. */
 @Composable
 private fun SyncDot(running: Boolean, ok: Boolean, onClick: () -> Unit) {
@@ -446,52 +543,138 @@ private fun SyncDot(running: Boolean, ok: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** «Учёба»: повторение, прогресс, напоминания и конспекты с планшета. */
+/** Конспекты прямо на главном экране телефона в том же стеклянном стиле, что и «Расписание». */
 @Composable
-private fun StudyTab(resumeTick: Int, go: (String) -> Unit) {
+private fun PhoneNotebooksCard(
+    resumeTick: Int,
+    go: (String) -> Unit,
+    openNotebook: (Long) -> Unit,
+) {
     val context = LocalContext.current
-    val nowMs = remember(resumeTick) { System.currentTimeMillis() }
-    val due by remember(nowMs) { context.app.db.cards().observeDueCount(nowMs) }.collectAsStateWithLifecycle(initialValue = 0)
-    val total by remember { context.app.db.cards().observeCount() }.collectAsStateWithLifecycle(initialValue = 0)
-    ScreenScaffold(title = "Учёба", onBack = null) {
-        Column(
-            Modifier.fillMaxWidth().enter().glass(RoundedCornerShape(26.dp), 12.dp).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("Карточки", style = MaterialTheme.typography.titleMedium)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    AnimatedCount(due)
-                    Text("на сегодня из $total", style = MaterialTheme.typography.bodyMedium, color = Brand.InkSoft)
+    val nbs = context.app.notebooks
+    val recent by produceState(emptyList<NotebookMeta>(), resumeTick) {
+        value = withContext(Dispatchers.IO) { runCatching { nbs.store.list().take(6) }.getOrDefault(emptyList()) }
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .enter()
+            .glass(RoundedCornerShape(28.dp), 12.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Конспекты", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            LinkText(if (recent.isNotEmpty()) "Все" else "Открыть") { go(MainActivity.SCREEN_NOTEBOOKS) }
+        }
+        if (recent.isEmpty()) {
+            Text(
+                "Тетради с планшета и PDF-конспекты появятся здесь.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Brand.InkSoft,
+            )
+            InkButton("Открыть конспекты", icon = R.drawable.ic_notebook) {
+                go(MainActivity.SCREEN_NOTEBOOKS)
+            }
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                recent.forEach { m ->
+                    PhoneNotebookMiniCard(m) { openNotebook(m.id) }
                 }
-                InkButton(if (due > 0) "Повторить" else "Открыть", icon = R.drawable.ic_cards) { go(MainActivity.SCREEN_REVIEW) }
             }
         }
-        // Сгруппированный список, как в настройках Android 16–17.
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val rows = listOf(
-                Triple(R.drawable.ic_chart, "Успеваемость", "Оценки из личного кабинета") to MainActivity.SCREEN_GRADES,
-                Triple(R.drawable.ic_chart, "Прогресс", "Активность и темы с ошибками") to MainActivity.SCREEN_PROGRESS,
-                Triple(R.drawable.ic_notebook, "Конспекты", "Тетради с планшета — посмотреть") to MainActivity.SCREEN_NOTEBOOKS,
-                Triple(R.drawable.ic_history, "Чистовики", "PDF аккуратных конспектов") to MainActivity.SCREEN_HISTORY,
-            )
-            rows.forEachIndexed { i, (spec, screen) ->
-                // Плашка «проседает» под пальцем с пружинкой.
-                val src = remember(screen) { MutableInteractionSource() }
+    }
+}
+
+@Composable
+private fun PhoneNotebookMiniCard(m: NotebookMeta, onOpen: () -> Unit) {
+    val context = LocalContext.current
+    val nbs = context.app.notebooks
+    val thumb by produceState<ImageBitmap?>(null, m.id, m.updatedAt) {
+        value = withContext(Dispatchers.IO) {
+            val file = nbs.store.thumb(m.id)
+            if (!file.exists()) runCatching { nbs.store.loadPages(m).firstOrNull()?.let { nbs.saveThumb(m, it) } }
+            file.takeIf { it.exists() }?.let { runCatching { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }.getOrNull() }
+        }
+    }
+    Column(
+        Modifier
+            .width(132.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onOpen),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f / 1.25f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(PageDrawer.PAPER))
+                .border(0.7.dp, Color(0x1A16161A), RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            val t = thumb
+            if (t != null) {
+                Image(
+                    t,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    painterResource(R.drawable.ic_notebook),
+                    contentDescription = null,
+                    tint = Color(0x4D16161A),
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            if (m.audioTracks.isNotEmpty()) {
                 Row(
-                    Modifier.fillMaxWidth().enter().pressable(src).glass(groupShape(i, rows.size), 8.dp)
-                        .clickable(src, indication = null) { go(screen) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xD90D1321))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    IconBadge(spec.first, 40)
-                    Column(Modifier.weight(1f)) {
-                        Text(spec.second, style = MaterialTheme.typography.titleSmall)
-                        Text(spec.third, style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = Brand.InkSoft, modifier = Modifier.size(18.dp))
+                    Icon(painterResource(R.drawable.ic_mic), contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                    Text("${m.audioTracks.size}", style = MaterialTheme.typography.labelSmall, color = Color.White)
                 }
             }
+            val subj = m.subject.trim()
+            if (subj.isNotEmpty()) {
+                Text(
+                    subj,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                        .clip(CircleShape)
+                        .background(Brand.Accent.copy(alpha = 0.92f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Column(Modifier.padding(horizontal = 2.dp)) {
+            Text(m.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${m.pages.size} стр.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Brand.InkSoft,
+                maxLines = 1,
+            )
         }
     }
 }

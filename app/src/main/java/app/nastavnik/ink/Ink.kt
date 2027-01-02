@@ -58,15 +58,25 @@ enum class Paper(val label: String) { GRID("Клетка"), LINED("Линейк�
 
 /**
  * Штрих в координатах страницы (ширина страницы — [PAGE_W] единиц). [points] — тройки x, y, нажим 0…1.
+ * [groupId] != 0 связывает составные части одной фигуры (например, 3D-тела или стрелки), чтобы она выделялась и удалялась целиком.
+ * [audioId] != 0 и [audioOffsetMs] >= 0 привязывают штрих к моменту аудиозаписи лекции («Аудио-чернила»).
  */
-class Stroke(val tool: Tool, val color: Int, val width: Float, val points: FloatArray) {
+class Stroke(
+    val tool: Tool,
+    val color: Int,
+    val width: Float,
+    val points: FloatArray,
+    val groupId: Long = 0L,
+    val audioId: Long = 0L,
+    val audioOffsetMs: Int = -1,
+) {
     val size: Int get() = points.size / 3
     private var cachedBounds: FloatArray? = null
 
     /** Тот же штрих, сдвинутый на (dx, dy). */
-    fun moved(dx: Float, dy: Float) = Stroke(tool, color, width, FloatArray(points.size) { i ->
+    fun moved(dx: Float, dy: Float, newGroupId: Long = groupId) = Stroke(tool, color, width, FloatArray(points.size) { i ->
         when (i % 3) { 0 -> points[i] + dx; 1 -> points[i] + dy; else -> points[i] }
-    })
+    }, newGroupId, audioId, audioOffsetMs)
 
     /** Тот же штрих, смасштабированный относительно точки (cx, cy). */
     fun scaled(sx: Float, sy: Float, cx: Float, cy: Float): Stroke {
@@ -78,10 +88,13 @@ class Stroke(val tool: Tool, val color: Int, val width: Float, val points: Float
                 else -> points[i]
             }
         }
-        return Stroke(tool, color, (width * avg).coerceIn(0.5f, 80f), np)
+        return Stroke(tool, color, (width * avg).coerceIn(0.5f, 80f), np, groupId, audioId, audioOffsetMs)
     }
 
-    fun recolored(c: Int) = Stroke(tool, c, width, points)
+    fun recolored(c: Int) = Stroke(tool, c, width, points, groupId, audioId, audioOffsetMs)
+    fun withGroup(id: Long) = if (groupId == id) this else Stroke(tool, color, width, points, id, audioId, audioOffsetMs)
+    fun withAudio(id: Long, offsetMs: Int) =
+        if (audioId == id && audioOffsetMs == offsetMs) this else Stroke(tool, color, width, points, groupId, id, offsetMs)
     fun x(i: Int) = points[i * 3]
     fun y(i: Int) = points[i * 3 + 1]
     fun p(i: Int) = points[i * 3 + 2]
@@ -108,9 +121,19 @@ class Stroke(val tool: Tool, val color: Int, val width: Float, val points: Float
     }
 }
 
+/** Закладка на бесконечном полотне (или обычном листе): точка в координатах страницы и масштаб. */
+data class CanvasBookmark(
+    val id: Long,
+    val title: String,
+    val x: Float,
+    val y: Float,
+    val zoom: Float = 1f,
+)
+
 /**
  * Страница тетради: бумага, необязательная картинка-подложка (фото тетради или страница PDF) и штрихи.
  * Высота в единицах страницы: у бумаги — как у листа A4, у картинки — по её пропорциям.
+ * При [infinite] == true страница работает как бесконечное полотно без границ A4.
  */
 class InkPage(
     val id: Long,
@@ -120,6 +143,8 @@ class InkPage(
     val height: Float = A4_H,
     val strokes: MutableList<Stroke> = mutableListOf(),
     val texts: MutableList<TextBox> = mutableListOf(),
+    var infinite: Boolean = false,
+    val bookmarks: MutableList<CanvasBookmark> = mutableListOf(),
 ) {
     /** Растёт при каждом изменении — по нему перерисовываются превью и снимки для наставника. */
     var version: Long = 0
@@ -132,6 +157,57 @@ class InkPage(
     fun set(newStrokes: List<Stroke>, newTexts: List<TextBox>) {
         strokes.clear(); strokes.addAll(newStrokes)
         texts.clear(); texts.addAll(newTexts)
+    }
+
+    /** Границы всего содержимого страницы (l, t, r, b) или null, если страница пуста. */
+    fun contentBounds(): FloatArray? {
+        var l = Float.MAX_VALUE
+        var t = Float.MAX_VALUE
+        var r = -Float.MAX_VALUE
+        var b = -Float.MAX_VALUE
+        for (s in strokes) {
+            val sb = s.bounds()
+            if (sb[0] < l) l = sb[0]
+            if (sb[1] < t) t = sb[1]
+            if (sb[2] > r) r = sb[2]
+            if (sb[3] > b) b = sb[3]
+        }
+        for (tx in texts) {
+            val tb = tx.bounds()
+            if (tb[0] < l) l = tb[0]
+            if (tb[1] < t) t = tb[1]
+            if (tb[2] > r) r = tb[2]
+            if (tb[3] > b) b = tb[3]
+        }
+        return if (l <= r && t <= b) floatArrayOf(l, t, r, b) else null
+    }
+
+    /** Расширяет набор выбранных штрихов до цельных фигур: если задет хоть один штрих группы, берутся все её штрихи. */
+    fun expandGroups(picked: Collection<Stroke>): List<Stroke> {
+        if (picked.isEmpty()) return emptyList()
+        val gids = HashSet<Long>()
+        for (s in picked) if (s.groupId != 0L) gids += s.groupId
+        if (gids.isEmpty()) return if (picked is List<Stroke>) picked else picked.toList()
+        val seen = HashSet<Stroke>(picked)
+        val out = ArrayList<Stroke>(picked.size + 8)
+        for (s in strokes) {
+            if (s in seen || (s.groupId != 0L && s.groupId in gids)) out += s
+        }
+        return out
+    }
+
+    /** Потокобезопасная копия страницы (для сохранения на IO и фонового рендера без ConcurrentModificationException). */
+    fun snapshot(): InkPage = InkPage(
+        id = id,
+        paper = paper,
+        background = background,
+        height = height,
+        strokes = ArrayList(strokes),
+        texts = ArrayList(texts),
+        infinite = infinite,
+        bookmarks = ArrayList(bookmarks),
+    ).also { copy ->
+        copy.version = version
     }
 }
 
@@ -458,19 +534,25 @@ class UndoStack {
 object InkFormat {
     private const val MAGIC = 0x4E4B4931 // «NKI1» — старые страницы, без текста
     private const val MAGIC2 = 0x4E4B4932 // «NKI2» — с напечатанным текстом
+    private const val MAGIC3 = 0x4E4B4933 // «NKI3» — с бесконечным полотном, закладками и аудио-чернилами
+    private const val AUDIO_TAG = 0x41554431 // «AUD1» — опциональный хвост таймкодов аудио-чернил
 
     fun write(page: InkPage, out: OutputStream) {
         val o = DataOutputStream(out.buffered(16384))
-        o.writeInt(MAGIC2)
+        val validStrokes = page.strokes.filter { it.size > 0 && it.points.all(Float::isFinite) }
+        val hasGroups = validStrokes.any { it.groupId != 0L }
+        val hasAudio = validStrokes.any { it.audioId != 0L && it.audioOffsetMs >= 0 }
+        val extended = page.infinite || page.bookmarks.isNotEmpty() || hasGroups || hasAudio
+        o.writeInt(if (extended) MAGIC3 else MAGIC2)
         o.writeLong(page.id)
         o.writeUTF(page.paper.name)
-        o.writeUTF(page.background.orEmpty())
+        o.writeUTF(page.background.orEmpty().take(512))
         o.writeFloat(page.height)
-        o.writeInt(page.strokes.size)
+        o.writeInt(validStrokes.size)
         val byteBuf = ByteArray(8192)
         val floatBuf = java.nio.ByteBuffer.wrap(byteBuf).asFloatBuffer()
         val chunkFloats = byteBuf.size / 4
-        for (s in page.strokes) {
+        for (s in validStrokes) {
             o.writeByte(s.tool.ordinal)
             o.writeInt(s.color)
             o.writeFloat(s.width)
@@ -489,7 +571,36 @@ object InkFormat {
         for (t in page.texts) {
             o.writeFloat(t.x); o.writeFloat(t.y); o.writeFloat(t.width); o.writeFloat(t.size)
             o.writeInt(t.color)
-            o.writeUTF(t.text)
+            o.writeUTF(t.text.take(20_000))
+        }
+        if (extended) {
+            o.writeBoolean(page.infinite)
+            o.writeInt(page.bookmarks.size)
+            for (bm in page.bookmarks) {
+                o.writeLong(bm.id)
+                o.writeUTF(bm.title.take(64))
+                o.writeFloat(bm.x)
+                o.writeFloat(bm.y)
+                o.writeFloat(bm.zoom)
+            }
+            val grouped = validStrokes.mapIndexedNotNull { idx, s -> if (s.groupId != 0L) idx to s.groupId else null }
+            o.writeInt(grouped.size)
+            for ((idx, gid) in grouped) {
+                o.writeInt(idx)
+                o.writeLong(gid)
+            }
+            if (hasAudio) {
+                val tagged = validStrokes.mapIndexedNotNull { idx, s ->
+                    if (s.audioId != 0L && s.audioOffsetMs >= 0) Triple(idx, s.audioId, s.audioOffsetMs) else null
+                }
+                o.writeInt(AUDIO_TAG)
+                o.writeInt(tagged.size)
+                for ((idx, aid, off) in tagged) {
+                    o.writeInt(idx)
+                    o.writeLong(aid)
+                    o.writeInt(off)
+                }
+            }
         }
         o.flush()
     }
@@ -497,21 +608,25 @@ object InkFormat {
     fun read(input: InputStream): InkPage {
         val i = DataInputStream(input.buffered(16384))
         val magic = i.readInt()
-        require(magic == MAGIC || magic == MAGIC2) { "не страница тетради" }
+        require(magic == MAGIC || magic == MAGIC2 || magic == MAGIC3) { "не страница тетради" }
         val id = i.readLong()
         val paper = runCatching { Paper.valueOf(i.readUTF()) }.getOrDefault(Paper.GRID)
-        val bg = i.readUTF().ifEmpty { null }
-        val height = i.readFloat()
+        val bg = i.readUTF().takeIf { it.isNotBlank() && it != "." && it != ".." && '/' !in it && '\\' !in it }
+        val rawHeight = i.readFloat()
+        val height = if (rawHeight.isFinite() && rawHeight in 100f..100_000f) rawHeight else A4_H
         val count = i.readInt()
-        val strokes = ArrayList<Stroke>(count)
+        require(count in 0..50_000) { "некорректное число штрихов: $count" }
+        val strokes = ArrayList<Stroke>(count.coerceAtMost(4096))
         val byteBuf = ByteArray(8192)
         val floatBuf = java.nio.ByteBuffer.wrap(byteBuf).asFloatBuffer()
         val chunkFloats = byteBuf.size / 4
         repeat(count) {
             val tool = Tool.entries.getOrElse(i.readUnsignedByte()) { Tool.PEN }
             val color = i.readInt()
-            val width = i.readFloat()
+            val rawWidth = i.readFloat()
+            val width = if (rawWidth.isFinite() && rawWidth in 0.2f..200f) rawWidth else 3.2f
             val n = i.readInt()
+            require(n in 0..200_000) { "некорректное число точек: $n" }
             val totalFloats = n * 3
             val pts = FloatArray(totalFloats)
             var off = 0
@@ -522,16 +637,60 @@ object InkFormat {
                 floatBuf.get(pts, off, chunk)
                 off += chunk
             }
-            strokes += Stroke(tool, color, width, pts)
+            if (n > 0 && pts.all { it.isFinite() }) strokes += Stroke(tool, color, width, pts)
         }
         val texts = ArrayList<TextBox>()
-        if (magic == MAGIC2) {
-            repeat(i.readInt()) {
-                val x = i.readFloat(); val y = i.readFloat(); val w = i.readFloat(); val size = i.readFloat()
+        if (magic == MAGIC2 || magic == MAGIC3) {
+            val tCount = i.readInt()
+            require(tCount in 0..5_000) { "некорректное число текстов: $tCount" }
+            repeat(tCount) {
+                val x = i.readFloat().let { if (it.isFinite()) it else 0f }
+                val y = i.readFloat().let { if (it.isFinite()) it else 0f }
+                val w = i.readFloat().let { if (it.isFinite() && it > 10f) it else 200f }
+                val size = i.readFloat().let { if (it.isFinite() && it > 2f) it else 22f }
                 val color = i.readInt()
                 texts += TextBox(x, y, w, i.readUTF(), size, color)
             }
         }
-        return InkPage(id, paper, bg, height, strokes, texts)
+        var infinite = false
+        val bookmarks = ArrayList<CanvasBookmark>()
+        if (magic == MAGIC3) {
+            infinite = i.readBoolean()
+            val bmCount = i.readInt()
+            require(bmCount in 0..500) { "некорректное число закладок: $bmCount" }
+            repeat(bmCount) {
+                val bmId = i.readLong()
+                val title = i.readUTF().take(64)
+                val bx = i.readFloat().let { if (it.isFinite()) it else 0f }
+                val by = i.readFloat().let { if (it.isFinite()) it else 0f }
+                val bz = i.readFloat().let { if (it.isFinite() && it in 0.1f..10f) it else 1f }
+                bookmarks += CanvasBookmark(bmId, title, bx, by, bz)
+            }
+            val gCount = runCatching { i.readInt() }.getOrDefault(0)
+            if (gCount in 1..50_000) {
+                repeat(gCount) {
+                    val idx = i.readInt()
+                    val gid = i.readLong()
+                    if (idx in strokes.indices && gid != 0L) {
+                        strokes[idx] = strokes[idx].withGroup(gid)
+                    }
+                }
+            }
+            val nextTag = runCatching { i.readInt() }.getOrDefault(0)
+            if (nextTag == AUDIO_TAG) {
+                val aCount = runCatching { i.readInt() }.getOrDefault(0)
+                if (aCount in 1..50_000) {
+                    repeat(aCount) {
+                        val idx = i.readInt()
+                        val aid = i.readLong()
+                        val off = i.readInt()
+                        if (idx in strokes.indices && aid != 0L && off >= 0) {
+                            strokes[idx] = strokes[idx].withAudio(aid, off)
+                        }
+                    }
+                }
+            }
+        }
+        return InkPage(id, paper, bg, height, strokes, texts, infinite, bookmarks)
     }
 }

@@ -19,6 +19,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -55,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -198,7 +200,8 @@ fun ScheduleScreen(onBack: (() -> Unit)?) {
                 }) { _, d -> acc += d }
             },
         ) { d ->
-            val lessons = week?.filter { it.date == d.toString() }?.sortedBy { it.start }
+            val lessons = week?.filter { it.date == d.toString() }
+                ?.sortedWith(compareBy<Lesson> { it.startTime ?: java.time.LocalTime.MAX }.thenBy { it.start })
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(start = 4.dp, top = 4.dp)) {
                     Text(d.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", ru)).replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleLarge)
@@ -319,6 +322,7 @@ fun LessonCard(l: Lesson, now: LocalDateTime, index: Int = 0, compact: Boolean =
     LaunchedEffect(l.id) { delay(30L * index); shown = true }
     val appear by animateFloatAsState(if (shown) 1f else 0f, Motion.enter(380), label = "appear")
     val color = lessonColor(l.type)
+    val exp = Brand.experimental
     Column(
         Modifier
             .fillMaxWidth()
@@ -329,7 +333,15 @@ fun LessonCard(l: Lesson, now: LocalDateTime, index: Int = 0, compact: Boolean =
                 scaleX = s
                 scaleY = s
             }
-            .glass(RoundedCornerShape(24.dp))
+            .glass(RoundedCornerShape(if (exp) 18.dp else 24.dp))
+            .then(
+                if (exp) Modifier.background(
+                    Brush.horizontalGradient(
+                        0.0f to color.copy(alpha = if (Brand.dark) 0.13f else 0.06f),
+                        0.42f to Color.Transparent,
+                    ),
+                ) else Modifier,
+            )
             .padding(16.dp),
     ) {
         Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
@@ -344,7 +356,11 @@ fun LessonCard(l: Lesson, now: LocalDateTime, index: Int = 0, compact: Boolean =
                     if (l.type.isNotBlank()) Text(l.type, style = MaterialTheme.typography.bodyMedium, color = color)
                     val place = l.classroom?.takeIf { it.isNotBlank() } ?: if (!l.online.isNullOrBlank()) "Онлайн" else null
                     if (place != null) Row(
-                        Modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 10.dp, vertical = 4.dp),
+                        Modifier
+                            .clip(RoundedCornerShape(if (exp) 10.dp else 14.dp))
+                            .background(if (exp) Brand.Ink.copy(alpha = if (Brand.dark) 0.09f else 0.055f) else MaterialTheme.colorScheme.surfaceVariant)
+                            .then(if (exp) Modifier.border(0.6.dp, Brand.Line, RoundedCornerShape(10.dp)) else Modifier)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(painterResource(R.drawable.ic_location), contentDescription = null, tint = Brand.InkSoft, modifier = Modifier.size(15.dp))
@@ -361,15 +377,27 @@ fun LessonCard(l: Lesson, now: LocalDateTime, index: Int = 0, compact: Boolean =
                 }
             }
         }
-        if (live && start != null && end != null) {
+        if (live) {
             val total = Duration.between(start, end).toMinutes().coerceAtLeast(1)
             val passed = Duration.between(start, now).toMinutes().coerceIn(0, total)
             val p by animateFloatAsState(passed.toFloat() / total, tween(800), label = "progress")
             Spacer(Modifier.height(12.dp))
-            Text("Идёт сейчас · ещё ${durationText(total - passed)}", style = MaterialTheme.typography.labelMedium, color = color)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (exp) Box(Modifier.size(6.dp).clip(CircleShape).background(color))
+                Text("Идёт сейчас · ещё ${durationText(total - passed)}", style = MaterialTheme.typography.labelMedium, color = color)
+            }
             Spacer(Modifier.height(6.dp))
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(color.copy(alpha = 0.18f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(p).clip(RoundedCornerShape(2.dp)).background(color))
+            Box(Modifier.fillMaxWidth().height(if (exp) 5.dp else 4.dp).clip(RoundedCornerShape(3.dp)).background(color.copy(alpha = 0.18f))) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(p.coerceIn(0f, 1f))
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(
+                            if (exp) Brush.horizontalGradient(listOf(color.copy(alpha = 0.78f), color))
+                            else Brush.horizontalGradient(listOf(color, color)),
+                        ),
+                )
             }
         }
     }

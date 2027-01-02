@@ -3,6 +3,18 @@ package app.nastavnik.ink
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
+import java.io.FileOutputStream
+
+/** Аудиодорожка лекции, привязанная по таймкодам к штрихам конспекта («Аудио-чернила»). */
+@Serializable
+data class LectureAudioTrack(
+    val id: Long,
+    val title: String,
+    val durationMs: Long,
+    val createdAt: Long,
+    val pageId: Long = 0L,
+)
 
 /** Описание тетради: название, порядок страниц, разговор с наставником по ней. */
 @Serializable
@@ -21,6 +33,8 @@ data class NotebookMeta(
     val subject: String = "",
     /** Последняя страница, на которой были изменения или переключение. */
     val lastEditedPageId: Long = 0,
+    /** Записанные аудиодорожки лекций для режима «Аудио-чернила». */
+    val audioTracks: List<LectureAudioTrack> = emptyList(),
 )
 
 /**
@@ -49,39 +63,59 @@ class NotebookStore(private val root: File) {
 
     private fun readMeta(d: File): NotebookMeta = json.decodeFromString(NotebookMeta.serializer(), File(d, META).readText())
 
-    fun saveMeta(m: NotebookMeta) {
-        val d = dir(m.id).apply { mkdirs() }
-        val tmp = File(d, "$META.tmp")
-        tmp.writeText(json.encodeToString(NotebookMeta.serializer(), m))
-        tmp.renameTo(File(d, META))
+    /** Запись рядом с оригиналом и атомарная замена только после успешного закрытия потока. */
+    @Synchronized
+    private fun replace(file: File, write: (FileOutputStream) -> Unit) {
+        val dir = file.parentFile ?: throw IOException("Нет каталога для записи")
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Не удалось создать каталог")
+        val tmp = File(dir, file.name + ".tmp")
+        try {
+            tmp.outputStream().use {
+                write(it)
+                it.fd.sync()
+            }
+            if (!tmp.renameTo(file)) {
+                file.delete()
+                if (!tmp.renameTo(file)) throw IOException("Не удалось сохранить файл")
+            }
+        } finally {
+            tmp.delete()
+        }
     }
 
-    /** Новая тетрадь с одной чистой страницей. */
-    fun create(title: String, paper: Paper, subject: String = "", now: Long = System.currentTimeMillis()): Pair<NotebookMeta, InkPage> {
-        val page = InkPage(newId(now), paper)
+    fun saveMeta(m: NotebookMeta) = replace(File(dir(m.id), META)) {
+        it.write(json.encodeToString(NotebookMeta.serializer(), m).toByteArray())
+    }
+
+    /** Новая тетрадь с одной чистой страницей (лист A4 или бесконечное полотно). */
+    fun create(
+        title: String,
+        paper: Paper,
+        subject: String = "",
+        now: Long = System.currentTimeMillis(),
+        infinite: Boolean = false,
+    ): Pair<NotebookMeta, InkPage> {
+        val page = InkPage(newId(now), paper, infinite = infinite)
         val m = NotebookMeta(newId(now), title, now, now, listOf(page.id), paper.name, subject = subject, lastEditedPageId = page.id)
-        saveMeta(m)
         savePage(m.id, page)
+        saveMeta(m)
         return m to page
     }
 
     /** Новая тетрадь из готовых страниц (фото, PDF). */
     fun createWith(title: String, pages: List<InkPage>, subject: String = "", now: Long = System.currentTimeMillis()): NotebookMeta {
         val m = NotebookMeta(newId(now), title, now, now, pages.map { it.id }, Paper.BLANK.name, subject = subject, lastEditedPageId = pages.firstOrNull()?.id ?: 0L)
-        saveMeta(m)
         pages.forEach { savePage(m.id, it) }
+        saveMeta(m)
         return m
     }
 
-    fun loadPages(m: NotebookMeta): List<InkPage> = m.pages.mapNotNull { pid ->
-        runCatching { File(dir(m.id), pageFile(pid)).inputStream().use { InkFormat.read(it) } }.getOrNull()
+    fun loadPages(m: NotebookMeta): List<InkPage> = m.pages.distinct().mapNotNull { pid ->
+        runCatching { File(dir(m.id), pageFile(pid)).inputStream().use { InkFormat.read(it) }.takeIf { it.id == pid } }.getOrNull()
     }
 
-    fun savePage(notebookId: Long, page: InkPage) {
-        val d = dir(notebookId).apply { mkdirs() }
-        val tmp = File(d, pageFile(page.id) + ".tmp")
-        tmp.outputStream().use { InkFormat.write(page, it) }
-        tmp.renameTo(File(d, pageFile(page.id)))
+    fun savePage(notebookId: Long, page: InkPage) = replace(File(dir(notebookId), pageFile(page.id))) {
+        InkFormat.write(page, it)
     }
 
     /** Добавить страницу после [afterIndex] (или в конец). */
@@ -93,11 +127,17 @@ class NotebookStore(private val root: File) {
 
     fun removePage(m: NotebookMeta, pageId: Long, now: Long = System.currentTimeMillis()): NotebookMeta {
         if (m.pages.size <= 1) return m
-        File(dir(m.id), pageFile(pageId)).delete()
-        dir(m.id).listFiles { f -> f.name.startsWith("bg_$pageId") }?.forEach { it.delete() }
         val left = m.pages - pageId
         val nextLast = if (m.lastEditedPageId == pageId) left.lastOrNull() ?: 0L else m.lastEditedPageId
-        return m.copy(pages = left, updatedAt = now, lastEditedPageId = nextLast).also(::saveMeta)
+        val updated = m.copy(pages = left, updatedAt = now, lastEditedPageId = nextLast)
+        saveMeta(updated)
+        deletePageFiles(m.id, pageId)
+        return updated
+    }
+
+    fun deletePageFiles(notebookId: Long, pageId: Long) {
+        File(dir(notebookId), pageFile(pageId)).delete()
+        background(notebookId, backgroundName(pageId)).delete()
     }
 
     fun rename(m: NotebookMeta, title: String): NotebookMeta = m.copy(title = title.trim().ifEmpty { m.title }).also(::saveMeta)
@@ -108,16 +148,20 @@ class NotebookStore(private val root: File) {
         dir(id).deleteRecursively()
     }
 
-    /** Файл подложки страницы. */
-    fun background(notebookId: Long, name: String): File = File(dir(notebookId), name)
+    /** Файл подложки страницы (без выхода за пределы каталога тетради). */
+    fun background(notebookId: Long, name: String): File = File(dir(notebookId), File(name).name)
 
     fun thumb(notebookId: Long): File = File(dir(notebookId), THUMB)
 
-    fun saveChat(notebookId: Long, jsonStr: String) {
-        val d = dir(notebookId).apply { mkdirs() }
-        val tmp = File(d, "$CHAT.tmp")
-        tmp.writeText(jsonStr)
-        tmp.renameTo(File(d, CHAT))
+    /** Файл аудиодорожки лекции в папке тетради (`audio_<audioId>.m4a`). */
+    fun audioFile(notebookId: Long, audioId: Long): File = File(dir(notebookId), audioFileName(audioId))
+
+    fun deleteAudioFile(notebookId: Long, audioId: Long) {
+        runCatching { audioFile(notebookId, audioId).delete() }
+    }
+
+    fun saveChat(notebookId: Long, jsonStr: String) = replace(File(dir(notebookId), CHAT)) {
+        it.write(jsonStr.toByteArray())
     }
 
     fun loadChat(notebookId: Long): String? = runCatching {
@@ -135,5 +179,6 @@ class NotebookStore(private val root: File) {
         private const val THUMB = "thumb.jpg"
         fun pageFile(id: Long) = "page_$id.ink"
         fun backgroundName(pageId: Long) = "bg_$pageId.jpg"
+        fun audioFileName(audioId: Long) = "audio_$audioId.m4a"
     }
 }

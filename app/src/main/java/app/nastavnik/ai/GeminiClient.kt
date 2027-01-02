@@ -1,6 +1,9 @@
 package app.nastavnik.ai
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -15,7 +18,6 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
 /**
@@ -67,26 +69,37 @@ class GeminiClient(
 
     override suspend fun checkKey(apiKey: String, modelId: String): KeyCheck = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext KeyCheck.Failed(AiErrors.noKey(provider).userMessage)
+        val call = http.newCall(get(apiKey, "$baseUrl/models/${model(modelId)}"))
+        val handle = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
         try {
-            http.newCall(get(apiKey, "$baseUrl/models/${model(modelId)}")).execute().use { resp ->
+            call.execute().use { resp ->
                 when {
                     resp.isSuccessful -> KeyCheck.Ok
                     resp.code == 404 -> KeyCheck.ModelMissing(modelId)
                     else -> KeyCheck.Failed(HttpCalls.errorFromResponse(resp, provider).userMessage)
                 }
             }
+        } catch (e: AiException) {
+            KeyCheck.Failed(e.userMessage)
         } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             KeyCheck.Failed(AiErrors.fromIo(e).userMessage)
+        } finally {
+            handle.dispose()
         }
     }
 
     /** Только модели, которые умеют generateContent (текст по картинке). */
     override suspend fun listModels(apiKey: String): List<String> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw AiErrors.noKey(provider)
+        var handle: kotlinx.coroutines.DisposableHandle? = null
         try {
-            http.newCall(get(apiKey, "$baseUrl/models?pageSize=1000")).execute().use { resp ->
+            val call = http.newCall(get(apiKey, "$baseUrl/models?pageSize=1000"))
+            handle = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
+            call.execute().use { resp ->
                 if (!resp.isSuccessful) throw HttpCalls.errorFromResponse(resp, provider)
-                val obj = HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val obj = runCatching { HttpCalls.json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject }.getOrNull()
+                    ?: throw AiErrors.badResponse()
                 (obj["models"] as? JsonArray).orEmpty().mapNotNull { el ->
                     val m = el as? JsonObject ?: return@mapNotNull null
                     val methods = (m["supportedGenerationMethods"] as? JsonArray).orEmpty().map { (it as? JsonPrimitive)?.content }
@@ -94,8 +107,13 @@ class GeminiClient(
                     HttpCalls.str(m, "name")?.removePrefix("models/")
                 }.filter { "gemini" in it && "embedding" !in it && "tts" !in it && "image" !in it }
             }
+        } catch (e: AiException) {
+            throw e
         } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             throw AiErrors.fromIo(e)
+        } finally {
+            handle?.dispose()
         }
     }
 
@@ -106,14 +124,22 @@ class GeminiClient(
 
     private fun model(id: String) = id.trim().removePrefix("models/")
 
-    private fun get(apiKey: String, url: String) = Request.Builder().url(url).header("x-goog-api-key", apiKey).get().build()
+    private fun get(apiKey: String, url: String): Request = try {
+        Request.Builder().url(url).header("x-goog-api-key", apiKey).get().build()
+    } catch (_: IllegalArgumentException) {
+        throw AiErrors.badRequest("Некорректное название модели или символы в ключе Gemini.")
+    }
 
-    private fun post(apiKey: String, url: String, request: ChatRequest) = Request.Builder()
-        .url(url)
-        .header("x-goog-api-key", apiKey)
-        .header("content-type", "application/json")
-        .post(buildBody(request).toString().toRequestBody(HttpCalls.JSON_MEDIA))
-        .build()
+    private fun post(apiKey: String, url: String, request: ChatRequest): Request = try {
+        Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", apiKey)
+            .header("content-type", "application/json")
+            .post(streamingBody(request))
+            .build()
+    } catch (_: IllegalArgumentException) {
+        throw AiErrors.badRequest("Некорректное название модели или символы в ключе Gemini.")
+    }
 
     internal data class Chunk(val text: String, val stop: String?, val thinking: Boolean)
 
@@ -124,8 +150,10 @@ class GeminiClient(
         fun buildBody(request: ChatRequest): JsonObject {
             val turns = Turns.normalize(request.turns)
             return buildJsonObject {
-                putJsonObject("systemInstruction") {
-                    putJsonArray("parts") { addJsonObject { put("text", request.system) } }
+                if (request.system.isNotBlank()) {
+                    putJsonObject("systemInstruction") {
+                        putJsonArray("parts") { addJsonObject { put("text", request.system) } }
+                    }
                 }
                 put("contents", buildJsonArray {
                     turns.forEachIndexed { i, t ->
@@ -154,6 +182,52 @@ class GeminiClient(
                     if (request.fast) {
                         val m = request.modelId.lowercase()
                         putJsonObject("thinkingConfig") { put("thinkingBudget", if (m.contains("pro")) 128 else 0) }
+                    }
+                }
+            }
+        }
+
+        /** Потоковое тело generateContent без полной буферизации Base64 и JSON в RAM. */
+        fun streamingBody(request: ChatRequest): StreamingJsonRequestBody {
+            val turns = Turns.normalize(request.turns)
+            return StreamingJsonRequestBody { w ->
+                w.obj {
+                    if (request.system.isNotBlank()) {
+                        fieldObj("systemInstruction") {
+                            fieldArr("parts") {
+                                obj { field("text", request.system) }
+                            }
+                        }
+                    }
+                    fieldArr("contents") {
+                        turns.forEachIndexed { i, t ->
+                            obj {
+                                field("role", if (t.role == Role.USER) "user" else "model")
+                                fieldArr("parts") {
+                                    if (i == turns.lastIndex) {
+                                        request.images.forEach { img ->
+                                            obj {
+                                                fieldObj("inlineData") {
+                                                    field("mimeType", img.mediaType)
+                                                    fieldBase64("data", img.bytes)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    obj { field("text", t.text) }
+                                }
+                            }
+                        }
+                    }
+                    fieldObj("generationConfig") {
+                        field("maxOutputTokens", request.maxTokens)
+                        if (request.jsonOutput) field("responseMimeType", "application/json")
+                        if (request.fast) {
+                            val m = request.modelId.lowercase()
+                            fieldObj("thinkingConfig") {
+                                field("thinkingBudget", if (m.contains("pro")) 128 else 0)
+                            }
+                        }
                     }
                 }
             }

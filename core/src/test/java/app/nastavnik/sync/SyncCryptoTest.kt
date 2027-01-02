@@ -68,4 +68,60 @@ class SyncCryptoTest {
         }
         assertTrue(e.message!!.contains("требуется парольная фраза"))
     }
+
+    @Test
+    fun legacyV1EnvelopeRemainsFullyDecryptable() {
+        SyncCrypto.clearCachesForTest()
+        val original = "Конспект из версии 2.3.0 (v1)".encodeToByteArray()
+        val passphrase = "legacy-passphrase-230"
+        val legacyEncrypted = SyncCrypto.encryptV1ForTest(original, passphrase)
+
+        assertTrue(SyncCrypto.isEncrypted(legacyEncrypted))
+        assertTrue(legacyEncrypted.decodeToString().contains("\"v\":1"))
+        val decrypted = SyncCrypto.decrypt(legacyEncrypted, passphrase)
+        assertArrayEquals(original, decrypted)
+
+        assertThrows(BadPassphraseException::class.java) {
+            SyncCrypto.decrypt(legacyEncrypted, "wrong-legacy")
+        }
+    }
+
+    @Test
+    fun envelopeV2SessionSharesKidAndUnwrapsOnceForManyBlobs() {
+        SyncCrypto.clearCachesForTest()
+        val passphrase = "batch-session-passphrase"
+        val session = SyncCrypto.newSession(passphrase)!!
+
+        val blobs = (0 until 32).map { i -> "Страница #$i: содержимое штрихов".encodeToByteArray() }
+        val encryptedBlobs = blobs.map { session.encrypt(it) }
+
+        assertTrue(encryptedBlobs.all { SyncCrypto.isEncrypted(it) })
+        assertTrue(encryptedBlobs.all { it.decodeToString().contains("\"v\":2") })
+        assertTrue(encryptedBlobs.all { it.decodeToString().contains("\"kid\":\"${session.kid}\"") })
+
+        // Очищаем кеш, имитируя приём на втором устройстве: PBKDF2 выполнится ровно один раз.
+        SyncCrypto.clearCachesForTest()
+        val decrypted = encryptedBlobs.map { SyncCrypto.decrypt(it, passphrase) }
+        for (i in blobs.indices) {
+            assertArrayEquals(blobs[i], decrypted[i])
+        }
+
+        // Проверка отклонения подменённого kid
+        val spoofed = encryptedBlobs[0].decodeToString()
+            .replace("\"kid\":\"${session.kid}\"", "\"kid\":\"0000000000000000\"")
+            .encodeToByteArray()
+        assertThrows(BadPassphraseException::class.java) {
+            SyncCrypto.decrypt(spoofed, passphrase)
+        }
+    }
+
+    @Test
+    fun isEncryptedRejectsPlainJsonAndDetectsBothV1AndV2() {
+        assertFalse(SyncCrypto.isEncrypted("""{"v":2,"title":"Просто JSON"}""".toByteArray()))
+        assertFalse(SyncCrypto.isEncrypted("""{"v":1,"salt":"x"}""".toByteArray()))
+        val v1 = SyncCrypto.encryptV1ForTest("a".toByteArray(), "p")
+        val v2 = SyncCrypto.encrypt("b".toByteArray(), "p")
+        assertTrue(SyncCrypto.isEncrypted(v1))
+        assertTrue(SyncCrypto.isEncrypted(v2))
+    }
 }

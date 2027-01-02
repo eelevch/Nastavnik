@@ -20,5 +20,8 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Nastavnik"
-include(":app")
+if (file("app/build.gradle.kts").exists()) {
+    include(":app")
+}
 include(":core")
+include(":gateway")

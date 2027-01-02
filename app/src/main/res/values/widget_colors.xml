@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Стандартный дизайн «Наставник · Сириус» — Светлая тема -->
+    <color name="widget_card_bg">#FFFFFFFF</color>
+    <color name="widget_card_rim">#140F172A</color>
+    <color name="widget_surface_soft">#FFF1F5FD</color>
+    <color name="widget_surface_neutral">#FFF2F4F8</color>
+    <color name="widget_room_bg">#FFFFFFFF</color>
+    <color name="widget_divider">#120F172A</color>
+
+    <color name="widget_ink">#FF14151A</color>
+    <color name="widget_ink_soft">#FF636A79</color>
+    <color name="widget_ink_muted">#FF8E95A5</color>
+
+    <!-- Фирменный градиент Сириуса (как карточка «+ Новая тетрадь» в стандартном дизайне) -->
+    <color name="widget_blue_start">#FF3476FF</color>
+    <color name="widget_blue_end">#FF1C50DC</color>
+    <color name="widget_blue_glow">#38FFFFFF</color>
+
+    <color name="widget_accent">#FF2563EB</color>
+    <color name="widget_accent_bg">#FFEBF2FF</color>
+    <color name="widget_accent_fg">#FFFFFFFF</color>
+
+    <color name="widget_on_blue_ink">#FFFFFFFF</color>
+    <color name="widget_on_blue_soft">#FFD4E4FF</color>
+    <color name="widget_on_blue_muted">#FFA9C6FF</color>
+    <color name="widget_on_blue_pill">#2BFFFFFF</color>
+    <color name="widget_on_blue_track">#38FFFFFF</color>
+
+    <!-- Миниатюры бумаги конспектов (тёплый чистый лист в светлой теме) -->
+    <color name="widget_paper_bg">#FFFCFBF7</color>
+    <color name="widget_paper_rim">#1A14151A</color>
+    <color name="widget_paper_grid">#FFDCE3F0</color>
+    <color name="widget_paper_margin">#45E86A6A</color>
+    <color name="widget_paper_ink">#FF2A3142</color>
+    <color name="widget_paper_ink_soft">#662A3142</color>
+    <color name="widget_paper_accent">#FF2563EB</color>
+
+    <!-- Семантические цвета пар -->
+    <color name="widget_lesson_lecture">#FF2563EB</color>
+    <color name="widget_lesson_practice">#FF10B981</color>
+    <color name="widget_lesson_seminar">#FFF59E0B</color>
+    <color name="widget_lesson_lab">#FF8B5CF6</color>
+</resources>

@@ -42,7 +42,7 @@ class Thumb(
     }
 
     /** Яркость чистого листа — самая частая (по медиане). */
-    val background: Int by lazy { luma.sorted()[luma.size / 2] }
+    val background: Int by lazy { if (luma.isEmpty()) 255 else luma.sorted()[luma.size / 2] }
 
     /** Доля исписанных клеток в прямоугольнике экрана — чтобы ставить заметки на пустое место. */
     fun inkFraction(rect: IRect): Float {
@@ -76,7 +76,8 @@ class Thumb(
         /** Сколько клеток по ширине: на планшете 2560 px это 16 px на клетку. */
         const val COLS = 160
 
-        fun rowsFor(screenW: Int, screenH: Int): Int = (COLS * screenH.toFloat() / screenW).toInt().coerceAtLeast(8)
+        fun rowsFor(screenW: Int, screenH: Int): Int =
+            if (screenW <= 0 || screenH <= 0) 8 else (COLS * screenH.toFloat() / screenW).toInt().coerceAtLeast(8)
     }
 }
 
@@ -135,10 +136,10 @@ object ScreenMotion {
 
     /** Сколько клеток изменилось между кадрами (без маски). */
     fun changedCells(a: Thumb, b: Thumb, mask: BooleanArray? = null): Int {
-        if (a.cols != b.cols || a.rows != b.rows) return a.cols * a.rows
+        if (a.cols != b.cols || a.rows != b.rows || a.luma.size != b.luma.size) return a.cols * a.rows
         var n = 0
         for (i in a.luma.indices) {
-            if (mask != null && mask[i]) continue
+            if (mask != null && i < mask.size && mask[i]) continue
             if (abs(a.luma[i] - b.luma[i]) > CELL_DIFF) n++
         }
         return n
@@ -158,7 +159,7 @@ object ScreenMotion {
                 val rx = x - dx
                 if (rx < 0 || rx >= cols) continue
                 val i = y * cols + x
-                if (mask != null && mask[i]) continue
+                if (mask != null && i < mask.size && mask[i]) continue
                 total += abs(cur.luma[i] - ref.luma[ry * cols + rx])
                 n++
             }
@@ -188,8 +189,8 @@ object ScreenMotion {
             val ci = y * bands
             val ri = (y - dy) * bands
             for (b in 0 until bands) {
-                if (mask != null && mask[ci + b]) continue
-                if (refMask != null && refMask[ri + b]) continue
+                if (mask != null && (ci + b) < mask.size && mask[ci + b]) continue
+                if (refMask != null && (ri + b) < refMask.size && refMask[ri + b]) continue
                 val c = cur.rowProfile[ci + b]
                 val r = ref.rowProfile[ri + b]
                 if (abs(c - bgCur[b]) <= BG_DIFF && abs(r - bgRef[b]) <= BG_DIFF) continue
@@ -214,7 +215,7 @@ object ScreenMotion {
         bottom: Int = cur.screenH,
         refRowMask: BooleanArray? = null,
     ): Motion {
-        if (ref.cols != cur.cols || ref.rows != cur.rows) return Motion.Replaced
+        if (ref.cols != cur.cols || ref.rows != cur.rows || cur.screenH <= 1) return Motion.Replaced
         val total = cur.cols * cur.rows
         val changed0 = changedCells(ref, cur, mask)
         if (changed0 <= maxOf(2, total / 100)) return Motion.Same(changed0)

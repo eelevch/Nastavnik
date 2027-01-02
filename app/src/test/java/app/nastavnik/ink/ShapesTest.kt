@@ -92,6 +92,21 @@ class ShapesTest {
     }
 
     @Test
+    fun grazingShortDashDoesNotRecurseOrRemoveWholeSide() {
+        val dash = Shapes.build(ShapeKind.LINE, 0f, 0f, 1.8f, 0f, 2f, 0).single()
+        assertNull(Selection.cut(dash, .9f, 6f, 5f))
+        val cuts = requireNotNull(Selection.cut(dash, .9f, 5.99f, 5f))
+        assertEquals(2, cuts.size)
+        assertTrue(cuts[0].x(1) < .9f && cuts[1].x(0) > .9f)
+
+        val rect = Shapes.build(ShapeKind.RECT, 0f, 0f, 200f, 200f, 2f, 0).single()
+        val pieces = requireNotNull(Selection.cut(rect, 200f, 0f, 9f))
+        assertEquals(2, pieces.size)
+        assertEquals(190f, pieces[0].x(1), .001f)
+        assertEquals(10f, pieces[1].y(0), .001f)
+    }
+
+    @Test
     fun partialEraserCutsStrokeInTwo() {
         val s = Stroke(Tool.PEN, 7, 2f, hand(0f, 0f, 200f, 0f, wobble = 0f))
         val pieces = Selection.cut(s, 100f, 0f, 10f)!!
@@ -132,5 +147,34 @@ class ShapesTest {
         InkFormat.write(page, out2)
         assertEquals(Tool.SHAPE, InkFormat.read(ByteArrayInputStream(out2.toByteArray())).strokes.last().tool)
         assertNotNull(text.bounds())
+    }
+
+    @Test
+    fun solidsRespectDragBoundsStyleAndFileRoundTrip() {
+        val solids = ShapeKind.entries.filter { it.solid }
+        assertEquals(9, solids.size)
+        for (kind in solids) {
+            for ((x, y) in listOf(400f to 300f, 20f to 320f, 380f to 40f, 20f to 40f)) {
+                val strokes = Shapes.build(kind, 150f, 160f, x, y, 2.4f, 0x123456)
+                assertTrue(kind.name, strokes.size in 3..100)
+                for (s in strokes) {
+                    assertEquals(Tool.SHAPE, s.tool)
+                    assertEquals(2.4f, s.width)
+                    assertEquals(0x123456, s.color)
+                    assertTrue(s.size > 1)
+                    for (i in 0 until s.size) {
+                        assertTrue(s.x(i) in minOf(x, 150f) - .01f..maxOf(x, 150f) + .01f)
+                        assertTrue(s.y(i) in minOf(y, 160f) - .01f..maxOf(y, 160f) + .01f)
+                    }
+                }
+                val out = ByteArrayOutputStream()
+                InkFormat.write(InkPage(1, Paper.BLANK, strokes = strokes.toMutableList()), out)
+                val restored = InkFormat.read(ByteArrayInputStream(out.toByteArray()))
+                assertEquals(strokes.size, restored.strokes.size)
+                strokes.zip(restored.strokes).forEach { (a, b) -> assertTrue(a.points.contentEquals(b.points)) }
+            }
+            assertTrue(Shapes.build(kind, 10f, 20f, 10f, 200f, 3f, 0).isEmpty())
+            assertTrue(Shapes.build(kind, 10f, Float.NaN, 110f, 200f, 3f, 0).isEmpty())
+        }
     }
 }

@@ -31,6 +31,7 @@ import app.nastavnik.study.MistakeMemory
 import app.nastavnik.study.Progress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,10 +81,12 @@ data class ShotGeometry(
      * рамку «на глаз» притягиваем к строкам, которые она задевает.
      */
     fun place(m: Mark): Mark {
+        if (imageW <= 0 || imageH <= 0) return m.copy(box = null)
         if (m.drawing != null) {
             val b = m.box ?: return m
-            val left = ((b.left * sentW - gutter) / imageW).coerceIn(0f, 1f)
-            val right = ((b.right * sentW - gutter) / imageW).coerceIn(0f, 1f)
+            val wSafe = imageW.toFloat().coerceAtLeast(1f)
+            val left = ((b.left * sentW - gutter) / wSafe).coerceIn(0f, 1f)
+            val right = ((b.right * sentW - gutter) / wSafe).coerceIn(0f, 1f)
             val box = NBox(left, b.top, right, b.bottom)
             // Овал вокруг всего экрана ничего не показывает — такой рисунок не рисуем.
             val tooBig = m.drawing.kind == DrawingKind.ELLIPSE && (box.height > MAX_ELLIPSE || box.width * box.height > MAX_ELLIPSE * MAX_ELLIPSE * 2)
@@ -100,8 +103,8 @@ data class ShotGeometry(
         val v = if (m.kind == MarkKind.ERROR) map.resolveErrorVerified(ref)
             else map.resolveVerified(ref, hintLike = m.kind == MarkKind.HINT)
         val r = v.rect ?: return m.copy(box = null, lines = m.lines, after = null, rawModelBox = m.box, coordMiss = v.hasModelBox && !v.hitInk)
-        val w = imageW.toFloat()
-        val h = imageH.toFloat()
+        val w = imageW.toFloat().coerceAtLeast(1f)
+        val h = imageH.toFloat().coerceAtLeast(1f)
         val box = NBox(
             (r.left / w).coerceIn(0f, 1f), (r.top / h).coerceIn(0f, 1f),
             (r.right / w).coerceIn(0f, 1f), (r.bottom / h).coerceIn(0f, 1f),
@@ -157,6 +160,7 @@ sealed interface ShotResult {
         /** Другие страницы конспекта по порядку — чтобы наставник видел условие, определения и прошлые шаги. */
         val context: List<ByteArray> = emptyList(),
     ) : ShotResult
+    data object TextOnly : ShotResult
     data object Cancelled : ShotResult
     data class Failed(val message: String) : ShotResult
 }
@@ -256,6 +260,11 @@ class MentorSession(
     }
 
     val isBusy: Boolean get() = job?.isActive == true
+    val isWatchBusy: Boolean get() = isBusy && jobKind == AskKind.WATCH
+
+    fun ensureMinSeq(minSeq: Long) {
+        if (minSeq > seq) seq = minSeq
+    }
 
     /** Убрать заметки с экрана (и остановить ответ, если он ещё печатается). */
     fun dismiss() {
@@ -285,6 +294,12 @@ class MentorSession(
             }
             val ok = when (r) {
                 is ShotResult.Ok -> r
+                is ShotResult.TextOnly -> {
+                    val base = AnswerUi(id, kind, question, status = "Думаю…")
+                    if (kind != AskKind.WATCH) set(base)
+                    runTextOnly(base, startedAt)
+                    return@launch
+                }
                 is ShotResult.Cancelled -> {
                     if (kind != AskKind.WATCH) set(null)
                     return@launch
@@ -305,22 +320,11 @@ class MentorSession(
         val settings = app.settings.load()
         val silent = base.kind == AskKind.WATCH
         val now = System.currentTimeMillis()
-        // Тихая проверка не заводит новых разговоров в истории — только читает текущий.
-        val convId = if (silent) currentConversation(now) else ensureConversation(base.question, now)
-        val history = (if (convId != 0L) db.messages().forConversation(convId) else emptyList())
-            .filter { !it.isError && it.text.isNotBlank() }
-            .takeLast(MAX_HISTORY)
-            .map { ChatTurn(if (it.role == "user") Role.USER else Role.ASSISTANT, it.text, it.hadImage) }
-        if (!silent) {
-            db.messages().insert(Message(conversationId = convId, role = "user", text = base.question, hadImage = true, createdAt = now))
-            db.conversations().touch(convId, now)
-        }
         val g = shot.geometry
         val mode = settings.provider.coordMode(settings.model)
-        val turns = history + ChatTurn(Role.USER, Prompts.withShotSize(base.question, g.sentW, g.imageH, shot.context.size), hadImage = true)
-
         val raw = StringBuilder()
         var lastEmit = 0L
+        var convId = 0L
         fun parse(streaming: Boolean): ScreenAnswer =
             ScreenAnswerParser.parse(raw.toString(), mode, g.sentW, g.imageH, streaming).let { a ->
                 a.copy(
@@ -340,23 +344,47 @@ class MentorSession(
             }
         }
         try {
-            val request = ChatRequest(
-                modelId = settings.model,
-                system = Prompts.mentorSystem(
-                    settings.strictness,
-                    mode,
-                    MistakeMemory.forPrompt(MistakeMemory.decode(app.settings.mistakesJson())),
-                    settings.customSystemPrompt,
-                ).let { base -> extraSystem?.takeIf { it.isNotBlank() }?.let { "$base\n\n$it" } ?: base },
-                turns = turns,
-                // Сначала страницы всего конспекта, последним — текущий экран с номерами строк.
-                images = shot.context.map { ImagePart(it) } + ImagePart(shot.jpeg),
-                maxTokens = if (settings.fastAnswers && base.kind != AskKind.USER) FAST_MAX_TOKENS else MAX_TOKENS,
-                fast = settings.fastAnswers || base.kind == AskKind.WATCH || base.kind == AskKind.QUICK,
-            )
+            val (builtConvId, apiKey, request) = withContext(Dispatchers.IO) {
+                // Тихая проверка не заводит новых разговоров в истории — только читает текущий.
+                val cid = if (silent) currentConversation(now) else ensureConversation(base.question, now)
+                val history = (if (cid != 0L) db.messages().forConversation(cid) else emptyList())
+                    .filter { !it.isError && it.text.isNotBlank() }
+                    .takeLast(MAX_HISTORY)
+                    .map { ChatTurn(if (it.role == "user") Role.USER else Role.ASSISTANT, it.text, it.hadImage) }
+                if (!silent && cid != 0L) {
+                    runCatching {
+                        db.messages().insert(Message(conversationId = cid, role = "user", text = base.question, hadImage = true, createdAt = now))
+                        db.conversations().touch(cid, now)
+                    }
+                }
+                val turns = history + ChatTurn(Role.USER, Prompts.withShotSize(base.question, g.sentW, g.imageH, shot.context.size), hadImage = true)
+                val learnerContext = runCatching { app.learning.learnerContextLines() }.getOrDefault(emptyList())
+                val req = ChatRequest(
+                    modelId = settings.model,
+                    system = Prompts.mentorSystem(
+                        strictness = settings.strictness,
+                        coords = mode,
+                        mistakes = MistakeMemory.forPrompt(MistakeMemory.decode(app.settings.mistakesJson())),
+                        customTemplate = if (BuildConfig.MASS) Prompts.MASS_MENTOR_TEMPLATE else settings.customSystemPrompt,
+                        learner = if (BuildConfig.MASS) {
+                            Prompts.massLearnerPhrase(settings.learnerGrade, settings.learnerGoal)
+                        } else {
+                            Prompts.learnerPhrase(settings.learnerGrade, settings.learnerGoal)
+                        },
+                        learnerContext = learnerContext,
+                    ).let { b -> extraSystem?.takeIf { it.isNotBlank() }?.let { "$b\n\n$it" } ?: b },
+                    turns = turns,
+                    // Сначала страницы всего конспекта, последним — текущий экран с номерами строк.
+                    images = shot.context.map { ImagePart(it) } + ImagePart(shot.jpeg),
+                    maxTokens = if (settings.fastAnswers && base.kind != AskKind.USER) FAST_MAX_TOKENS else MAX_TOKENS,
+                    fast = settings.fastAnswers || base.kind == AskKind.WATCH || base.kind == AskKind.QUICK,
+                )
+                Triple(cid, app.settings.apiKey(settings.provider), req)
+            }
+            convId = builtConvId
             val requestAt = SystemClock.elapsedRealtime()
             var firstTokenAt = 0L
-            val stop = app.ai(settings).stream(app.settings.apiKey(settings.provider), request) { update ->
+            val stop = app.ai(settings).stream(apiKey, request) { update ->
                 when (update) {
                     is StreamUpdate.Text -> {
                         if (firstTokenAt == 0L && update.delta.isNotEmpty()) {
@@ -441,6 +469,14 @@ class MentorSession(
                 topic,
                 final.marks.count { it.kind == MarkKind.ERROR },
             )
+            // Обновляем карту знаний на основе темы и найденных ошибок (best-effort, вес 0.5).
+            runCatching {
+                app.learning.recordMentorEvidence(
+                    topicText = topic,
+                    hadError = found.isNotEmpty(),
+                    solvedDone = final.done || final.allGood,
+                )
+            }
             // Статистика качества координат модели: фиксируем попадания и промахи
             final.marks.forEach { mark ->
                 if (mark.rawModelBox != null) {
@@ -453,27 +489,153 @@ class MentorSession(
                     )
                 }
             }
-            _state.update {
-                it.copy(
-                    answer = base.copy(
-                        marks = final.marks,
-                        actions = final.actions,
-                        streaming = false,
-                        status = null,
-                        done = final.done,
-                        allGood = final.allGood,
-                    ),
-                )
-            }
-            // Читать подсказки вслух, если студент так попросил в настройках (короткие части по порядку).
-            if (app.settings.speakHints() && final.marks.isNotEmpty()) {
-                app.speaker.speak(final.marks.joinToString(". ") { it.text })
+            if (this@MentorSession.seq == base.seq) {
+                _state.update {
+                    it.copy(
+                        answer = base.copy(
+                            marks = final.marks,
+                            actions = final.actions,
+                            streaming = false,
+                            status = null,
+                            done = final.done,
+                            allGood = final.allGood,
+                        ),
+                    )
+                }
+                // Читать подсказки вслух, если студент так попросил в настройках (короткие части по порядку).
+                if (app.settings.speakHints() && final.marks.isNotEmpty()) {
+                    app.speaker.speak(final.marks.joinToString(". ") { it.text })
+                }
             }
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
-                if (!silent && raw.isNotBlank()) {
-                    val partial = ScreenAnswerParser.toPlain(parse(false))
-                    if (partial.isNotBlank()) {
+                if (!silent && convId != 0L && raw.isNotBlank()) {
+                    runCatching {
+                        val partial = ScreenAnswerParser.toPlain(parse(false))
+                        if (partial.isNotBlank()) {
+                            db.messages().insert(Message(conversationId = convId, role = "assistant", text = "$partial …", createdAt = System.currentTimeMillis()))
+                        }
+                    }
+                }
+            }
+            updateOwn(base.seq) { it.copy(streaming = false, status = null) }
+            throw e
+        } catch (e: AiException) {
+            if (!silent) updateOwn(base.seq) { base.copy(streaming = false, status = null, errorText = e.userMessage, error = e) }
+            else if (this@MentorSession.seq == base.seq) _state.update { it.copy(silentError = e) }
+        } catch (e: Exception) {
+            val err = AiErrors.badResponse(e.message)
+            if (!silent) updateOwn(base.seq) { base.copy(streaming = false, status = null, errorText = err.userMessage, error = err) }
+            else if (this@MentorSession.seq == base.seq) _state.update { it.copy(silentError = err) }
+        }
+    }
+
+    /** Обычный текстовый чат без скриншота экрана: потоковый ответ без координатных меток. */
+    private suspend fun runTextOnly(base: AnswerUi, startedAt: Long) {
+        val settings = app.settings.load()
+        val now = System.currentTimeMillis()
+        val raw = StringBuilder()
+        var lastEmit = 0L
+        var convId = 0L
+        fun emit(status: String? = null) {
+            val text = raw.toString().trimStart()
+            val marks = if (text.isNotEmpty()) listOf(Mark(MarkKind.NOTE, null, text)) else emptyList()
+            updateOwn(base.seq) {
+                it.copy(
+                    marks = marks,
+                    actions = emptyList(),
+                    status = status ?: if (marks.isEmpty()) "Думаю…" else null,
+                )
+            }
+        }
+        try {
+            val (builtConvId, apiKey, request) = withContext(Dispatchers.IO) {
+                val cid = ensureConversation(base.question, now)
+                val history = (if (cid != 0L) db.messages().forConversation(cid) else emptyList())
+                    .filter { !it.isError && it.text.isNotBlank() }
+                    .takeLast(MAX_HISTORY)
+                    .map { ChatTurn(if (it.role == "user") Role.USER else Role.ASSISTANT, it.text, it.hadImage) }
+                if (cid != 0L) {
+                    runCatching {
+                        db.messages().insert(Message(conversationId = cid, role = "user", text = base.question, hadImage = false, createdAt = now))
+                        db.conversations().touch(cid, now)
+                    }
+                }
+                val turns = history + ChatTurn(Role.USER, base.question, hadImage = false)
+                val learnerContext = runCatching { app.learning.learnerContextLines() }.getOrDefault(emptyList())
+                val systemPrompt = Prompts.mentorTextChatSystem(
+                    strictness = settings.strictness,
+                    mistakes = MistakeMemory.forPrompt(MistakeMemory.decode(app.settings.mistakesJson())),
+                    learner = if (BuildConfig.MASS) {
+                        Prompts.massLearnerPhrase(settings.learnerGrade, settings.learnerGoal)
+                    } else {
+                        Prompts.learnerPhrase(settings.learnerGrade, settings.learnerGoal)
+                    },
+                    learnerContext = learnerContext,
+                    massEdition = BuildConfig.MASS,
+                    customTemplate = if (BuildConfig.MASS) null else settings.customSystemPrompt,
+                ).let { s -> extraSystem?.takeIf { it.isNotBlank() }?.let { "$s\n\n$it" } ?: s }
+                val req = ChatRequest(
+                    modelId = settings.model,
+                    system = systemPrompt,
+                    turns = turns,
+                    images = emptyList(),
+                    maxTokens = if (settings.fastAnswers) FAST_MAX_TOKENS else MAX_TOKENS,
+                    fast = settings.fastAnswers,
+                )
+                Triple(cid, app.settings.apiKey(settings.provider), req)
+            }
+            convId = builtConvId
+            val stop = app.ai(settings).stream(apiKey, request) { update ->
+                when (update) {
+                    is StreamUpdate.Text -> {
+                        raw.append(update.delta)
+                        val t = System.currentTimeMillis()
+                        if (t - lastEmit > 80) {
+                            lastEmit = t
+                            emit()
+                        }
+                    }
+                    is StreamUpdate.Restart -> {
+                        raw.setLength(0)
+                        emit("Думаю…")
+                    }
+                    else -> Unit
+                }
+            }
+            var finalText = raw.toString().trim()
+            if (finalText.isEmpty()) throw AiErrors.badResponse("пустой ответ")
+            if (stop == "max_tokens") {
+                finalText += "\n\n_(ответ обрезан)_"
+            }
+            val marks = listOf(Mark(MarkKind.NOTE, null, finalText))
+            db.messages().insert(
+                Message(conversationId = convId, role = "assistant", text = finalText, createdAt = System.currentTimeMillis()),
+            )
+            db.conversations().touch(convId, System.currentTimeMillis())
+            val topic = (if (convId != 0L) db.conversations().get(convId)?.title else null).orEmpty()
+            app.study.record(Progress.KIND_ASK, topic, 0)
+            updateOwn(base.seq) {
+                base.copy(
+                    marks = marks,
+                    actions = emptyList(),
+                    streaming = false,
+                    status = null,
+                    done = false,
+                    allGood = false,
+                )
+            }
+            if (BuildConfig.DEBUG) {
+                Log.d("MentorTiming", "text_only_complete_ms=${SystemClock.elapsedRealtime() - startedAt}")
+            }
+            if (this@MentorSession.seq == base.seq && app.settings.speakHints()) {
+                app.speaker.speak(finalText)
+            }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                val partial = raw.toString().trim()
+                if (convId != 0L && partial.isNotEmpty()) {
+                    runCatching {
                         db.messages().insert(Message(conversationId = convId, role = "assistant", text = "$partial …", createdAt = System.currentTimeMillis()))
                     }
                 }
@@ -481,12 +643,10 @@ class MentorSession(
             updateOwn(base.seq) { it.copy(streaming = false, status = null) }
             throw e
         } catch (e: AiException) {
-            if (!silent) _state.update { it.copy(answer = base.copy(streaming = false, status = null, errorText = e.userMessage, error = e)) }
-            else _state.update { it.copy(silentError = e) }
+            updateOwn(base.seq) { base.copy(streaming = false, status = null, errorText = e.userMessage, error = e) }
         } catch (e: Exception) {
             val err = AiErrors.badResponse(e.message)
-            if (!silent) _state.update { it.copy(answer = base.copy(streaming = false, status = null, errorText = err.userMessage, error = err)) }
-            else _state.update { it.copy(silentError = err) }
+            updateOwn(base.seq) { base.copy(streaming = false, status = null, errorText = err.userMessage, error = err) }
         }
     }
 
@@ -511,7 +671,7 @@ class MentorSession(
     private suspend fun ensureConversation(firstQuestion: String, now: Long): Long {
         // Долго не спрашивали — скорее всего, это уже другая задача.
         currentConversation(now).let { if (it != 0L) return it }
-        val stamp = SimpleDateFormat("d MMMM, HH:mm", Locale("ru")).format(Date(now))
+        val stamp = SimpleDateFormat("d MMMM, HH:mm", Locale.forLanguageTag("ru")).format(Date(now))
         val title = if (Prompts.isQuickPrompt(firstQuestion)) "$GENERIC_TITLE$stamp" else firstQuestion.take(60)
         val id = db.conversations().insert(Conversation(title = title, subject = "", createdAt = now, updatedAt = now))
         if (bindToSettings) app.settings.setActiveConversation(id)

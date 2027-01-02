@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="132dp"
+    android:viewportWidth="96"
+    android:viewportHeight="132">
+    <path
+        android:fillColor="@color/widget_paper_bg"
+        android:pathData="M14,1 H82 A13,13 0 0,1 95,14 V118 A13,13 0 0,1 82,131 H14 A13,13 0 0,1 1,118 V14 A13,13 0 0,1 14,1 Z" />
+    <path
+        android:strokeColor="@color/widget_paper_grid"
+        android:strokeWidth="0.7"
+        android:pathData="M18,2 V130 M34,2 V130 M50,2 V130 M66,2 V130 M82,2 V130 M2,20 H94 M2,36 H94 M2,52 H94 M2,68 H94 M2,84 H94 M2,100 H94 M2,116 H94" />
+    <path
+        android:strokeColor="@color/widget_paper_margin"
+        android:strokeWidth="1"
+        android:pathData="M78,2 V130" />
+    <path
+        android:strokeColor="@color/widget_paper_ink"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:pathData="M14,19 H46" />
+    <path
+        android:strokeColor="@color/widget_paper_ink_soft"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:pathData="M14,30 H58" />
+    <path
+        android:strokeColor="@color/widget_lesson_practice"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M14,68 C22,46 30,46 38,68 C46,90 54,90 62,68 C66,57 70,57 72,66" />
+    <path
+        android:strokeColor="@color/widget_paper_ink_soft"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:pathData="M14,98 H62 M14,107 H48 M14,116 H36" />
+    <!-- Значок аудио-чернил (идеальный круг) -->
+    <path
+        android:fillColor="@color/widget_accent"
+        android:pathData="M79,11 A9.5,9.5 0 1,1 78.99,11 Z" />
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:pathData="M75.5,18.5 V22.5 M79,16.5 V24.5 M82.5,18.5 V22.5" />
+    <path
+        android:strokeColor="@color/widget_paper_rim"
+        android:strokeWidth="1"
+        android:pathData="M14,1 H82 A13,13 0 0,1 95,14 V118 A13,13 0 0,1 82,131 H14 A13,13 0 0,1 1,118 V14 A13,13 0 0,1 14,1 Z" />
+</vector>

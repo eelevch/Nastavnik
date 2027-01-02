@@ -43,7 +43,11 @@ class PdfExporter(private val context: Context) {
         val pageHpx = CleanView.PAGE_H_CSS * density
 
         val container = FrameLayout(context)
-        val webView = WebView(context)
+        val webView = try {
+            WebView(context)
+        } catch (t: Throwable) {
+            throw ExportException("Системный WebView временно недоступен: ${t.message ?: "попробуй позже"}")
+        }
         container.addView(webView, FrameLayout.LayoutParams(widthPx, ceil(pageHpx).toInt()))
         host.addView(container, ViewGroup.LayoutParams(1, 1))
         try {
@@ -66,14 +70,20 @@ class PdfExporter(private val context: Context) {
             val pngs = ArrayList<File>()
             val pdf = PdfDocument()
             val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+            val bmp = try {
+                Bitmap.createBitmap(OUT_W, OUT_H, Bitmap.Config.ARGB_8888)
+            } catch (_: OutOfMemoryError) {
+                throw ExportException("Недостаточно памяти для экспорта PDF — закрой лишние приложения и повтори.")
+            }
             try {
+                val canvas = Canvas(bmp)
                 for (i in 0 until pages) {
-                    val bmp = Bitmap.createBitmap(OUT_W, OUT_H, Bitmap.Config.ARGB_8888)
-                    val canvas = Canvas(bmp)
+                    canvas.save()
                     canvas.drawColor(Color.WHITE)
                     canvas.scale(scale, scale)
                     canvas.translate(0f, -i * pageHpx)
                     webView.draw(canvas)
+                    canvas.restore()
 
                     val png = File(outDir, if (pages == 1) "$baseName.png" else "$baseName — стр. ${i + 1}.png")
                     withContext(Dispatchers.IO) {
@@ -84,17 +94,17 @@ class PdfExporter(private val context: Context) {
                     val page = pdf.startPage(PdfDocument.PageInfo.Builder(A4_W_PT, A4_H_PT, i + 1).create())
                     page.canvas.drawBitmap(bmp, null, RectF(0f, 0f, A4_W_PT.toFloat(), A4_H_PT.toFloat()), paint)
                     pdf.finishPage(page)
-                    bmp.recycle()
                 }
                 val pdfFile = File(outDir, "$baseName.pdf")
                 withContext(Dispatchers.IO) { FileOutputStream(pdfFile).use { pdf.writeTo(it) } }
                 return Result(pdfFile, pngs, pages)
             } finally {
+                if (!bmp.isRecycled) bmp.recycle()
                 pdf.close()
             }
         } finally {
             host.removeView(container)
-            webView.destroy()
+            runCatching { webView.destroy() }
         }
     }
 

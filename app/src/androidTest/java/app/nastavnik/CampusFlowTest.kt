@@ -59,6 +59,8 @@ class CampusFlowTest {
 
     @Before
     fun setUp() {
+        // Mascot animations keep sending accessibility events. Bound implicit waits per lookup.
+        Configurator.getInstance().waitForIdleTimeout = 500L
         device.executeShellCommand("settings put global hide_error_dialogs 1")
         // Иначе поверх экрана выскочит системный вопрос про уведомления.
         device.executeShellCommand("pm grant ${ctx.packageName} android.permission.POST_NOTIFICATIONS")
@@ -86,16 +88,30 @@ class CampusFlowTest {
         println("IMG-END $name")
     }
 
-    /** Неделя с тремя парами сегодня: прошедшая в «Бета 3.3», идущая сейчас в «Альфа 5.8», вечерняя. */
+    /** Неделя с тремя парами сегодня: прошедшая в «Бета 3.3», идущая сейчас в «Альфа 5.8», завтрашняя. */
     private fun seedSchedule() = runBlocking {
         val today = LocalDate.now()
         val now = LocalTime.now()
-        fun t(x: LocalTime) = "%02d:%02d".format(x.hour, x.minute)
-        // Если тест запущен сразу после полуночи — сдвигаем, чтобы прошедшая пара всё равно была в прошлом.
-        val base = if (now.isBefore(LocalTime.of(0, 30))) LocalTime.of(0, 30) else now
+        val minOfDay = now.hour * 60 + now.minute
+        fun hm(m: Int): String {
+            val c = m.coerceIn(0, 23 * 60 + 59)
+            return "%02d:%02d".format(c / 60, c % 60)
+        }
+        // Гарантируем, что в любую минуту суток (включая 00:00–00:30 и 23:50) пара «a» в прошлом, а «b» идёт сейчас.
+        val aEnd = when {
+            minOfDay >= 25 -> minOfDay - 20
+            minOfDay >= 1 -> minOfDay - 1
+            else -> 0
+        }
+        val bStart = when {
+            minOfDay >= 25 -> minOfDay - 10
+            minOfDay >= 1 -> aEnd
+            else -> 0
+        }
+        val bEnd = (minOfDay + 70).coerceAtMost(23 * 60 + 59).coerceAtLeast((minOfDay + 1).coerceAtMost(23 * 60 + 59))
         val lessons = listOf(
-            Lesson("a", today.toString(), "00:00", t(base.minusMinutes(20)), 1, "Математический анализ", "Лекция", "Бета 3.3", teachers = listOf("Иванов Иван Иванович")),
-            Lesson("b", today.toString(), t(base.minusMinutes(10)), t(base.plusMinutes(70).coerceAtMost23()), 2, "Физика", "Практика", "Альфа 5.8", teachers = listOf("Петрова Анна Сергеевна")),
+            Lesson("a", today.toString(), "00:00", hm(aEnd), 1, "Математический анализ", "Лекция", "Бета 3.3", teachers = listOf("Иванов Иван Иванович")),
+            Lesson("b", today.toString(), hm(bStart), hm(bEnd), 2, "Физика", "Практика", "Альфа 5.8", teachers = listOf("Петрова Анна Сергеевна")),
             Lesson("c", today.plusDays(1).toString(), "10:15", "11:35", 1, "Иностранный язык", "Практика", "К_У. К4 (комп)"),
         )
         ctx.app.settings.setScheduleGroup("ТЕСТ-1")
@@ -103,8 +119,6 @@ class CampusFlowTest {
         val nextMonday = ScheduleText.monday(today.plusDays(1))
         if (nextMonday != ScheduleText.monday(today)) ctx.app.schedule.store(Week("ТЕСТ-1", nextMonday.toString(), lessons.filter { it.id == "c" }, System.currentTimeMillis()))
     }
-
-    private fun LocalTime.coerceAtMost23(): LocalTime = if (isBefore(LocalTime.of(1, 0)) && this != LocalTime.MIDNIGHT) LocalTime.of(23, 59) else this
 
     @Test
     fun phoneTodayScheduleAndGrades() {
@@ -140,7 +154,7 @@ class CampusFlowTest {
             screenshot("live_notification")
             // Закрыть шторку наверняка: «Назад» и жест на планшете её не всегда закрывают.
             device.executeShellCommand("cmd statusbar collapse")
-            assertNotNull("шторка не закрылась", device.wait(Until.findObject(By.desc("Учёба")), 8000))
+            assertNotNull("шторка не закрылась", device.wait(Until.findObject(By.desc("Сегодня")), 8000))
             SystemClock.sleep(500)
 
         } finally {
@@ -191,8 +205,9 @@ class CampusFlowTest {
             assertTrue("нет отсчёта", x.getBoolean(android.app.Notification.EXTRA_SHOW_CHRONOMETER) && x.getBoolean(android.app.Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
             shot("live_lesson", "Физика")
 
-            // Перемена: физика кончилась 5 минут назад, линал через 10.
-            val now = java.time.LocalDateTime.now().withSecond(0).withNano(0)
+            // Перемена: физика кончилась 5 минут назад, линал через 10 (фиксируем полдень, если рядом полночь).
+            val rawNow = java.time.LocalDateTime.now().withSecond(0).withNano(0)
+            val now = if (rawNow.hour < 2 || rawNow.hour >= 22) rawNow.toLocalDate().atTime(12, 0) else rawNow
             fun hm(t: java.time.LocalDateTime) = "%02d:%02d".format(t.hour, t.minute)
             val today = now.toLocalDate().toString()
             val day = listOf(

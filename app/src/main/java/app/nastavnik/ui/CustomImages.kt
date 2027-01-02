@@ -48,11 +48,18 @@ object CustomImages {
                 d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
                 d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             }
-            to.parentFile?.mkdirs()
-            val tmp = File(to.path + ".tmp")
-            tmp.outputStream().use { src.compress(Bitmap.CompressFormat.JPEG, 88, it) }
-            src.recycle()
-            if (!tmp.renameTo(to)) { to.delete(); tmp.renameTo(to) }
+            try {
+                to.parentFile?.mkdirs()
+                val tmp = File(to.path + ".tmp")
+                try {
+                    tmp.outputStream().use { src.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                    if (!tmp.renameTo(to)) { to.delete(); tmp.renameTo(to) }
+                } finally {
+                    tmp.delete()
+                }
+            } finally {
+                src.recycle()
+            }
             version++
             true
         }.getOrDefault(false)

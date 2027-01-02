@@ -19,6 +19,7 @@ class MentorTileService : TileService() {
         refresh()
     }
 
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         // Сервис с кнопкой запускается из видимого окна — так Android разрешает его включить из шторки.
