@@ -350,16 +350,16 @@ class MentorFlowTest {
             SystemClock.sleep(1000)
             screenshot("training_exams")
             sc.close()
-            ctx.app.settings.setDeviceRole("phone")
-            ctx.app.settings.setHomeLayout(false, "")
+            ctx.app.settings.setHomeLayout(true, "exam:L")
             sc = launch(MainActivity.SCREEN_HOME)
             // Плитка экзамена на главной: крупно — сколько дней, подпись — предмет.
-            assertNotNull("нет обратного отсчёта на главном", findScrolling(By.text("Математический анализ"), 20000))
+            assertNotNull("нет обратного отсчёта на главном", device.wait(Until.findObject(By.text("Математический анализ")), 15000))
             assertNotNull("нет числа дней до экзамена", device.findObject(By.textEndsWith("дней")) ?: device.findObject(By.textEndsWith("дня")))
             SystemClock.sleep(800)
             screenshot("home_exam")
             sc.close()
         } finally {
+            ctx.app.settings.setHomeLayout(true, "")
             ctx.app.settings.setDeviceRole("auto")
             study.saveExams(emptyList())
         }
