@@ -1,4 +1,4 @@
-FROM eclipse-temurin:17-jdk-jammy AS build
+FROM eclipse-temurin:25-jdk-jammy AS build
 WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts ./
 COPY gradle ./gradle
@@ -6,7 +6,7 @@ COPY gateway ./gateway
 COPY core ./core
 RUN chmod +x gradlew && ./gradlew --no-daemon :gateway:installDist
 
-FROM eclipse-temurin:17-jre-jammy
+FROM eclipse-temurin:25-jre-jammy
 WORKDIR /app
 RUN useradd --system --uid 10001 --create-home appuser \
     && mkdir -p /data \
