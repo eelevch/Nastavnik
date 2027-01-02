@@ -24,6 +24,7 @@ class SearchScreenTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val device = UiDevice.getInstance(instrumentation)
+        androidx.test.uiautomator.Configurator.getInstance().waitForIdleTimeout = 500L
         val notes = context.app.db.cleanNotes()
         val term = "lookup" + System.nanoTime()
         val conclusion = "Предел равен единице"
@@ -47,8 +48,9 @@ class SearchScreenTest {
                 val title = By.text(note.title)
                 checkNotNull(device.wait(Until.findObject(title), 5_000)).click()
                 assertTrue("Не открылся весь текст", device.wait(Until.hasObject(By.textContains(conclusion)), 5_000))
-                device.findObject(title).click()
-                assertTrue("Текст не свернулся", device.wait(Until.gone(By.textContains(conclusion)), 5_000))
+                android.os.SystemClock.sleep(500)
+                checkNotNull(device.wait(Until.findObject(title), 5_000)).click()
+                assertTrue("Текст не свернулся", device.wait(Until.gone(By.textContains(conclusion)), 8_000))
             }
         } finally {
             runBlocking { notes.delete(id) }

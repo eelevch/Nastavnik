@@ -235,17 +235,28 @@ object LiveNotifications {
     suspend fun preview(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val now = LocalDateTime.now().withSecond(0).withNano(0)
-        fun lesson(id: String, from: Long, to: Long, d: String, type: String, room: String, teacher: String) = Lesson(
+        val minOfDay = now.hour * 60 + now.minute
+        fun hm(m: Int): String {
+            val c = m.coerceIn(0, 23 * 60 + 59)
+            return "%02d:%02d".format(c / 60, c % 60)
+        }
+        fun lesson(id: String, startM: Int, endM: Int, d: String, type: String, room: String, teacher: String) = Lesson(
             id = id, date = now.toLocalDate().toString(),
-            start = "%02d:%02d".format(now.plusMinutes(from).hour, now.plusMinutes(from).minute),
-            end = "%02d:%02d".format(now.plusMinutes(to).hour, now.plusMinutes(to).minute),
+            start = hm(startM), end = hm(endM),
             discipline = d, type = type, classroom = room, teachers = listOf(teacher),
         )
-        val day = listOf(
-            lesson("p0", -125, -35, "Математический анализ", "Лекция", "Бета 3.3", "Иванов Пётр Сергеевич"),
-            lesson("p1", -25, 65, "Физика", "Практика", "Альфа 5.8", "Ваганов Михаил Георгиевич"),
-            lesson("p2", 75, 165, "Линейная алгебра", "Семинар", "Гамма 2.1", "Петрова Анна Игоревна"),
-        )
+        // Не перескакиваем через полночь: «Физика» всегда идёт прямо сейчас (даже в 00:05 или 23:55).
+        val p1Start = (minOfDay - 25).coerceAtLeast(0)
+        val p1End = (p1Start + 90).coerceAtMost(23 * 60 + 59).coerceAtLeast((minOfDay + 1).coerceAtMost(23 * 60 + 59))
+        val day = buildList {
+            if (p1Start >= 35) {
+                add(lesson("p0", (p1Start - 100).coerceAtLeast(0), p1Start - 10, "Математический анализ", "Лекция", "Бета 3.3", "Иванов Пётр Сергеевич"))
+            }
+            add(lesson("p1", p1Start, p1End, "Физика", "Практика", "Альфа 5.8", "Ваганов Михаил Георгиевич"))
+            if (p1End + 20 < 23 * 60 + 59) {
+                add(lesson("p2", p1End + 10, (p1End + 100).coerceAtMost(23 * 60 + 59), "Линейная алгебра", "Семинар", "Гамма 2.1", "Петрова Анна Игоревна"))
+            }
+        }
         val s = DayTimeline.at(day, now) ?: return
         runCatching { nm.notify(LESSON_ID, Notification.Builder.recoverBuilder(context, build(context, s, now, isPreview = true)).setTimeoutAfter(120_000L).build()) }
     }

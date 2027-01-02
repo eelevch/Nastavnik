@@ -323,23 +323,29 @@ class MentorFlowTest {
         runBlocking { ctx.app.trainer.cardsFromMistakes(listOf(questions.first()), "Пределы") }
         assertEquals(before + 1, runBlocking { ctx.app.db.cards().observeCount().first() })
 
-        // Экзамены: список с обратным отсчётом и плашка на главном.
+        // Экзамены: список с обратным отсчётом и плашка на главном (на телефоне плитка экзамена в раскладке по умолчанию).
         val day = 24 * 3600 * 1000L
         study.saveExams(listOf(app.nastavnik.study.Exam("Математический анализ", System.currentTimeMillis() + 12 * day)))
-        var sc = launch(MainActivity.SCREEN_EXAMS)
-        assertNotNull("экзамен не отобразился", findScrolling(By.text("Математический анализ"), 10000))
-        assertNotNull("нет кнопки удаления экзамена", device.wait(Until.findObject(By.desc("Удалить экзамен")), 5000))
-        SystemClock.sleep(1000)
-        screenshot("training_exams")
-        sc.close()
-        sc = launch(MainActivity.SCREEN_HOME)
-        // Плитка экзамена на главной: крупно — сколько дней, подпись — предмет.
-        assertNotNull("нет обратного отсчёта на главном", findScrolling(By.text("Математический анализ"), 20000))
-        assertNotNull("нет числа дней до экзамена", device.findObject(By.textEndsWith("дней")) ?: device.findObject(By.textEndsWith("дня")))
-        SystemClock.sleep(800)
-        screenshot("home_exam")
-        sc.close()
-        study.saveExams(emptyList())
+        try {
+            var sc = launch(MainActivity.SCREEN_EXAMS)
+            assertNotNull("экзамен не отобразился", findScrolling(By.text("Математический анализ"), 10000))
+            assertNotNull("нет кнопки удаления экзамена", device.wait(Until.findObject(By.desc("Удалить экзамен")), 5000))
+            SystemClock.sleep(1000)
+            screenshot("training_exams")
+            sc.close()
+            ctx.app.settings.setDeviceRole("phone")
+            ctx.app.settings.setHomeLayout(false, "")
+            sc = launch(MainActivity.SCREEN_HOME)
+            // Плитка экзамена на главной: крупно — сколько дней, подпись — предмет.
+            assertNotNull("нет обратного отсчёта на главном", findScrolling(By.text("Математический анализ"), 20000))
+            assertNotNull("нет числа дней до экзамена", device.findObject(By.textEndsWith("дней")) ?: device.findObject(By.textEndsWith("дня")))
+            SystemClock.sleep(800)
+            screenshot("home_exam")
+            sc.close()
+        } finally {
+            ctx.app.settings.setDeviceRole("auto")
+            study.saveExams(emptyList())
+        }
     }
 
     /** Конспекты: экспорт в три формата и полнотекстовый поиск находят чистовик. */
@@ -413,12 +419,28 @@ class MentorFlowTest {
             sc = ActivityScenario.launch<MainActivity>(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_SETTINGS))
             assertNotNull("нет экрана настроек", device.wait(Until.findObject(By.text("Нейросеть и ключ API")), 8000))
             screenshot("settings_usage_dark")
-            findScrolling(By.text("Синхронизация и резервная копия"), 10000)?.click()
-            assertNotNull("нет раздела резервной копии", findScrolling(By.text("Все записи в одном файле"), 10000))
+            val dataRow = findScrolling(By.text("Синхронизация и резервная копия"), 15000)
+            assertNotNull("нет пункта «Синхронизация и резервная копия»", dataRow)
+            if (dataRow!!.visibleBounds.bottom > device.displayHeight * 82 / 100) {
+                val w = device.displayWidth; val h = device.displayHeight
+                device.swipe((w * 0.5).toInt(), (h * 0.7).toInt(), (w * 0.5).toInt(), (h * 0.35).toInt(), 40)
+                SystemClock.sleep(400)
+            }
+            device.wait(Until.findObject(By.text("Синхронизация и резервная копия")), 5000)!!.click()
+            SystemClock.sleep(600)
+            assertNotNull("нет раздела резервной копии", findScrolling(By.text("Все записи в одном файле"), 25000))
             device.pressBack()
             SystemClock.sleep(600)
-            findScrolling(By.text("Система и обновления"), 10000)?.click()
-            assertNotNull("нет раздела обновлений", findScrolling(By.textContains("Новые сборки выходят на GitHub"), 10000))
+            val aboutRow = findScrolling(By.text("Система и обновления"), 15000)
+            assertNotNull("нет пункта «Система и обновления»", aboutRow)
+            if (aboutRow!!.visibleBounds.bottom > device.displayHeight * 82 / 100) {
+                val w = device.displayWidth; val h = device.displayHeight
+                device.swipe((w * 0.5).toInt(), (h * 0.7).toInt(), (w * 0.5).toInt(), (h * 0.35).toInt(), 40)
+                SystemClock.sleep(400)
+            }
+            device.wait(Until.findObject(By.text("Система и обновления")), 5000)!!.click()
+            SystemClock.sleep(600)
+            assertNotNull("нет раздела обновлений", findScrolling(By.textContains("Новые сборки выходят на GitHub"), 15000))
             SystemClock.sleep(800)
             screenshot("settings_backup_dark")
             sc.close()
