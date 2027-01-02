@@ -48,7 +48,7 @@ jobs:
           java-version: "17"
 
       - name: Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Юнит-тесты и сборка gateway
         run: ./gradlew --no-daemon :app:testSiriusDebugUnitTest :app:testMassDebugUnitTest :core:test :gateway:test :gateway:installDist
@@ -83,7 +83,7 @@ jobs:
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" || true
 
       - name: Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Сборка релизных APK
         run: GITHUB_RUN_NUMBER="${{ github.run_number }}" ./gradlew --no-daemon assembleRelease
@@ -141,7 +141,7 @@ jobs:
           java-version: "17"
 
       - name: Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@v6
 
       - name: KVM
         run: |
