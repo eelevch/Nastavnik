@@ -191,6 +191,23 @@ class MentorFlowTest {
         return null
     }
 
+    /** Надёжный клик по элементу Compose: пережидает StaleObjectException при анимации всплывающей панели. */
+    private fun clickStable(selector: androidx.test.uiautomator.BySelector, timeoutMs: Long = 5000) {
+        var lastErr: Throwable? = null
+        repeat(3) {
+            val obj = device.wait(Until.findObject(selector), timeoutMs)
+            assertNotNull("не найден элемент $selector", obj)
+            try {
+                obj!!.click()
+                return
+            } catch (e: androidx.test.uiautomator.StaleObjectException) {
+                lastErr = e
+                SystemClock.sleep(250)
+            }
+        }
+        throw lastErr ?: AssertionError("не удалось нажать $selector")
+    }
+
     /** Штрих пером: вниз, несколько точек, вверх — как настоящий стилус. */
     private fun penStroke(points: List<Pair<Float, Float>>) {
         val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS })
@@ -621,24 +638,27 @@ class MentorFlowTest {
 
         // 6. Инструмента ввода текста на листе нет. Объёмная фигура отменяется одним действием.
         assertFalse(device.hasObject(By.desc("Текст")))
-        device.findObject(By.desc("Фигуры"))!!.click()
-        device.wait(Until.findObject(By.text("3D")), 3000)!!.click()
-        device.wait(Until.findObject(By.desc("Куб")), 3000)!!.click()
+        clickStable(By.desc("Фигуры"), 5000)
+        SystemClock.sleep(250)
+        clickStable(By.text("3D"), 5000)
+        SystemClock.sleep(250)
+        clickStable(By.desc("Куб"), 5000)
         SystemClock.sleep(400)
         penStroke((0..20).map { k -> (x0 + k * 11f) to (y0 + 300f + k * 10f) })
         assertTrue(page().strokes.size > 3)
         assertFalse(device.hasObject(By.text("Слежу за строкой")))
-        device.findObject(By.desc("Отменить"))!!.click()
+        clickStable(By.desc("Отменить"), 5000)
         assertEquals(1, page().strokes.size)
         assertTrue(page().texts.isEmpty())
 
         // 7. Частичный ластик режет линию на две.
-        device.findObject(By.desc("Ручка"))!!.click()
+        clickStable(By.desc("Ручка"), 5000)
         penStroke((0..40).map { k -> (x0 + k * 10f) to (y0 + 560f) })
-        device.findObject(By.desc("Ластик"))!!.click()
+        clickStable(By.desc("Ластик"), 5000)
         SystemClock.sleep(600)
-        device.findObject(By.desc("Ластик"))!!.click()
-        device.wait(Until.findObject(By.text("Часть линии")), 5000)!!.click()
+        clickStable(By.desc("Ластик"), 5000)
+        SystemClock.sleep(250)
+        clickStable(By.text("Часть линии"), 5000)
         SystemClock.sleep(600)
         penStroke((0..10).map { k -> (x0 + 200f) to (y0 + 520f + k * 8f) })
         assertEquals("частичный ластик не разрезал линию", 3, page().strokes.size)
