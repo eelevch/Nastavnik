@@ -87,6 +87,7 @@ internal fun FullReferenceReader(
     shared: Reading? = null,
     lassoFromEditor: Boolean = false,
     onExplainSnippet: ((Bitmap, String, Int) -> Unit)? = null,
+    onPasteSnippet: ((Bitmap, String, String, Int) -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val library = LocalContext.current.app.references
@@ -102,6 +103,7 @@ internal fun FullReferenceReader(
                 lassoFromEditor = lassoFromEditor,
                 onClose = onClose,
                 onExplainSnippet = onExplainSnippet,
+                onPasteSnippet = onPasteSnippet,
             )
         }
     }
@@ -117,13 +119,15 @@ internal fun ReferenceReader(
     onMinimize: (() -> Unit)? = null,
     onClose: () -> Unit,
     onExplainSnippet: ((Bitmap, String, Int) -> Unit)? = null,
+    onPasteSnippet: ((Bitmap, String, String, Int) -> Unit)? = null,
 ) {
     val book = reading.book
     val page = reading.page
     var jump by rememberSaveable(book.id) { mutableStateOf(false) }
     var retry by remember(book.id) { mutableIntStateOf(0) }
     var manualLasso by remember(book.id) { mutableStateOf(false) }
-    val lassoActive = onExplainSnippet != null && book.kind != ReferenceKind.TEXT && (manualLasso || lassoFromEditor)
+    val supportsLasso = (onExplainSnippet != null || onPasteSnippet != null) && book.kind != ReferenceKind.TEXT
+    val lassoActive = supportsLasso && (manualLasso || lassoFromEditor)
     val shape = RoundedCornerShape(if (onLibrary == null) 0.dp else 20.dp)
     Column(
         modifier.clip(shape).background(MaterialTheme.colorScheme.surface).border(.75.dp, Brand.Line, shape),
@@ -146,14 +150,14 @@ internal fun ReferenceReader(
                 if (onLibrary != null) Icon(painterResource(R.drawable.ic_chevron), null,
                     Modifier.size(13.dp).graphicsLayer { rotationZ = 90f }, tint = Brand.InkSoft)
             }
-            if (onExplainSnippet != null && book.kind != ReferenceKind.TEXT) {
+            if (supportsLasso) {
                 Box(
                     Modifier
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(if (lassoActive) Brand.Accent else Color.Transparent)
                         .clickable { manualLasso = !manualLasso }
-                        .semantics { contentDescription = "Выделить лассо для объяснения" },
+                        .semantics { contentDescription = "Выделить лассо фрагмент учебника" },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -206,6 +210,12 @@ internal fun ReferenceReader(
                             { crop ->
                                 manualLasso = false
                                 cb(crop, book.title, page + 1)
+                            }
+                        },
+                        onPasteCrop = onPasteSnippet?.let { cb ->
+                            { crop ->
+                                manualLasso = false
+                                cb(crop, book.id, book.title, page)
                             }
                         },
                     )
@@ -319,6 +329,7 @@ private fun ZoomablePage(
     lassoMode: Boolean,
     onSwipe: (Int) -> Unit,
     onExplainCrop: ((Bitmap) -> Unit)? = null,
+    onPasteCrop: ((Bitmap) -> Unit)? = null,
 ) {
     var zoom by remember(bitmap) { mutableFloatStateOf(1f) }
     var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
@@ -327,6 +338,7 @@ private fun ZoomablePage(
     var selectedRect by remember(bitmap) { mutableStateOf<android.graphics.RectF?>(null) }
     val turn by rememberUpdatedState(onSwipe)
     val explain by rememberUpdatedState(onExplainCrop)
+    val paste by rememberUpdatedState(onPasteCrop)
     LaunchedEffect(lassoMode) {
         if (!lassoMode) {
             lassoPoints.clear()
@@ -470,9 +482,9 @@ private fun ZoomablePage(
                     .padding(horizontal = 12.dp, vertical = 5.dp),
             )
         }
-        // Плавающая кнопка «Объяснить» для выделенного фрагмента учебника
+        // Плавающие кнопки «На лист» и «Объяснить» для выделенного фрагмента учебника
         AnimatedVisibility(
-            visible = selectedRect != null && explain != null,
+            visible = selectedRect != null && (explain != null || paste != null),
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
             enter = fadeIn() + scaleIn(initialScale = 0.85f),
             exit = fadeOut() + scaleOut(targetScale = 0.88f),
@@ -487,22 +499,45 @@ private fun ZoomablePage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(Brand.Accent)
-                        .clickable {
-                            val r = selectedRect ?: return@clickable
-                            val crop = cropFromViewRect(bitmap, viewSize, zoom, offset, r.left, r.top, r.right, r.bottom)
-                            selectedRect = null
-                            if (crop != null) explain?.invoke(crop)
-                        }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(painterResource(R.drawable.ic_sparkle), null, Modifier.size(16.dp), tint = Brand.OnAccent)
-                    Text("Объяснить", style = MaterialTheme.typography.labelLarge, color = Brand.OnAccent)
+                if (paste != null) {
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Brand.AccentSoft)
+                            .border(0.8.dp, Brand.Accent.copy(alpha = 0.35f), CircleShape)
+                            .clickable {
+                                val r = selectedRect ?: return@clickable
+                                val crop = cropFromViewRect(bitmap, viewSize, zoom, offset, r.left, r.top, r.right, r.bottom)
+                                selectedRect = null
+                                if (crop != null) paste?.invoke(crop)
+                            }
+                            .padding(horizontal = 13.dp, vertical = 8.dp)
+                            .semantics { contentDescription = "Вставить вырезку на лист" },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_paste), null, Modifier.size(16.dp), tint = Brand.Accent)
+                        Text("На лист", style = MaterialTheme.typography.labelLarge, color = Brand.Accent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (explain != null) {
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Brand.Accent)
+                            .clickable {
+                                val r = selectedRect ?: return@clickable
+                                val crop = cropFromViewRect(bitmap, viewSize, zoom, offset, r.left, r.top, r.right, r.bottom)
+                                selectedRect = null
+                                if (crop != null) explain?.invoke(crop)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_sparkle), null, Modifier.size(16.dp), tint = Brand.OnAccent)
+                        Text("Объяснить", style = MaterialTheme.typography.labelLarge, color = Brand.OnAccent)
+                    }
                 }
                 Box(
                     Modifier

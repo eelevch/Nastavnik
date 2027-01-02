@@ -142,6 +142,15 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// KSP2 запускает задачи параллельно; 1-слотовый BuildService не даёт разным вариантам писать один schema JSON одновременно.
+abstract class RoomSchemaLock : org.gradle.api.services.BuildService<org.gradle.api.services.BuildServiceParameters.None>
+val roomSchemaLock = gradle.sharedServices.registerIfAbsent("roomSchemaLock", RoomSchemaLock::class.java) {
+    maxParallelUsages.set(1)
+}
+tasks.matching { it.name.startsWith("ksp") && it.name.endsWith("Kotlin") }.configureEach {
+    usesService(roomSchemaLock)
+}
+
 dependencies {
     implementation(project(":core"))
     implementation(libs.androidx.core.ktx)

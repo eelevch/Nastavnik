@@ -404,11 +404,28 @@ object Selection {
         return texts.filter { t -> val b = t.bounds(); inside(poly, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2) }
     }
 
+    /** Вырезки из учебника, у которых центр внутри лассо или контур лассо проходит по вырезке. */
+    fun snippetsIn(poly: FloatArray, snippets: List<PageSnippet>): List<PageSnippet> {
+        if (poly.size < 4 || snippets.isEmpty()) return emptyList()
+        val nPoly = poly.size / 2
+        return snippets.filter { sn ->
+            val b = sn.bounds()
+            val cx = (b[0] + b[2]) * 0.5f
+            val cy = (b[1] + b[3]) * 0.5f
+            if (poly.size >= 6 && inside(poly, cx, cy)) return@filter true
+            (0 until nPoly).any { j ->
+                val px = poly[j * 2]
+                val py = poly[j * 2 + 1]
+                px in b[0]..b[2] && py in b[1]..b[3]
+            }
+        }
+    }
+
     /** Общая рамка выделения. */
-    fun bounds(strokes: List<Stroke>, texts: List<TextBox>): FloatArray? {
-        if (strokes.isEmpty() && texts.isEmpty()) return null
+    fun bounds(strokes: List<Stroke>, texts: List<TextBox>, snippets: List<PageSnippet> = emptyList()): FloatArray? {
+        if (strokes.isEmpty() && texts.isEmpty() && snippets.isEmpty()) return null
         var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
-        (strokes.map { it.bounds() } + texts.map { it.bounds() }).forEach { q ->
+        (strokes.map { it.bounds() } + texts.map { it.bounds() } + snippets.map { it.bounds() }).forEach { q ->
             l = min(l, q[0]); t = min(t, q[1]); r = max(r, q[2]); b = max(b, q[3])
         }
         return floatArrayOf(l, t, r, b)

@@ -146,6 +146,25 @@ data class MasteryEntity(
     @ColumnInfo(name = "last_at") val lastAt: Long,
 )
 
+/** Локальный поисковый и смысловой индекс страницы тетради (бесплатный текстовый слой + кэш ИИ-выжимки). */
+@Entity(
+    tableName = "notebook_page_index",
+    primaryKeys = ["notebook_id", "page_id"],
+    indices = [Index("notebook_id"), Index("subject")],
+)
+data class NotebookPageIndexEntity(
+    @ColumnInfo(name = "notebook_id") val notebookId: Long,
+    @ColumnInfo(name = "page_id") val pageId: Long,
+    @ColumnInfo(name = "page_number") val pageNumber: Int,
+    @ColumnInfo(name = "notebook_title") val notebookTitle: String,
+    val subject: String,
+    @ColumnInfo(name = "local_sig") val localSig: Long,
+    @ColumnInfo(name = "local_text") val localText: String,
+    @ColumnInfo(name = "ai_sig") val aiSig: Long = 0L,
+    @ColumnInfo(name = "ai_summary") val aiSummary: String = "",
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)
+
 fun newUid(): String = java.util.UUID.randomUUID().toString().replace("-", "")
 
 data class ConversationSummary(
@@ -371,6 +390,33 @@ interface MasteryDao {
     suspend fun deleteAll()
 }
 
+@Dao
+interface NotebookPageIndexDao {
+    @Query("SELECT * FROM notebook_page_index ORDER BY updated_at DESC")
+    suspend fun all(): List<NotebookPageIndexEntity>
+
+    @Query("SELECT * FROM notebook_page_index WHERE notebook_id = :notebookId ORDER BY page_number ASC")
+    suspend fun forNotebook(notebookId: Long): List<NotebookPageIndexEntity>
+
+    @Query("SELECT * FROM notebook_page_index WHERE notebook_id != :excludeNotebookId ORDER BY updated_at DESC")
+    suspend fun allExcluding(excludeNotebookId: Long): List<NotebookPageIndexEntity>
+
+    @Query("SELECT * FROM notebook_page_index WHERE notebook_id = :notebookId AND page_id = :pageId")
+    suspend fun get(notebookId: Long, pageId: Long): NotebookPageIndexEntity?
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: NotebookPageIndexEntity)
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<NotebookPageIndexEntity>)
+
+    @Query("DELETE FROM notebook_page_index WHERE notebook_id = :notebookId")
+    suspend fun deleteNotebook(notebookId: Long)
+
+    @Query("DELETE FROM notebook_page_index WHERE notebook_id = :notebookId AND page_id = :pageId")
+    suspend fun deletePage(notebookId: Long, pageId: Long)
+}
+
 @Database(
     entities = [
         Conversation::class,
@@ -381,8 +427,9 @@ interface MasteryDao {
         ReminderEntity::class,
         AttemptEntity::class,
         MasteryEntity::class,
+        NotebookPageIndexEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -394,6 +441,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun reminders(): ReminderDao
     abstract fun attempts(): AttemptDao
     abstract fun mastery(): MasteryDao
+    abstract fun notebookPageIndex(): NotebookPageIndexDao
 
     companion object {
         /** Карточки и учебные события. История задач и чистовики при обновлении сохраняются. */
@@ -444,9 +492,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Таблица локального и смыслового индекса страниц тетрадей (поиск + память предмета RAG). */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `notebook_page_index` (" +
+                        "`notebook_id` INTEGER NOT NULL, `page_id` INTEGER NOT NULL, `page_number` INTEGER NOT NULL, " +
+                        "`notebook_title` TEXT NOT NULL, `subject` TEXT NOT NULL, `local_sig` INTEGER NOT NULL, " +
+                        "`local_text` TEXT NOT NULL, `ai_sig` INTEGER NOT NULL, `ai_summary` TEXT NOT NULL, " +
+                        "`updated_at` INTEGER NOT NULL, PRIMARY KEY(`notebook_id`, `page_id`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notebook_page_index_notebook_id` ON `notebook_page_index` (`notebook_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notebook_page_index_subject` ON `notebook_page_index` (`subject`)")
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
 
         const val DB_NAME = "nastavnik.db"

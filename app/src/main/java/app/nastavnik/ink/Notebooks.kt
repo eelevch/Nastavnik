@@ -82,11 +82,96 @@ class Notebooks(private val context: Context) {
         }?.also { bgCache.put(key, it) }
     }
 
+    /** Быстрое получение уже декодированных вырезок страницы из кэша памяти. */
+    fun cachedSnippets(notebookId: Long, page: InkPage): Map<String, Bitmap> {
+        if (page.snippets.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, Bitmap>(page.snippets.size)
+        for (sn in page.snippets) {
+            val bmp = bgCache.get("$notebookId/snip/${sn.fileName}")
+            if (bmp != null && !bmp.isRecycled) out[sn.fileName] = bmp
+        }
+        return out
+    }
+
+    /** Загрузка всех картинок-вырезок, присутствующих на странице. */
+    suspend fun snippetBitmaps(notebookId: Long, page: InkPage): Map<String, Bitmap> {
+        if (page.snippets.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, Bitmap>(page.snippets.size)
+        for (sn in page.snippets) {
+            val key = "$notebookId/snip/${sn.fileName}"
+            val cached = bgCache.get(key)
+            if (cached != null && !cached.isRecycled) {
+                out[sn.fileName] = cached
+                continue
+            }
+            val decoded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = store.snippetFile(notebookId, sn.fileName)
+                    if (!f.exists()) return@runCatching null
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(f.path, opts)
+                    if (opts.outWidth <= 0 || opts.outHeight <= 0) return@runCatching null
+                    var sample = 1
+                    while (max(opts.outWidth, opts.outHeight) / (sample * 2) >= MAX_SNIPPET_SIDE) sample *= 2
+                    BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
+                }.getOrNull()
+            }
+            if (decoded != null) {
+                bgCache.put(key, decoded)
+                out[sn.fileName] = decoded
+            }
+        }
+        return out
+    }
+
+    /**
+     * Сохраняет вырезку учебника в папку тетради (`snip_<id>.jpg`, ≤1200 px, JPEG 85%),
+     * кладёт готовый Bitmap в кэш и возвращает пару `(fileName, bitmap)`.
+     * Входящий [source] освобождается, если была создана уменьшенная копия.
+     */
+    suspend fun saveSnippetImage(notebookId: Long, snippetId: Long, source: Bitmap): Pair<String, Bitmap>? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val maxSide = max(source.width, source.height)
+                val ready = if (maxSide > MAX_SNIPPET_SIDE) {
+                    val k = MAX_SNIPPET_SIDE.toFloat() / maxSide
+                    val tw = (source.width * k).toInt().coerceAtLeast(1)
+                    val th = (source.height * k).toInt().coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(source, tw, th, true)
+                } else {
+                    source.copy(Bitmap.Config.ARGB_8888, false)
+                }
+                val fileName = NotebookStore.snippetFileName(snippetId)
+                val target = store.snippetFile(notebookId, fileName)
+                target.parentFile?.mkdirs()
+                val tmp = File(target.parentFile, "$fileName.tmp")
+                try {
+                    FileOutputStream(tmp).use { out ->
+                        if (!ready.compress(Bitmap.CompressFormat.JPEG, 85, out)) {
+                            throw java.io.IOException("Не удалось сжать вырезку")
+                        }
+                        out.fd.sync()
+                    }
+                    if (!tmp.renameTo(target)) {
+                        target.delete()
+                        if (!tmp.renameTo(target)) throw java.io.IOException("Не удалось сохранить вырезку")
+                    }
+                } finally {
+                    tmp.delete()
+                }
+                bgCache.put("$notebookId/snip/$fileName", ready)
+                fileName to ready
+            }.getOrNull()
+        }
+
     /** Снимок страницы для наставника или чистовика: картинка не больше [maxPixels]. */
     suspend fun render(notebookId: Long, page: InkPage, maxPixels: Int): Bitmap {
         val snap = page.snapshot()
         val bg = background(notebookId, snap)
-        return withContext(Dispatchers.Default) { PageRenderer.render(snap, bg, PageRenderer.widthFor(snap, maxPixels)) }
+        val snips = snippetBitmaps(notebookId, snap)
+        return withContext(Dispatchers.Default) {
+            PageRenderer.render(snap, bg, PageRenderer.widthFor(snap, maxPixels), snippetBitmaps = snips)
+        }
     }
 
     suspend fun renderJpeg(notebookId: Long, page: InkPage, maxPixels: Int, quality: Int = 85): ByteArray {
@@ -249,6 +334,7 @@ class Notebooks(private val context: Context) {
 
     companion object {
         private const val MAX_SIDE = 2400
+        private const val MAX_SNIPPET_SIDE = 1200
         private const val PDF_WIDTH = 1600
         private const val MAX_IMPORT = 30
         const val MAX_PDF_PAGES = 200

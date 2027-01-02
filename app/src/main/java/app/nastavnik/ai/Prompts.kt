@@ -233,7 +233,7 @@ object Prompts {
         else -> DEFAULT_LEARNER
     }
 
-    /** Системный промт с памятью о типичных ошибках студента и краткой сводкой из карты знаний. */
+    /** Системный промт с памятью о типичных ошибках студента, сводкой карты знаний и контекстом прошлых конспектов предмета. */
     fun mentorSystem(
         strictness: Strictness,
         coords: CoordMode,
@@ -241,12 +241,19 @@ object Prompts {
         customTemplate: String? = null,
         learner: String = DEFAULT_LEARNER,
         learnerContext: List<String> = emptyList(),
+        subjectContext: List<String> = emptyList(),
     ): String {
         val sb = StringBuilder(mentorSystem(strictness, coords, customTemplate, learner))
         val ctx = learnerContext.filter { it.isNotBlank() }.take(5)
         if (ctx.isNotEmpty()) {
             sb.append("\n\nЧто известно об ученике (учитывай при объяснении):\n")
             ctx.forEach { sb.append("- ").append(it).append('\n') }
+            sb.setLength(sb.length - 1)
+        }
+        val rag = subjectContext.filter { it.isNotBlank() }.take(3)
+        if (rag.isNotEmpty()) {
+            sb.append("\n\nПамять предмета — выдержки из прошлых конспектов студента (опирайся на эти определения, теоремы и обозначения, если они относятся к задаче; при использовании коротко укажи источник, например «см. конспект …, стр. N»):\n")
+            rag.forEach { sb.append("- ").append(it).append('\n') }
             sb.setLength(sb.length - 1)
         }
         if (mistakes.isNotEmpty()) {
@@ -290,6 +297,7 @@ object Prompts {
         learnerContext: List<String> = emptyList(),
         massEdition: Boolean = false,
         customTemplate: String? = null,
+        subjectContext: List<String> = emptyList(),
     ): String {
         val who = learner.ifBlank { DEFAULT_LEARNER }
         val sb = StringBuilder()
@@ -316,6 +324,12 @@ object Prompts {
         if (ctx.isNotEmpty()) {
             sb.append("\n\nЧто известно об ученике (учитывай при объяснении):\n")
             ctx.forEach { sb.append("- ").append(it).append('\n') }
+            sb.setLength(sb.length - 1)
+        }
+        val rag = subjectContext.filter { it.isNotBlank() }.take(3)
+        if (rag.isNotEmpty()) {
+            sb.append("\n\nПамять предмета — выдержки из прошлых конспектов студента (опирайся на них, если они относятся к вопросу; при использовании коротко укажи источник, например «см. конспект …, стр. N»):\n")
+            rag.forEach { sb.append("- ").append(it).append('\n') }
             sb.setLength(sb.length - 1)
         }
         if (mistakes.isNotEmpty()) {

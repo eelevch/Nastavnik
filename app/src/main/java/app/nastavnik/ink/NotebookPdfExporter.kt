@@ -135,6 +135,7 @@ object NotebookPdfExporter {
                     val (wPt, hPt) = pageSizePt(pageW, pageH, A4_W_PT)
                     val (wPx, hPx) = renderDimensionsPx(pageW, pageH)
                     val bg = if (page.infinite) null else decodePrintBackground(notebooks.store, meta.id, page.background)
+                    val snipBmps = decodeSnippetBitmaps(notebooks.store, meta.id, page.snippets)
                     val pageBmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
                     val jpegBytes = try {
                         val canvas = Canvas(pageBmp)
@@ -151,6 +152,8 @@ object NotebookPdfExporter {
                             background = bg,
                             visible = if (page.infinite) android.graphics.RectF(originX, originY, originX + pageW, originY + pageH) else null,
                             infinite = page.infinite,
+                            snippets = page.snippets,
+                            snippetBitmaps = snipBmps,
                         )
                         canvas.restore()
                         val baos = ByteArrayOutputStream(256 * 1024)
@@ -161,6 +164,7 @@ object NotebookPdfExporter {
                     } finally {
                         pageBmp.recycle()
                         bg?.recycle()
+                        snipBmps.values.forEach { if (!it.isRecycled) it.recycle() }
                     }
                     writer.addJpegPage(
                         jpegBytes = jpegBytes,
@@ -223,6 +227,18 @@ object NotebookPdfExporter {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         return BitmapFactory.decodeFile(f.path, opts)
+    }
+
+    private fun decodeSnippetBitmaps(store: NotebookStore, notebookId: Long, snippets: List<PageSnippet>): Map<String, Bitmap> {
+        if (snippets.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, Bitmap>(snippets.size)
+        for (sn in snippets) {
+            if (sn.fileName in out) continue
+            val f = store.snippetFile(notebookId, sn.fileName)
+            if (!f.exists()) continue
+            runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull()?.let { out[sn.fileName] = it }
+        }
+        return out
     }
 
     private fun cleanupStaleExports(dir: File, now: Long = System.currentTimeMillis()) {

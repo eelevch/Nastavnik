@@ -7,6 +7,7 @@ import app.nastavnik.data.CardEntity
 import app.nastavnik.data.CleanNoteEntity
 import app.nastavnik.data.ReminderEntity
 import app.nastavnik.ink.NotebookMeta
+import app.nastavnik.ink.NotebookStore
 import app.nastavnik.study.Alarms
 import app.nastavnik.study.StudyWidget
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +78,7 @@ class AppSyncSource(private val app: NastavnikApp) : SyncSource {
             // Файлы тетради читаем строго: если что-то не прочиталось, лучше не синхронизировать, чем «удалить» на других.
             val files = entries.filter {
                 it.isFile && (it.name.endsWith(".ink") || it.name.startsWith("bg_") ||
+                    it.name.startsWith("snip_") || it.name == NotebookStore.PAGE_INDEX ||
                     (it.name.startsWith("audio_") && it.name.endsWith(".m4a")))
             }
                 .filter { !it.name.endsWith(".tmp") }
@@ -145,15 +147,17 @@ class AppSyncSource(private val app: NastavnikApp) : SyncSource {
                     val target = File(dir, name)
                     if (f.canonicalPath != target.canonicalPath) f.copyTo(target, overwrite = true)
                 }
-                // Страницы, подложки и аудиодорожки, которых в новой версии нет, — удалены там.
+                // Страницы, подложки, вырезки и аудиодорожки, которых в новой версии нет, — удалены там.
                 dir.listFiles()?.filter {
                     (it.name.endsWith(".ink") || it.name.startsWith("bg_") ||
+                        it.name.startsWith("snip_") || it.name == NotebookStore.PAGE_INDEX ||
                         (it.name.startsWith("audio_") && it.name.endsWith(".m4a"))) && it.name !in files
                 }?.forEach { it.delete() }
                 val local = store.meta(meta.id)
                 store.saveMeta(meta.copy(conversationId = local?.conversationId ?: 0))
                 store.thumb(meta.id).delete()
                 app.notebooks.forget(meta.id)
+                runCatching { app.notebookIndex.syncLocalIndex(meta.id) }
             }
             "grades" -> app.grades.applySynced(d.toString())
             "prefs" -> {
@@ -175,6 +179,8 @@ class AppSyncSource(private val app: NastavnikApp) : SyncSource {
             "book" -> id.toLongOrNull()?.let { nbId ->
                 app.notebooks.store.delete(nbId)
                 app.notebooks.forget(nbId)
+                runCatching { app.notebookIndex.deleteNotebook(nbId) }
+                Unit
             } ?: Unit
             "grades" -> app.grades.removeSynced()
             else -> Unit

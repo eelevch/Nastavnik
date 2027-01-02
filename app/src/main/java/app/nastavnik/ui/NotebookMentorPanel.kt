@@ -263,6 +263,43 @@ internal fun MentorPanel(
                         modifier = Modifier.size(16.dp),
                     )
                 }
+                // Память всего предмета (RAG по прошлым конспектам того же предмета)
+                if (!BuildConfig.MASS) {
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(if (ctl.subjectMemory) Brand.Accent.copy(alpha = 0.14f) else Brand.Ink.copy(alpha = 0.06f))
+                            .border(
+                                0.7.dp,
+                                if (ctl.subjectMemory) Brand.Accent.copy(alpha = 0.4f) else Brand.Line.copy(alpha = 0.5f),
+                                CircleShape,
+                            )
+                            .clickable { ctl.toggleSubjectMemory() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .semantics {
+                                contentDescription = if (ctl.subjectMemory) {
+                                    "Контекст предмета включён"
+                                } else {
+                                    "Контекст предмета выключен"
+                                }
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_layers),
+                            contentDescription = null,
+                            tint = if (ctl.subjectMemory) Brand.Accent else Brand.InkSoft,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            "Предмет",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (ctl.subjectMemory) Brand.Accent else Brand.InkSoft,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
                 // Контекст страниц ИЛИ индикатор режима «Без скрина» (переключаемый по нажатию)
                 if (ctl.textOnlyChat) {
                     Row(
@@ -1086,6 +1123,34 @@ private fun SelectPagesDialog(ctl: NotebookController, onDismiss: () -> Unit) {
                             Text("Страница ${i + 1}" + if (current) " · текущая" else "")
                         }
                     }
+                }
+                if (!BuildConfig.MASS) {
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Brand.Line.copy(alpha = 0.6f))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { ctl.toggleSubjectMemory() }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Память предмета", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Подтягивать теоремы и заметки из прошлых конспектов" +
+                                    (ctl.meta?.subject?.takeIf { it.isNotBlank() }?.let { " («$it»)" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Brand.InkSoft,
+                            )
+                        }
+                        AppSwitch(checked = ctl.subjectMemory, onChange = { ctl.toggleSubjectMemory() })
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    SoftButton(
+                        text = ctl.indexingStatus ?: "Проиндексировать рукопись",
+                        icon = R.drawable.ic_search,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { ctl.indexCurrentNotebookHandwriting() }
                 }
             }
         },

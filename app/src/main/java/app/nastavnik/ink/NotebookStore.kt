@@ -151,6 +151,18 @@ class NotebookStore(private val root: File) {
     /** Файл подложки страницы (без выхода за пределы каталога тетради). */
     fun background(notebookId: Long, name: String): File = File(dir(notebookId), File(name).name)
 
+    /** Файл вырезки из учебника в папке тетради (`snip_<id>.jpg`). */
+    fun snippetFile(notebookId: Long, name: String): File = File(dir(notebookId), File(name).name)
+
+    /** Удаляет неиспользуемые файлы вырезок `snip_*.jpg`, на которые не ссылается ни одна страница. */
+    fun pruneUnusedSnippets(notebookId: Long, activeFileNames: Set<String>) {
+        dir(notebookId).listFiles()?.forEach { f ->
+            if (f.isFile && f.name.startsWith(SNIP_PREFIX) && f.name.endsWith(".jpg") && f.name !in activeFileNames) {
+                runCatching { f.delete() }
+            }
+        }
+    }
+
     fun thumb(notebookId: Long): File = File(dir(notebookId), THUMB)
 
     /** Файл аудиодорожки лекции в папке тетради (`audio_<audioId>.m4a`). */
@@ -173,12 +185,25 @@ class NotebookStore(private val root: File) {
         runCatching { File(dir(notebookId), CHAT).delete() }
     }
 
+    /** Локальный сайдкар смысловых ИИ-выжимок страниц (синхронизируется между устройствами). */
+    fun savePageIndexJson(notebookId: Long, jsonStr: String) = replace(File(dir(notebookId), PAGE_INDEX)) {
+        it.write(jsonStr.toByteArray())
+    }
+
+    fun loadPageIndexJson(notebookId: Long): String? = runCatching {
+        val f = File(dir(notebookId), PAGE_INDEX)
+        if (f.exists()) f.readText() else null
+    }.getOrNull()
+
     companion object {
         private const val META = "notebook.json"
         private const val CHAT = "chat.json"
+        const val PAGE_INDEX = "page_index.json"
         private const val THUMB = "thumb.jpg"
+        const val SNIP_PREFIX = "snip_"
         fun pageFile(id: Long) = "page_$id.ink"
         fun backgroundName(pageId: Long) = "bg_$pageId.jpg"
+        fun snippetFileName(snippetId: Long) = "${SNIP_PREFIX}${snippetId}.jpg"
         fun audioFileName(audioId: Long) = "audio_$audioId.m4a"
     }
 }

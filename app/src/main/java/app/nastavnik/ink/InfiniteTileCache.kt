@@ -154,6 +154,8 @@ class InfiniteTileCache(
     private var boundDark: Boolean = false
     private var boundExcludeCount: Int = 0
     private var boundTexts: List<TextBox> = emptyList()
+    private var boundSnippets: List<PageSnippet> = emptyList()
+    private var boundSnippetBitmaps: Map<String, Bitmap> = emptyMap()
     private var boundExclude: Set<Any> = emptySet()
 
     private val inFlight = Collections.synchronizedSet(HashSet<TileKey>())
@@ -230,15 +232,17 @@ class InfiniteTileCache(
             boundPage = page
             boundPaper = page.paper
             boundTexts = page.texts.toList()
+            boundSnippets = page.snippets.toList()
         } else {
             boundPage = null
         }
     }
 
-    private fun ensureBound(page: InkPage, dark: Boolean, exclude: Set<Any>) {
+    private fun ensureBound(page: InkPage, dark: Boolean, exclude: Set<Any>, snippetBitmaps: Map<String, Bitmap>) {
         val excludeChanged = exclude.size != boundExcludeCount ||
             (exclude.isNotEmpty() && exclude != boundExclude)
-        if (boundPage !== page || boundPaper != page.paper || boundDark != dark || excludeChanged) {
+        val snippetsChanged = page.snippets != boundSnippets || snippetBitmaps.size != boundSnippetBitmaps.size
+        if (boundPage !== page || boundPaper != page.paper || boundDark != dark || excludeChanged || snippetsChanged) {
             currentGen++
             inFlight.clear()
             lru.evictAll()
@@ -248,6 +252,8 @@ class InfiniteTileCache(
             boundExcludeCount = exclude.size
             boundExclude = if (exclude.isEmpty()) emptySet() else exclude.toSet()
             boundTexts = page.texts.toList()
+            boundSnippets = page.snippets.toList()
+            boundSnippetBitmaps = snippetBitmaps
             synchronized(indexLock) { spatialIndex.rebuild(page.strokes) }
         }
     }
@@ -297,8 +303,9 @@ class InfiniteTileCache(
         visibleWorld: RectF,
         scale: Float,
         exclude: Set<Any>,
+        snippetBitmaps: Map<String, Bitmap> = emptyMap(),
     ) {
-        ensureBound(page, drawer.dark, exclude)
+        ensureBound(page, drawer.dark, exclude, snippetBitmaps)
         val gen = currentGen
         val lod = InfiniteTileMath.lodForScale(scale)
         val wSize = InfiniteTileMath.worldTileSize(lod)
@@ -348,7 +355,7 @@ class InfiniteTileCache(
                         }
                     }
                     if (!drewParent) {
-                        drawDirectFallback(canvas, page, drawer, wl, wt, wl + wSize, wt + wSize, exclude)
+                        drawDirectFallback(canvas, page, drawer, wl, wt, wl + wSize, wt + wSize, exclude, snippetBitmaps)
                     }
                     toRender.add(key)
                 }
@@ -370,7 +377,7 @@ class InfiniteTileCache(
         }
 
         if (toRender.isNotEmpty() && !detached) {
-            scheduleTiles(toRender, page.paper, drawer.dark, boundTexts, boundExclude)
+            scheduleTiles(toRender, page.paper, drawer.dark, boundTexts, boundSnippets, boundSnippetBitmaps, boundExclude)
         }
     }
 
@@ -383,12 +390,20 @@ class InfiniteTileCache(
         wr: Float,
         wb: Float,
         exclude: Set<Any>,
+        snippetBitmaps: Map<String, Bitmap>,
     ) {
         canvas.save()
         canvas.clipRect(wl, wt, wr, wb)
         drawer.drawInfinitePaperBg(canvas, page.paper, wl, wt, wr, wb)
         val strokes = synchronized(indexLock) { spatialIndex.query(wl, wt, wr, wb) }
         val hasExclude = exclude.isNotEmpty()
+        for (sn in page.snippets) {
+            if (hasExclude && sn in exclude) continue
+            val sb = sn.totalBounds()
+            if (sb[2] >= wl && sb[0] <= wr && sb[3] >= wt && sb[1] <= wb) {
+                drawer.drawSnippet(canvas, sn, snippetBitmaps[sn.fileName])
+            }
+        }
         for (s in strokes) if (s.tool == Tool.HIGHLIGHTER && (!hasExclude || s !in exclude)) drawer.drawStroke(canvas, s)
         for (t in page.texts) {
             if (hasExclude && t in exclude) continue
@@ -404,6 +419,8 @@ class InfiniteTileCache(
         paper: Paper,
         dark: Boolean,
         textsSnap: List<TextBox>,
+        snippetsSnap: List<PageSnippet>,
+        snippetBitmapsSnap: Map<String, Bitmap>,
         excludeSnap: Set<Any>,
     ) {
         if (detached) return
@@ -437,6 +454,13 @@ class InfiniteTileCache(
                             tileClip.set(wl, wt, wr, wb)
                             bgDrawer.drawInfinitePaperBg(c, paper, wl, wt, wr, wb)
                             val hasExclude = excludeSnap.isNotEmpty()
+                            for (sn in snippetsSnap) {
+                                if (hasExclude && sn in excludeSnap) continue
+                                val sb = sn.totalBounds()
+                                if (sb[2] >= wl && sb[0] <= wr && sb[3] >= wt && sb[1] <= wb) {
+                                    bgDrawer.drawSnippet(c, sn, snippetBitmapsSnap[sn.fileName])
+                                }
+                            }
                             for (s in strokes) if (s.tool == Tool.HIGHLIGHTER && (!hasExclude || s !in excludeSnap)) bgDrawer.drawStroke(c, s)
                             for (t in textsSnap) {
                                 if (hasExclude && t in excludeSnap) continue
