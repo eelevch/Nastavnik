@@ -147,19 +147,6 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
 /** Короткая плашка «нужно внимание» в одну строку. */
 @Composable
 internal fun Banner(text: String, action: String, onAction: () -> Unit) {
-    if (Brand.telegramIos) {
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Brand.Glass)
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(Modifier.size(7.dp).background(Brand.Error, CircleShape))
-            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            LinkText(action, onClick = onAction)
-        }
-        return
-    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -228,82 +215,31 @@ private val CARD_W = 176.dp
 /** Карточка «Новая тетрадь» с быстрым импортом фото и PDF. */
 @Composable
 private fun NewNotebookCard(busy: Boolean, onNew: () -> Unit, onPhoto: () -> Unit, onPdf: () -> Unit) {
-    val exp = Brand.experimental
-    val tg = Brand.telegram
-    val cardShape = RoundedCornerShape(if (tg) 24.dp else if (exp) 20.dp else 22.dp)
-    val accentTop = lerp(Brand.Accent, Color.White, if (tg) 0.22f else if (exp) 0.14f else 0f)
-    val accentBottom = lerp(Brand.Accent, Color(0xFF0A1228), if (tg) 0.16f else if (exp) 0.24f else 0.18f)
+    val cardShape = RoundedCornerShape(22.dp)
     Column(Modifier.width(CARD_W), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f / 1.25f)
                 .clip(cardShape)
-                .background(
-                    when {
-                        tg -> Brush.linearGradient(listOf(accentTop, Brand.Accent, accentBottom))
-                        exp -> Brush.linearGradient(listOf(accentTop, Brand.Accent, accentBottom))
-                        else -> Brush.linearGradient(listOf(Brand.Accent, Brand.Accent.copy(alpha = 0.82f)))
-                    },
-                )
-                .then(
-                    when {
-                        tg -> Modifier.border(
-                            1.dp,
-                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.10f))),
-                            cardShape,
-                        )
-                        exp -> Modifier
-                            .drawBehind {
-                                // Архитектурная чертёжная сетка «Spatial Atelier»
-                                val step = 18.dp.toPx()
-                                val gridCol = Color.White.copy(alpha = 0.12f)
-                                var x = step
-                                while (x < size.width) {
-                                    drawLine(gridCol, Offset(x, 0f), Offset(x, size.height), 1f)
-                                    x += step
-                                }
-                                var y = step
-                                while (y < size.height) {
-                                    drawLine(gridCol, Offset(0f, y), Offset(size.width, y), 1f)
-                                    y += step
-                                }
-                            }
-                            .border(
-                                1.dp,
-                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.08f))),
-                                cardShape,
-                            )
-                        else -> Modifier
-                    },
-                )
+                .background(Brush.linearGradient(listOf(Brand.Accent, Brand.Accent.copy(alpha = 0.82f))))
                 .clickable(onClick = onNew),
             contentAlignment = Alignment.Center,
         ) {
             if (busy) {
                 CircularProgressIndicator(Modifier.size(28.dp), color = Brand.OnInk, trackColor = Brand.OnInk.copy(alpha = 0.15f))
             } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (exp) 8.dp else 10.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
                         Modifier
                             .size(52.dp)
-                            .clip(if (exp) RoundedCornerShape(16.dp) else CircleShape)
-                            .background(Brand.OnInk.copy(alpha = if (tg) 0.22f else if (exp) 0.18f else 0.12f))
-                            .then(
-                                when {
-                                    tg -> Modifier.border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-                                    exp -> Modifier.border(0.85.dp, Brand.OnInk.copy(alpha = 0.34f), RoundedCornerShape(16.dp))
-                                    else -> Modifier
-                                },
-                            ),
+                            .clip(CircleShape)
+                            .background(Brand.OnInk.copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(painterResource(R.drawable.ic_plus), contentDescription = null, tint = Brand.OnInk, modifier = Modifier.size(26.dp))
                     }
-                    Text(if (exp) "Новый конспект" else "Новая тетрадь", style = MaterialTheme.typography.titleSmall, color = Brand.OnInk)
-                    if (exp) {
-                        Text("Стилус · Аудио", style = MaterialTheme.typography.labelSmall, color = Brand.OnInk.copy(alpha = 0.78f))
-                    }
+                    Text("Новая тетрадь", style = MaterialTheme.typography.titleSmall, color = Brand.OnInk)
                 }
             }
         }
@@ -316,11 +252,10 @@ private fun NewNotebookCard(busy: Boolean, onNew: () -> Unit, onPhoto: () -> Uni
 
 @Composable
 private fun MiniAction(icon: Int, label: String, modifier: Modifier, onClick: () -> Unit) {
-    val actionShape = if (Brand.experimental) RoundedCornerShape(12.dp) else CircleShape
     Row(
         modifier
             .height(36.dp)
-            .glass(actionShape, 3.dp, strong = true)
+            .glass(CircleShape, 3.dp, strong = true)
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -357,7 +292,7 @@ private fun RecentNotebook(m: NotebookMeta, onOpen: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(1f / 1.25f)
                 .enter().glass(RoundedCornerShape(22.dp), 8.dp, strong = true)
-                .then(if (!Brand.experimental) Modifier.border(0.8.dp, Brand.Line.copy(alpha = 0.5f), RoundedCornerShape(22.dp)) else Modifier)
+                .border(0.8.dp, Brand.Line.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
                 .padding(6.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(PageDrawer.PAPER))

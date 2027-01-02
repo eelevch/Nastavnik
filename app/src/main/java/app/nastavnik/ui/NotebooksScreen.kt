@@ -83,15 +83,12 @@ fun NotebooksScreen(
     val context = LocalContext.current
     val nbs = context.app.notebooks
     val scope = rememberCoroutineScope()
-    val compactDesign = Brand.compact
     var reload by remember { mutableIntStateOf(0) }
     var list by remember { mutableStateOf<List<NotebookMeta>?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var filterSubject by remember { mutableStateOf("Все") }
     var newNotebookSubject by remember { mutableStateOf("") }
-    var showPaperPicker by remember { mutableStateOf(false) }
-    var photoMenu by remember { mutableStateOf(false) }
     var infiniteDefault by remember { mutableStateOf(context.app.settings.defaultInfiniteCanvas()) }
     LaunchedEffect(reload, resumeTick) { list = withContext(nbs.disk) { nbs.store.list() } }
 
@@ -116,34 +113,10 @@ fun NotebooksScreen(
 
     val pdfExporter = rememberNotebookPdfExporter()
     ScreenScaffold(
-        title = if (compactDesign) "" else if (readOnly) "Конспекты" else "Тетради",
-        onBack = if (!compactDesign && showBack) onBack else null,
-        maxWidth = if (compactDesign) 1040.dp else 760.dp,
+        title = if (readOnly) "Конспекты" else "Тетради",
+        onBack = if (showBack) onBack else null,
     ) {
         val items = list
-        if (compactDesign) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (showBack) RoundIconButton(R.drawable.ic_arrow_back, "Назад", onBack)
-                Column(Modifier.weight(1f)) {
-                    Text(if (readOnly) "Конспекты" else "Тетради", style = MaterialTheme.typography.headlineMedium)
-                    if (items != null && items.isNotEmpty()) {
-                        Text(
-                            "${items.size} ${ruPlural(items.size, "тетрадь", "тетради", "тетрадей")}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Brand.InkSoft,
-                        )
-                    }
-                }
-                if (onSearch != null) {
-                    RoundIconButton(R.drawable.ic_search, "Поиск", onSearch)
-                }
-            }
-        }
-
         if (items == null) return@ScreenScaffold
         val uniqueSubjects = remember(items) {
             items.map { it.subject.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
@@ -151,12 +124,10 @@ fun NotebooksScreen(
 
         if (readOnly) {
             // Телефон: тетради приходят с планшета — смотреть можно, писать стилусом — там.
-            if (!compactDesign) {
-                Text(
-                    "Тетради с планшета — для просмотра в дороге. Пишут в них на планшете, сюда они приходят через синхронизацию.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                "Тетради с планшета — для просмотра в дороге. Пишут в них на планшете, сюда они приходят через синхронизацию.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (items.isEmpty()) {
                 Text("Пока пусто. Подключи облако в настройках на обоих устройствах.", style = MaterialTheme.typography.titleSmall)
                 return@ScreenScaffold
@@ -203,120 +174,14 @@ fun NotebooksScreen(
             return@ScreenScaffold
         }
 
-        if (compactDesign) {
-            val expandCreation = showPaperPicker || items.isEmpty()
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .glass()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    InkButton(
-                        text = if (newNotebookSubject.isNotBlank()) "Новая · $newNotebookSubject" else "Новая тетрадь",
-                        icon = R.drawable.ic_plus,
-                    ) {
-                        scope.launch {
-                            val subj = newNotebookSubject.trim()
-                            val (m, _) = withContext(Dispatchers.IO) {
-                                nbs.store.create(nbs.defaultTitle(), Paper.GRID, subject = subj, infinite = infiniteDefault)
-                            }
-                            onOpen(m.id)
-                        }
-                    }
-                    Box {
-                        SoftButton("Фото", icon = R.drawable.ic_camera) { photoMenu = true }
-                        DropdownMenu(
-                            expanded = photoMenu,
-                            onDismissRequest = { photoMenu = false },
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(18.dp),
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Сфотографировать") },
-                                leadingIcon = { Icon(painterResource(R.drawable.ic_camera), null, Modifier.size(18.dp), tint = Brand.Ink) },
-                                onClick = { photoMenu = false; importers.camera() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Фото из галереи") },
-                                leadingIcon = { Icon(painterResource(R.drawable.ic_image), null, Modifier.size(18.dp), tint = Brand.Ink) },
-                                onClick = { photoMenu = false; importers.gallery() },
-                            )
-                        }
-                    }
-                    SoftButton("PDF", icon = R.drawable.ic_pdf) { importers.pdf() }
-                    if (items.isNotEmpty()) {
-                        SoftButton(
-                            text = if (showPaperPicker) "Скрыть бумагу" else "Бумага и холст",
-                            icon = R.drawable.ic_notebook,
-                        ) { showPaperPicker = !showPaperPicker }
-                    }
-                }
-                AnimatedVisibility(
-                    visible = expandCreation,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut(),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (items.isEmpty()) {
-                            Text(
-                                "Пиши стилусом на бумаге или поверх фото и PDF — наставник видит всю тетрадь и помогает по ходу решения.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Segmented(
-                            options = listOf(false to "Лист A4", true to "Бесконечное полотно"),
-                            selected = infiniteDefault,
-                            onSelect = {
-                                infiniteDefault = it
-                                context.app.settings.setDefaultInfiniteCanvas(it)
-                            },
-                        )
-                        if (uniqueSubjects.isNotEmpty()) {
-                            Row(
-                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("Предмет:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                ChipButton("Без предмета", selected = newNotebookSubject.isBlank()) { newNotebookSubject = "" }
-                                uniqueSubjects.forEach { s ->
-                                    ChipButton(s, selected = newNotebookSubject == s) { newNotebookSubject = s }
-                                }
-                            }
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Paper.entries.forEach { p ->
-                                PaperChoice(p) {
-                                    scope.launch {
-                                        val subj = newNotebookSubject.trim()
-                                        val (m, _) = withContext(Dispatchers.IO) {
-                                            nbs.store.create(nbs.defaultTitle(), p, subject = subj, infinite = infiniteDefault)
-                                        }
-                                        onOpen(m.id)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                busy?.let { StatusLine(it, Tone.INFO) }
-                problem?.let { StatusLine(it, Tone.ERROR) }
-            }
-        } else {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .glass()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Text("Новая тетрадь", style = MaterialTheme.typography.titleLarge)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .glass()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("Новая тетрадь", style = MaterialTheme.typography.titleLarge)
                 Text(
                     "Пиши стилусом прямо здесь — наставник рядом и видит всю тетрадь. Или сфотографируй тетрадь с бумаги, " +
                         "или открой PDF: писать можно и поверх них.",
@@ -353,9 +218,8 @@ fun NotebooksScreen(
                     SoftButton("Фото из галереи", icon = R.drawable.ic_image) { importers.gallery() }
                     SoftButton("Открыть PDF", icon = R.drawable.ic_pdf) { importers.pdf() }
                 }
-                busy?.let { StatusLine(it, Tone.INFO) }
-                problem?.let { StatusLine(it, Tone.ERROR) }
-            }
+            busy?.let { StatusLine(it, Tone.INFO) }
+            problem?.let { StatusLine(it, Tone.ERROR) }
         }
 
         if (items.isEmpty()) return@ScreenScaffold
@@ -366,11 +230,11 @@ fun NotebooksScreen(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(vertical = if (compactDesign) 2.dp else 6.dp),
+                .padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ChipButton(if (compactDesign) "Все · ${items.size}" else "Все тетради · ${items.size}", selected = filterSubject == "Все") {
+            ChipButton("Все тетради · ${items.size}", selected = filterSubject == "Все") {
                 filterSubject = "Все"
                 newNotebookSubject = ""
             }
@@ -556,8 +420,7 @@ private fun NotebookCard(
             Column(Modifier.weight(1f)) {
                 Text(m.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (Brand.compact) "${m.pages.size} стр. · ${dateFmt.format(Date(m.updatedAt))}"
-                    else "${m.pages.size} ${ruPlural(m.pages.size, "страница", "страницы", "страниц")} · ${dateFmt.format(Date(m.updatedAt))}",
+                    "${m.pages.size} ${ruPlural(m.pages.size, "страница", "страницы", "страниц")} · ${dateFmt.format(Date(m.updatedAt))}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

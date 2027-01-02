@@ -78,167 +78,22 @@ fun Modifier.softCard(shape: Shape = RoundedCornerShape(24.dp), elevation: Dp = 
         .clip(shape)
         .then(if (color != null) Modifier.background(color) else Modifier)
 
-/**
- * Карточка: в стандартном стиле — ровная белая поверхность; в экспериментальном («Spatial Atelier») —
- * студийная поверхность с направленной верхней specular-кромкой, тонким бликом и калиброванной глубиной.
- */
+/** Карточка: ровная поверхность в цвете темы. */
 @Suppress("UNUSED_PARAMETER")
-fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), elevation: Dp = 10.dp, strong: Boolean = false): Modifier {
-    val exp = Brand.experimental
-    val tg = Brand.telegram
-    if (Brand.telegramIos && !strong) {
-        val block = when (shape) {
-            RoundedCornerShape(24.dp) -> RoundedCornerShape(Brand.iosStyle.radius.dp)
-            RoundedCornerShape(28.dp) -> if (Brand.iosStyle.radius == 16) shape else RoundedCornerShape(Brand.iosStyle.radius.dp)
-            else -> shape
-        }
-        return clip(block).background(Brand.Glass)
-    }
-    val actualShape = if (exp && (shape == RoundedCornerShape(24.dp) || shape == RoundedCornerShape(28.dp) || shape == RoundedCornerShape(26.dp))) {
-        RoundedCornerShape(18.dp)
-    } else {
-        shape
-    }
-    return when {
-        tg -> {
-            val topRim = if (Brand.dark) Color.White.copy(alpha = if (strong) 0.22f else 0.14f) else Color.White.copy(alpha = 0.96f)
-            val bottomRim = if (Brand.dark) Color.White.copy(alpha = 0.04f) else Color(0x18102030)
-            val fill = if (Brand.dark) {
-                Brush.verticalGradient(
-                    0f to lerp(Brand.Glass, Color.White, if (strong) 0.06f else 0.03f).copy(alpha = 0.95f),
-                    1f to Brand.Glass.copy(alpha = 0.93f),
-                )
-            } else {
-                Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = if (strong) 0.97f else 0.95f),
-                    1f to lerp(Color.White, Brand.Paper, if (strong) 0.05f else 0.08f).copy(alpha = 0.94f),
-                )
-            }
-            this
-                .shadow(
-                    elevation = if (Brand.dark) (if (strong) 6.dp else 2.dp) else (if (strong) 9.dp else 4.dp),
-                    shape = shape,
-                    ambientColor = Color(0x1617212B),
-                    spotColor = Color(0x1A17212B),
-                )
-                .clip(shape)
-                .background(fill)
-                .border(0.85.dp, Brush.verticalGradient(listOf(topRim, bottomRim)), shape)
-        }
-        exp -> {
-            val topRim = if (Brand.dark) Color.White.copy(alpha = if (strong) 0.22f else 0.16f) else Color.White.copy(alpha = 0.96f)
-            val bottomRim = if (Brand.dark) Color.White.copy(alpha = 0.04f) else Color(0x1E0F172A)
-            val surfaceBrush = if (Brand.dark) {
-                Brush.verticalGradient(
-                    0f to lerp(Brand.Glass, Color.White, if (strong) 0.055f else 0.032f),
-                    0.32f to Brand.Glass,
-                    1f to lerp(Brand.Glass, Color.Black, 0.08f),
-                )
-            } else {
-                Brush.verticalGradient(
-                    0f to Brand.Glass,
-                    1f to lerp(Brand.Glass, Brand.Paper, if (strong) 0.14f else 0.24f),
-                )
-            }
-            this
-                .shadow(
-                    elevation = if (Brand.dark) 0.dp else if (strong) 6.dp else 3.dp,
-                    shape = actualShape,
-                    ambientColor = Color(0x140D1321),
-                    spotColor = Brand.Accent.copy(alpha = 0.10f),
-                )
-                .clip(actualShape)
-                .background(surfaceBrush)
-                .border(0.85.dp, Brush.verticalGradient(listOf(topRim, bottomRim)), actualShape)
-        }
-        else -> this
-            .clip(shape)
-            .background(Brand.Glass)
-    }
-}
+fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), elevation: Dp = 10.dp, strong: Boolean = false): Modifier =
+    this
+        .clip(shape)
+        .background(Brand.Glass)
 
 /**
  * Фон всех экранов под стеклом — по настройке «Фон»: мягкие пятна, «живые» (медленно плывут),
- * градиент или ровный цвет темы. В экспериментальном стиле «Spatial Atelier» рисует тонкую
- * чертёжную сетку точек (26 dp) и двойное асимметричное свечение авроры.
+ * градиент или ровный цвет темы.
  */
 fun Modifier.paperBackdrop(): Modifier = drawBehind {
     drawRect(Brand.Paper)
     val w = size.width
     val h = size.height
     val m = maxOf(w, h)
-    if (Brand.telegram && !Brand.telegramIos && Brand.backdrop == Backdrop.PLAIN) {
-        // Нежное атмосферное свечение в стиле новейшего Telegram (без точек и сетки)
-        val rTop = (m * 0.58f).coerceAtLeast(1f)
-        val cTop = Offset(w * 0.88f, h * 0.04f)
-        drawCircle(
-            Brush.radialGradient(
-                0.0f to Brand.Accent.copy(alpha = if (Brand.dark) 0.14f else 0.075f),
-                0.6f to Brand.Accent.copy(alpha = if (Brand.dark) 0.04f else 0.02f),
-                1.0f to Color.Transparent,
-                center = cTop,
-                radius = rTop,
-            ),
-            radius = rTop,
-            center = cTop,
-        )
-        val rBot = (m * 0.48f).coerceAtLeast(1f)
-        val cBot = Offset(w * 0.12f, h * 0.92f)
-        val skyTint = lerp(Brand.Accent, Color(0xFF45D0FF), 0.35f)
-        drawCircle(
-            Brush.radialGradient(
-                0.0f to skyTint.copy(alpha = if (Brand.dark) 0.10f else 0.055f),
-                1.0f to Color.Transparent,
-                center = cBot,
-                radius = rBot,
-            ),
-            radius = rBot,
-            center = cBot,
-        )
-    }
-    if (Brand.experimental && Brand.backdrop == Backdrop.PLAIN) {
-        val primaryAlpha = if (Brand.dark) 0.16f else 0.085f
-        val secondaryAlpha = if (Brand.dark) 0.10f else 0.055f
-        val r1 = (m * 0.62f).coerceAtLeast(1f)
-        val c1 = Offset(w * 0.86f, h * 0.06f)
-        drawCircle(
-            Brush.radialGradient(
-                0.0f to Brand.Accent.copy(alpha = primaryAlpha),
-                0.55f to Brand.Accent.copy(alpha = primaryAlpha * 0.28f),
-                1.0f to Color.Transparent,
-                center = c1,
-                radius = r1,
-            ),
-            radius = r1,
-            center = c1,
-        )
-        val r2 = (m * 0.54f).coerceAtLeast(1f)
-        val c2 = Offset(w * 0.08f, h * 0.88f)
-        val coolTint = lerp(Brand.Accent, Color(0xFF38BDF8), 0.45f)
-        drawCircle(
-            Brush.radialGradient(
-                0.0f to coolTint.copy(alpha = secondaryAlpha),
-                1.0f to Color.Transparent,
-                center = c2,
-                radius = r2,
-            ),
-            radius = r2,
-            center = c2,
-        )
-        // Архитектурная чертёжная сетка точек с шагом 26 dp
-        val pitch = 26.dp.toPx().coerceAtLeast(12f)
-        val dotColor = if (Brand.dark) Color.White.copy(alpha = 0.055f) else Color(0xFF0F172A).copy(alpha = 0.065f)
-        val dotR = 1.dp.toPx()
-        var gy = pitch * 0.5f
-        while (gy < h) {
-            var gx = pitch * 0.5f
-            while (gx < w) {
-                drawCircle(dotColor, radius = dotR, center = Offset(gx, gy))
-                gx += pitch
-            }
-            gy += pitch
-        }
-    }
     when (Brand.backdrop) {
         Backdrop.PLAIN -> Unit
         Backdrop.IMAGE -> Brand.backdropImage?.let { img ->
@@ -304,7 +159,7 @@ val LocalBottomBarInset = androidx.compose.runtime.staticCompositionLocalOf { 0.
  */
 @Composable
 fun Modifier.enter(): Modifier {
-    if (!Brand.iosStyle.animateCards || !android.animation.ValueAnimator.areAnimatorsEnabled()) return this
+    if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return this
     val order = LocalEnterOrder.current
     val index = remember { order?.getAndIncrement() ?: 0 }
     val progress = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -353,7 +208,7 @@ fun ScreenScaffold(
             .padding(inner)
         Column(
             modifier = (if (scrollable) base.verticalScroll(rememberScrollState()) else base)
-                .padding(PaddingValues(start = if (Brand.telegramIos) 16.dp else 20.dp, end = if (Brand.telegramIos) 16.dp else 20.dp, top = 12.dp, bottom = 32.dp + LocalBottomBarInset.current)),
+                .padding(PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp + LocalBottomBarInset.current)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
@@ -363,7 +218,7 @@ fun ScreenScaffold(
                 if (onBack != null || title.isNotBlank()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         if (onBack != null) RoundIconButton(R.drawable.ic_arrow_back, "Назад", onBack)
-                        Text(title, style = if (Brand.telegramIos && onBack == null) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium, maxLines = 2)
+                        Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 2)
                     }
                 }
                 content()
@@ -373,16 +228,15 @@ fun ScreenScaffold(
     }
 }
 
-/** Круглая (или в экспериментальном стиле скруглённо-квадратная) кнопка-значок. */
+/** Круглая кнопка-значок. */
 @Composable
 fun RoundIconButton(icon: Int, description: String, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
-    val shape = if (Brand.experimental) RoundedCornerShape(14.dp) else CircleShape
     Box(
         Modifier
             .size(44.dp)
             .pressable(source)
-            .glass(shape, 6.dp, strong = true)
+            .glass(CircleShape, 6.dp, strong = true)
             .clickable(interactionSource = source, indication = ripple(bounded = false, radius = 22.dp), onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -393,15 +247,14 @@ fun RoundIconButton(icon: Int, description: String, onClick: () -> Unit) {
 /** Раздел: маленькая подпись над белой карточкой. */
 @Composable
 fun SectionCard(title: String?, content: @Composable ColumnScope.() -> Unit) {
-    val ios = Brand.telegramIos
-    Column(verticalArrangement = Arrangement.spacedBy(if (ios) 6.dp else 10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (title != null) SectionLabel(title)
         Column(
             Modifier
                 .fillMaxWidth()
                 .enter()
                 .glass()
-                .padding(horizontal = if (ios) 16.dp else 20.dp, vertical = if (ios) (14 + Brand.iosStyle.spacing * 3).dp else 18.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             content()
@@ -411,42 +264,12 @@ fun SectionCard(title: String?, content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun SectionLabel(text: String) {
-    when {
-        Brand.telegramIos -> Text(
-            text.uppercase(), style = MaterialTheme.typography.bodySmall,
-            color = if (Brand.dark) Color(0xFF8D8E93) else Color(0xFF6D6D72),
-            modifier = Modifier.padding(start = 16.dp, top = 6.dp),
-        )
-        Brand.telegram -> Text(
-            text,
-            style = MaterialTheme.typography.titleSmall,
-            color = Brand.Accent,
-            modifier = Modifier.padding(start = 12.dp, top = 6.dp),
-        )
-        Brand.experimental -> Row(
-            modifier = Modifier.padding(start = 4.dp, top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                Modifier
-                    .size(width = 3.dp, height = 12.dp)
-                    .clip(CircleShape)
-                    .background(Brush.verticalGradient(listOf(Brand.Accent, Brand.Accent.copy(alpha = 0.45f)))),
-            )
-            Text(
-                text.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        else -> Text(
-            text.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 6.dp, top = 6.dp),
-        )
-    }
+    Text(
+        text.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 6.dp, top = 6.dp),
+    )
 }
 
 /** Подзаголовок внутри карточки с пояснением. */
@@ -481,26 +304,18 @@ fun InkButton(
     )
     val fg = if (danger || !enabled || color != null) Color.White else Brand.OnAccent
     val source = remember { MutableInteractionSource() }
-    val exp = Brand.experimental
-    val shape = if (exp) RoundedCornerShape(14.dp) else CircleShape
     Row(
         modifier
             .pressable(source)
-            .heightIn(min = if (exp) 48.dp else 50.dp)
+            .heightIn(min = 50.dp)
             .shadow(
-                if (enabled && !Brand.telegramIos) (if (exp) 6.dp else 8.dp) else 0.dp,
-                shape,
+                if (enabled) 8.dp else 0.dp,
+                CircleShape,
                 ambientColor = bg.copy(alpha = 0.28f),
                 spotColor = bg.copy(alpha = 0.40f),
             )
-            .clip(shape)
-            .then(
-                if (Brand.telegramIos) Modifier.background(bg)
-                else if (exp) Modifier
-                    .background(Brush.verticalGradient(listOf(lerp(bg, Color.White, 0.16f), bg)))
-                    .border(0.85.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.34f), Color.Transparent)), shape)
-                else Modifier.background(Brush.verticalGradient(listOf(lerp(bg, Color.White, 0.12f), bg)))
-            )
+            .clip(CircleShape)
+            .background(Brush.verticalGradient(listOf(lerp(bg, Color.White, 0.12f), bg)))
             .clickable(interactionSource = source, indication = ripple(), enabled = enabled, onClick = onClick)
             .padding(horizontal = 22.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -516,14 +331,11 @@ fun InkButton(
 fun SoftButton(text: String, modifier: Modifier = Modifier, icon: Int? = null, onClick: () -> Unit) {
     val fg = MaterialTheme.colorScheme.onSurface
     val source = remember { MutableInteractionSource() }
-    val exp = Brand.experimental
-    val shape = if (exp) RoundedCornerShape(14.dp) else CircleShape
     Row(
         modifier
             .pressable(source)
-            .heightIn(min = if (exp) 48.dp else 50.dp)
-            .glass(shape, 4.dp, strong = true)
-            .then(if (!exp && Brand.compact) Modifier.border(0.85.dp, Brand.Line, shape) else Modifier)
+            .heightIn(min = 50.dp)
+            .glass(CircleShape, 4.dp, strong = true)
             .clickable(interactionSource = source, indication = ripple(), onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -556,37 +368,10 @@ fun StatusPill(text: String, ok: Boolean) {
     }
 }
 
-/** Градиентная заливка для цветных иконок разделов в стиле Telegram. */
-internal fun telegramIconGradient(icon: Int): List<Color> = when (icon) {
-    R.drawable.ic_calendar -> listOf(Color(0xFF45B2FF), Color(0xFF2481E0))
-    R.drawable.ic_chart -> listOf(Color(0xFF4AD97B), Color(0xFF28B85A))
-    R.drawable.ic_flame -> listOf(Color(0xFFFF9F38), Color(0xFFF06424))
-    R.drawable.ic_target -> listOf(Color(0xFFD15BFF), Color(0xFF9836EB))
-    R.drawable.ic_sparkle, R.drawable.ic_bulb -> listOf(Color(0xFF9B6BFF), Color(0xFF6E48F5))
-    R.drawable.ic_book -> listOf(Color(0xFF35D0DC), Color(0xFF189FB5))
-    R.drawable.ic_cloud -> listOf(Color(0xFF47B9FF), Color(0xFF2788EA))
-    R.drawable.ic_tune -> listOf(Color(0xFF8E9BAE), Color(0xFF647285))
-    R.drawable.ic_mic -> listOf(Color(0xFFFF6B6B), Color(0xFFE53E3E))
-    R.drawable.ic_history -> listOf(Color(0xFFFFB830), Color(0xFFE68A00))
-    else -> listOf(Color(0xFF579BFF), Color(0xFF2D6EE6))
-}
-
-/** Значок в скруглённом квадрате: в стиле Telegram — яркий градиент с белой иконкой, иначе — спокойный графит. */
+/** Значок в скруглённом квадрате. */
 @Composable
 fun IconBadge(icon: Int, size: Int = 42) {
     val shape = RoundedCornerShape((size * 0.32f).dp)
-    if (Brand.telegram) {
-        Box(
-            Modifier
-                .size(size.dp)
-                .clip(shape)
-                .background(Brush.verticalGradient(telegramIconGradient(icon))),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(painterResource(icon), contentDescription = null, tint = Color.White, modifier = Modifier.size((size * 0.50f).dp))
-        }
-        return
-    }
     Box(
         Modifier
             .size(size.dp)
@@ -599,34 +384,19 @@ fun IconBadge(icon: Int, size: Int = 42) {
     }
 }
 
-/** Переключатель с физически скользящим плавным индикатором (включая стиль Telegram Liquid Glass). */
+/** Переключатель с физически скользящим плавным индикатором. */
 @Composable
 fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     if (options.isEmpty()) return
-    val exp = Brand.experimental
-    val tg = Brand.telegram
-    val outerShape = when {
-        tg -> CircleShape
-        exp -> RoundedCornerShape(14.dp)
-        else -> RoundedCornerShape(16.dp)
-    }
-    val thumbShape = when {
-        tg -> CircleShape
-        exp -> RoundedCornerShape(10.dp)
-        else -> RoundedCornerShape(12.dp)
-    }
+    val outerShape = RoundedCornerShape(16.dp)
+    val thumbShape = RoundedCornerShape(12.dp)
     val selIdx = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    val trackBg = when {
-        tg -> Brand.Ink.copy(alpha = if (Brand.dark) 0.16f else 0.06f)
-        exp -> Brand.Ink.copy(alpha = if (Brand.dark) 0.14f else 0.06f)
-        else -> Brand.Line
-    }
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .height(46.dp)
             .clip(outerShape)
-            .background(trackBg)
+            .background(Brand.Line)
             .padding(4.dp),
     ) {
         val segW = maxWidth / options.size
@@ -640,38 +410,14 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> 
                 .offset { androidx.compose.ui.unit.IntOffset(thumbOffset.roundToPx(), 0) }
                 .width(segW)
                 .fillMaxHeight()
-                .shadow(
-                    if ((exp || tg) && !Brand.dark) 3.dp else 0.dp,
-                    thumbShape,
-                    ambientColor = Brand.Ink.copy(alpha = 0.10f),
-                )
                 .clip(thumbShape)
-                .background(
-                    when {
-                        Brand.telegramIos && Brand.dark -> Color(0xFF636366)
-                        tg && Brand.dark -> Brand.Accent.copy(alpha = 0.28f)
-                        exp && Brand.dark -> Brand.Accent.copy(alpha = 0.24f)
-                        else -> Brand.Glass
-                    },
-                )
-                .then(
-                    if (exp || (tg && !Brand.telegramIos)) Modifier.border(
-                        0.6.dp,
-                        if (Brand.dark) Brand.Accent.copy(alpha = 0.40f) else Color.White.copy(alpha = 0.8f),
-                        thumbShape,
-                    ) else Modifier,
-                ),
+                .background(Brand.Glass),
         )
         Row(Modifier.fillMaxSize()) {
             options.forEach { (value, label) ->
                 val on = value == selected
                 val fg by animateColorAsState(
-                    when {
-                        Brand.telegramIos -> Brand.Ink
-                        on && tg -> Brand.Accent
-                        on -> if (exp) Brand.Ink else MaterialTheme.colorScheme.onSurface
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     tween(180),
                     label = "segFg",
                 )
@@ -744,7 +490,6 @@ fun AppTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
-    val tg = Brand.telegram
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -755,12 +500,12 @@ fun AppTextField(
         keyboardActions = keyboardActions,
         visualTransformation = visualTransformation,
         trailingIcon = trailingIcon,
-        shape = if (tg) RoundedCornerShape(24.dp) else RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            unfocusedBorderColor = if (tg) Brand.Line else MaterialTheme.colorScheme.outline,
-            focusedBorderColor = if (tg) Brand.Accent else MaterialTheme.colorScheme.primary,
-            unfocusedContainerColor = if (tg) Brand.Glass else MaterialTheme.colorScheme.surfaceContainerLow,
-            focusedContainerColor = if (tg) Brand.Glass else MaterialTheme.colorScheme.surface,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
         ),
         modifier = modifier.fillMaxWidth(),
     )
@@ -781,22 +526,14 @@ fun ChipButton(text: String, selected: Boolean = false, enabled: Boolean = true,
     )
     val scale by animateFloatAsState(if (selected) 1.04f else 1f, spring(dampingRatio = 0.65f, stiffness = 600f), label = "chipScale")
     val source = remember { MutableInteractionSource() }
-    val exp = Brand.experimental
-    val chipShape = if (exp) RoundedCornerShape(12.dp) else CircleShape
     Box(
         Modifier
             .pressable(source)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .heightIn(min = 40.dp)
-            .clip(chipShape)
+            .clip(CircleShape)
             .background(bg)
-            .then(
-                if (exp && selected) Modifier.border(
-                    0.85.dp,
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent)),
-                    chipShape,
-                ) else Modifier.border(0.6.dp, Brand.Line, chipShape),
-            )
+            .border(0.6.dp, Brand.Line, CircleShape)
             .clickable(interactionSource = source, indication = ripple(), enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
@@ -872,23 +609,4 @@ fun AppSlider(value: Float, onValueChange: (Float) -> Unit, onValueChangeFinishe
             inactiveTickColor = Brand.Ink.copy(alpha = 0.3f),
         ),
     )
-}
-
-@Composable
-internal fun TelegramSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
-    val track by animateColorAsState(
-        if (checked) {
-            if (Brand.iosStyle.switchAccent) Brand.Accent else if (Brand.dark) Color(0xFF08A723) else Color(0xFF00C900)
-        } else if (Brand.dark) Color(0xFF39393D) else Color(0xFFE9E9EA),
-        tween(180), label = "switchTrack",
-    )
-    val x by animateDpAsState(if (checked) 20.dp else 0.dp, Motion.spatial(), label = "switchThumb")
-    Box(
-        Modifier.size(51.dp, 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(Modifier.size(51.dp, 31.dp).background(track, CircleShape).padding(2.dp)) {
-            Box(Modifier.offset(x = x).size(27.dp).shadow(2.dp, CircleShape).background(Color.White, CircleShape))
-        }
-    }
 }

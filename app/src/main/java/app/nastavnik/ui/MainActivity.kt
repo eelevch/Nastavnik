@@ -932,6 +932,4 @@ internal fun appearanceOf(st: AppSettings) = Appearance(
     mascotColor = MascotColor.fromId(st.mascotColor),
     visionStyle = MentorVisionStyle.fromId(st.mentorVisionStyle),
     customMascotEnabled = st.customMascotEnabled,
-    designStyle = UiDesignStyle.byId(st.uiDesignStyle),
-    siriusStyle = st.siriusStyle,
 )

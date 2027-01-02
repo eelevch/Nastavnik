@@ -122,15 +122,11 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
     val scroll = rememberScrollState()
     LaunchedEffect(ctl.editTool, ctl.shapeKind.solid) { scroll.scrollTo(0) }
 
-    val exp = Brand.experimental
-    val barShape = if (exp) RoundedCornerShape(11.dp) else CircleShape
-    val toolBtnShape = if (exp) RoundedCornerShape(8.dp) else CircleShape
-
     Row(
         modifier = modifier
             .height(34.dp)
-            .glass(barShape, 4.dp, strong = true)
-            .then(if (exp) Modifier else Modifier.border(0.75.dp, Brand.Line.copy(alpha = 0.6f), barShape))
+            .glass(CircleShape, 4.dp, strong = true)
+            .border(0.75.dp, Brand.Line.copy(alpha = 0.6f), CircleShape)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -147,7 +143,7 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
                 Box(
                     Modifier
                         .size(26.dp)
-                        .clip(toolBtnShape)
+                        .clip(CircleShape)
                         .background(bg)
                         .clickable {
                             if (on) openSettings = true else ctl.pickTool(spec.tool)

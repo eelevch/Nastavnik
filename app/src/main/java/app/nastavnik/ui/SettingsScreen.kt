@@ -166,7 +166,7 @@ private fun SettingsRootHub(
 
     val aiProblem = repo.notReadyReason(s)
     if (aiProblem != null) {
-        Banner(if (Brand.telegramIos) aiProblem else "$aiProblem — наставник ждёт подключения.", "Подключить") {
+        Banner("$aiProblem — наставник ждёт подключения.", "Подключить") {
             onNavigate(SettingsSubPage.AI)
         }
     }
@@ -186,28 +186,27 @@ private fun SettingsRootHub(
         )
     }
 
-    SettingsGroup("Наставник и внешний вид") {
+    SectionCard("Наставник и внешний вид") {
         SettingsHubRow(
-            title = if (Brand.telegramIos) "Оформление" else "Оформление и сфера",
+            title = "Оформление и сфера",
             subtitle = "${Brand.current.name} · цвет сферы, зрение и панель вкладок",
             leading = { MascotIcon(sizeDp = 28.dp) },
             onClick = onAppearance,
         )
-        SettingsDivider()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SettingsHubRow(
-            icon = if (Brand.telegramIos) R.drawable.ic_mic else R.drawable.ic_sparkle,
-            title = if (Brand.telegramIos) "Наставник и голос" else "Поведение и голос наставника",
+            icon = R.drawable.ic_sparkle,
+            title = "Поведение и голос наставника",
             subtitle = "${s.strictness.label} · " +
                 (if (s.mentorRequirePermission) "Действия по разрешению" else "Авто-действия") +
                 if (repo.speakHints()) " · Озвучка вкл." else "",
             onClick = { onNavigate(SettingsSubPage.MENTOR) },
         )
-        SettingsDivider()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         val modelShort = s.model.substringAfterLast('/')
         SettingsHubRow(
             icon = R.drawable.ic_bulb,
-            detail = s.provider.shortTitle,
-            title = if (Brand.telegramIos) "Нейросеть и API" else "Нейросеть и ключ API",
+            title = "Нейросеть и ключ API",
             subtitle = "${s.provider.shortTitle} · $modelShort · " +
                 if (aiProblem == null) "подключено" else "требуется настройка",
             statusOk = aiProblem == null,
@@ -217,48 +216,44 @@ private fun SettingsRootHub(
 
     var libraryOpen by rememberSaveable { mutableStateOf(false) }
     if (libraryOpen) ReferencePicker { libraryOpen = false }
-    if (!BuildConfig.MASS) SettingsGroup("Учёба") {
+    if (!BuildConfig.MASS) SectionCard("Учёба") {
         SettingsHubRow(
             icon = R.drawable.ic_book,
             title = "Учебники и материалы",
             subtitle = "PDF, фотографии и тексты для чтения рядом с конспектом",
             onClick = { libraryOpen = true },
         )
-        SettingsDivider()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         val lessonMin = repo.lessonAlertMin()
         val lessonText = if (lessonMin > 0) "Напоминания за $lessonMin мин" else "Без напоминаний о парах"
         SettingsHubRow(
             icon = R.drawable.ic_calendar,
-            detail = if (lessonMin > 0) "$lessonMin мин" else "Выкл.",
-            title = if (Brand.telegramIos) "Расписание" else "Пары, расписание и тишина",
+            title = "Пары, расписание и тишина",
             subtitle = lessonText + (if (repo.quietLessons()) " · Тихо на парах" else ""),
             onClick = { onNavigate(SettingsSubPage.STUDY) },
         )
-        SettingsDivider()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SettingsHubRow(
             icon = R.drawable.ic_chart,
-            detail = if (repo.lksConfigured) "ЛКС" else "Войти",
-            title = if (Brand.telegramIos) "Успеваемость" else "Успеваемость (ЛКС Сириус)",
+            title = "Успеваемость (ЛКС Сириус)",
             subtitle = if (repo.lksConfigured) "ЛКС подключён · автообновление" else "Войдите в ЛКС для оценок и среднего балла",
             statusOk = repo.lksConfigured,
             onClick = { onNavigate(SettingsSubPage.GRADES) },
         )
     }
 
-    SettingsGroup("Данные и система") {
+    SectionCard("Данные и система") {
         SettingsHubRow(
             icon = R.drawable.ic_cloud,
-            detail = if (repo.syncConfigured) "Облако" else null,
-            title = if (BuildConfig.MASS) "Резервная копия" else if (Brand.telegramIos) "Синхронизация и копии" else "Синхронизация и резервная копия",
+            title = if (BuildConfig.MASS) "Резервная копия" else "Синхронизация и резервная копия",
             subtitle = if (BuildConfig.MASS) "ZIP-архив записей и настроек" else if (repo.syncConfigured) "Облако подключено · ZIP-экспорт" else "Только на устройстве · ZIP-архив",
             statusOk = if (repo.syncConfigured) true else null,
             onClick = { onNavigate(SettingsSubPage.DATA) },
         )
-        SettingsDivider()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         val deviceLabel = if (tablet) "Планшет" else "Телефон"
         SettingsHubRow(
             icon = R.drawable.ic_tune,
-            detail = BuildConfig.VERSION_NAME,
             title = "Система и обновления",
             subtitle = "Версия ${BuildConfig.VERSION_NAME} · $deviceLabel",
             onClick = { onNavigate(SettingsSubPage.ABOUT) },
@@ -267,73 +262,14 @@ private fun SettingsRootHub(
 }
 
 @Composable
-private fun SettingsGroup(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    if (!Brand.telegramIos) return SectionCard(title, content)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SectionLabel(title)
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Brand.iosStyle.radius.dp)).background(Brand.Glass), content = content)
-    }
-}
-
-@Composable
-private fun SettingsDivider() {
-    if (Brand.telegramIos) {
-        if (!Brand.iosStyle.dividers) return
-        HorizontalDivider(Modifier.padding(start = (30 + Brand.iosStyle.iconSize).dp), thickness = androidx.compose.ui.unit.Dp.Hairline, color = Brand.Line)
-    } else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-}
-
-@Composable
 private fun SettingsHubRow(
     title: String,
     subtitle: String,
     icon: Int? = null,
     statusOk: Boolean? = null,
-    detail: String? = null,
     leading: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    if (Brand.telegramIos) {
-        val style = Brand.iosStyle
-        Row(
-            Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = (48 + style.spacing.coerceAtLeast(0) * 6).dp)
-                .padding(horizontal = 16.dp, vertical = (8 + style.spacing * 2).dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(style.iconSize.dp), contentAlignment = Alignment.Center) {
-                if (leading != null) leading()
-                else if (icon != null) {
-                    Box(
-                        Modifier.size(style.iconSize.dp).clip(RoundedCornerShape((style.iconSize / 4).dp))
-                            .then(when (style.iconStyle) {
-                                1 -> Modifier.background(Brand.AccentSoft)
-                                2 -> Modifier.background(Brand.Ink.copy(alpha = 0.08f))
-                                else -> Modifier.background(Brush.verticalGradient(telegramIconGradient(icon)))
-                            }),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(painterResource(icon), null, Modifier.size((style.iconSize * 0.66f).dp), tint = when (style.iconStyle) {
-                            1 -> Brand.Accent
-                            2 -> Brand.Ink
-                            else -> Color.White
-                        })
-                    }
-                }
-            }
-            Column(Modifier.weight(1f).padding(start = 14.dp, end = 6.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
-                if (style.details) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft)
-            }
-            if (!style.details && detail != null) {
-                Text(
-                    detail, Modifier.padding(end = 4.dp), style = MaterialTheme.typography.bodyMedium,
-                    color = Brand.InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(16.dp), tint = Brand.Ink.copy(alpha = 0.28f))
-        }
-        return
-    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -346,26 +282,14 @@ private fun SettingsHubRow(
         if (leading != null) {
             Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) { leading() }
         } else if (icon != null) {
-            if (Brand.telegram) {
-                Box(
-                    Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(Brush.verticalGradient(telegramIconGradient(icon))),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(painterResource(icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
-                }
-            } else {
-                Box(
-                    Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Brand.Ink.copy(alpha = 0.06f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(painterResource(icon), contentDescription = null, tint = Brand.Ink, modifier = Modifier.size(19.dp))
-                }
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Brand.Ink.copy(alpha = 0.06f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(painterResource(icon), contentDescription = null, tint = Brand.Ink, modifier = Modifier.size(19.dp))
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
