@@ -41,15 +41,35 @@ class SearchScreenTest {
         try {
             val intent = Intent(context, MainActivity::class.java)
                 .putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_SEARCH)
-            ActivityScenario.launch<MainActivity>(intent).use {
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
                 val field = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000)
                 checkNotNull(field).text = term
+                // Скрываем экранную клавиатуру, чтобы она не перекрывала найденную карточку ниже заголовка группы.
+                scenario.onActivity { act ->
+                    val imm = act.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                    imm?.hideSoftInputFromWindow(act.window.decorView.windowToken, 0)
+                }
                 assertTrue("Пропала группа чистовиков", device.wait(Until.hasObject(By.text("ЧИСТОВИКИ · 1")), 8_000))
                 val title = By.text(note.title)
-                checkNotNull(device.wait(Until.findObject(title), 5_000)).click()
-                assertTrue("Не открылся весь текст", device.wait(Until.hasObject(By.textContains(conclusion)), 5_000))
+                fun clickTitle() {
+                    repeat(3) { attempt ->
+                        val obj = device.wait(Until.findObject(title), 6_000)
+                        if (obj != null) {
+                            try {
+                                obj.click()
+                                return
+                            } catch (_: androidx.test.uiautomator.StaleObjectException) {
+                                android.os.SystemClock.sleep(250)
+                            }
+                        } else if (attempt == 2) {
+                            error("Не найден заголовок чистовика «${note.title}»")
+                        }
+                    }
+                }
+                clickTitle()
+                assertTrue("Не открылся весь текст", device.wait(Until.hasObject(By.textContains(conclusion)), 6_000))
                 android.os.SystemClock.sleep(500)
-                checkNotNull(device.wait(Until.findObject(title), 5_000)).click()
+                clickTitle()
                 assertTrue("Текст не свернулся", device.wait(Until.gone(By.textContains(conclusion)), 8_000))
             }
         } finally {

@@ -152,4 +152,29 @@ class WidgetModelsTest {
         assertEquals("2 стр. · аудио", st.items[1].metaLabel)
         assertTrue(st.items[1].hasAudio)
     }
+
+    @Test
+    fun nextRefreshAtTargetsLiveTickLessonStartAndMidnightRollover() {
+        val today = listOf(
+            lesson(1, "2026-12-23", "09:00", "10:30", "Матанализ"),
+            lesson(2, "2026-12-23", "10:45", "12:15", "Физика"),
+        )
+        val tomorrow = listOf(
+            lesson(3, "2026-12-24", "09:00", "10:30", "Линал"),
+        )
+
+        val beforeFirst = WidgetModels.nextRefreshAt(today, tomorrow, LocalDateTime.of(2026, 12, 23, 8, 10))
+        assertEquals(LocalDateTime.of(2026, 12, 23, 9, 0, 5), beforeFirst)
+
+        val midLesson = WidgetModels.nextRefreshAt(today, tomorrow, LocalDateTime.of(2026, 12, 23, 9, 30))
+        assertEquals(LocalDateTime.of(2026, 12, 23, 9, 45), midLesson)
+
+        val nearEnd = WidgetModels.nextRefreshAt(today, tomorrow, LocalDateTime.of(2026, 12, 23, 10, 25))
+        assertEquals(LocalDateTime.of(2026, 12, 23, 10, 30, 5), nearEnd)
+
+        val evening = WidgetModels.nextRefreshAt(today, tomorrow, LocalDateTime.of(2026, 12, 23, 18, 0))
+        assertEquals(LocalDateTime.of(2026, 12, 24, 0, 1), evening)
+
+        assertNull(WidgetModels.nextRefreshAt(emptyList(), emptyList(), LocalDateTime.of(2026, 12, 23, 12, 0)))
+    }
 }
