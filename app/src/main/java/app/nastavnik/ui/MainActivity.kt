@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -59,6 +61,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
@@ -273,24 +277,46 @@ class MainActivity : ComponentActivity() {
                     ImportingScreen()
                     return@NastavnikTheme
                 }
-                // Экраны сменяются мягко: для тетради — чистый GPU fade без масштабирования AndroidView,
-                // для остальных — мягкое «сквозное проявление» без рывков.
+                // Экраны сменяются с физикой Telegram: для тетради — чистый GPU fade без масштабирования AndroidView,
+                // для остальных — мягкий параллакс-сдвиг с глубиной (вперёд справа, назад влево).
                 val navTarget = screen to (if (screen == SCREEN_NOTEBOOK || screen == SCREEN_VIEWER) notebookId else 0L)
                 AnimatedContent(
                     targetState = navTarget,
                     transitionSpec = {
-                        if (targetState.first == SCREEN_NOTEBOOK || initialState.first == SCREEN_NOTEBOOK) {
-                            fadeIn(tween(190, easing = Motion.Decelerate))
-                                .togetherWith(fadeOut(tween(130, easing = Motion.Accelerate)))
-                        } else {
-                            (fadeIn(tween(220, easing = Motion.Decelerate)) + scaleIn(tween(220, easing = Motion.Decelerate), initialScale = 0.985f))
-                                .togetherWith(fadeOut(tween(140, easing = Motion.Accelerate)))
+                        when {
+                            !android.animation.ValueAnimator.areAnimatorsEnabled() ->
+                                EnterTransition.None togetherWith ExitTransition.None
+                            targetState.first == SCREEN_NOTEBOOK || initialState.first == SCREEN_NOTEBOOK ->
+                                fadeIn(tween(190, easing = Motion.TelegramOut))
+                                    .togetherWith(fadeOut(tween(130, easing = Motion.Accelerate)))
+                            targetState.first == SCREEN_HOME ->
+                                (fadeIn(tween(240, easing = Motion.TelegramOut)) +
+                                    slideInHorizontally(tween(260, easing = Motion.TelegramOut)) { -(it * 0.10f).toInt() } +
+                                    scaleIn(tween(260, easing = Motion.TelegramOut), initialScale = 0.97f))
+                                    .togetherWith(
+                                        fadeOut(tween(170, easing = Motion.Accelerate)) +
+                                            slideOutHorizontally(tween(240, easing = Motion.TelegramOut)) { (it * 0.16f).toInt() },
+                                    )
+                            else ->
+                                (fadeIn(tween(240, easing = Motion.TelegramOut)) +
+                                    slideInHorizontally(tween(280, easing = Motion.TelegramOut)) { (it * 0.16f).toInt() })
+                                    .togetherWith(
+                                        fadeOut(tween(170, easing = Motion.Accelerate)) +
+                                            slideOutHorizontally(tween(260, easing = Motion.TelegramOut)) { -(it * 0.08f).toInt() } +
+                                            scaleOut(tween(240, easing = Motion.TelegramOut), targetScale = 0.97f),
+                                    )
                         }
                     },
                     label = "screen",
                 ) { (target, targetNotebookId) ->
                     when (target) {
-                        SCREEN_NOTEBOOKS -> NotebooksScreen(resumeTick, onBack = home, onOpen = openNotebook, readOnly = !tablet && !BuildConfig.MASS)
+                        SCREEN_NOTEBOOKS -> NotebooksScreen(
+                            resumeTick,
+                            onBack = home,
+                            onOpen = openNotebook,
+                            readOnly = !tablet && !BuildConfig.MASS,
+                            onSearch = { go(SCREEN_SEARCH) },
+                        )
                         SCREEN_VIEWER -> NotebookViewer(targetNotebookId, onBack = { go(SCREEN_NOTEBOOKS) })
                         SCREEN_SCHEDULE -> ScheduleScreen(onBack = home)
                         SCREEN_GRADES -> GradesScreen(onBack = home, onSettings = { go(SCREEN_SETTINGS) }, onLks = { go(SCREEN_LKS) })
@@ -314,7 +340,7 @@ class MainActivity : ComponentActivity() {
                                 onPendingAskConsumed = { pendingNotebookAsk = null },
                             )
                         } else {
-                            NotebooksScreen(resumeTick, onBack = home, onOpen = openNotebook)
+                            NotebooksScreen(resumeTick, onBack = home, onOpen = openNotebook, onSearch = { go(SCREEN_SEARCH) })
                         }
                         SCREEN_PRACTICE -> PracticeScreen(
                             mode = practiceMode,

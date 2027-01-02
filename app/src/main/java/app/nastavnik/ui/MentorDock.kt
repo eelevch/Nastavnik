@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import app.nastavnik.BuildConfig
 import app.nastavnik.R
 import app.nastavnik.ai.QuickAction
 import app.nastavnik.session.AnswerUi
@@ -158,10 +159,11 @@ fun BoxScope.MentorDock(
         }
     }
 
-    // Автоскрытие обычного ответа через 14 с после завершения стриминга и последнего касания.
-    LaunchedEffect(showReply, answer?.seq, answer?.streaming, pending, answer?.errorText, bubbleTouchedAt) {
+    // Автоскрытие обычного ответа через 14 с после завершения стриминга и последнего касания
+    // (если студент развернул длинный ответ — не прячем его, пока читает).
+    LaunchedEffect(showReply, answer?.seq, answer?.streaming, pending, answer?.errorText, bubbleTouchedAt, expandedText) {
         val current = answer ?: return@LaunchedEffect
-        if (showReply && !current.streaming && !pending && current.errorText == null) {
+        if (showReply && !expandedText && !current.streaming && !pending && current.errorText == null) {
             delay(14_000L)
             dismissedSeq = current.seq
             unreadSeq = current.seq
@@ -171,11 +173,11 @@ fun BoxScope.MentorDock(
     BackHandler(enabled = mode == DockMode.COMPOSE) { mode = DockMode.IDLE }
 
     val origin = TransformOrigin(if (alignEnd) 1f else 0f, if (openBelow) 0f else 1f)
-    val enterAnim = fadeIn(tween(180)) +
-        scaleIn(initialScale = 0.85f, transformOrigin = origin) +
-        slideInVertically(tween(180)) { if (openBelow) -it / 6 else it / 6 }
-    val exitAnim = fadeOut(tween(140)) +
-        scaleOut(targetScale = 0.92f, transformOrigin = origin)
+    val enterAnim = fadeIn(tween(160, easing = Motion.TelegramOut)) +
+        scaleIn(spring(dampingRatio = 0.68f, stiffness = 520f), initialScale = 0.80f, transformOrigin = origin) +
+        slideInVertically(spring(dampingRatio = 0.78f, stiffness = 480f)) { if (openBelow) -it / 7 else it / 7 }
+    val exitAnim = fadeOut(tween(130, easing = Motion.Accelerate)) +
+        scaleOut(tween(140, easing = Motion.Accelerate), targetScale = 0.88f, transformOrigin = origin)
 
     val stops = Brand.mascotColor.resolveStops(Brand.Accent.toArgb())
     val glowColor = Color(stops.midArgb)
@@ -365,17 +367,6 @@ fun BoxScope.MentorDock(
                         }
                     }
 
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Размер кнопки", color = Brand.Ink)
-                        LinkText("−", Modifier.padding(4.dp)) { ctl.resizeDock(ctl.dockScale - 25) }
-                        LinkText("${ctl.dockScale}%") { ctl.resizeDock(100) }
-                        LinkText("+", Modifier.padding(4.dp)) { ctl.resizeDock(ctl.dockScale + 25) }
-                    }
-
                     val primaryActions = remember {
                         val wanted = setOf(QuickAction.NEXT_STEP, QuickAction.FIND_ERROR, QuickAction.CHECK_ANSWER)
                         ASKS.filter { it.action in wanted }
@@ -416,13 +407,99 @@ fun BoxScope.MentorDock(
                             }
                         }
                     }
+
+                    // Нижняя служебная строка: память предмета (Сириус) и компактный размер сферы
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (!BuildConfig.MASS) {
+                            Row(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(if (ctl.subjectMemory) Brand.Accent.copy(alpha = 0.14f) else Brand.Ink.copy(alpha = 0.05f))
+                                    .border(
+                                        0.7.dp,
+                                        if (ctl.subjectMemory) Brand.Accent.copy(alpha = 0.4f) else Brand.Line.copy(alpha = 0.5f),
+                                        CircleShape,
+                                    )
+                                    .clickable { ctl.toggleSubjectMemory() }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    .semantics {
+                                        contentDescription = if (ctl.subjectMemory) "Память предмета включена" else "Память предмета выключена"
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_layers),
+                                    contentDescription = null,
+                                    tint = if (ctl.subjectMemory) Brand.Accent else Brand.InkSoft,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    "Предмет",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (ctl.subjectMemory) Brand.Accent else Brand.InkSoft,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Row(
+                            Modifier
+                                .height(26.dp)
+                                .clip(CircleShape)
+                                .background(Brand.Ink.copy(alpha = 0.05f))
+                                .border(0.6.dp, Brand.Line.copy(alpha = 0.65f), CircleShape),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(24.dp)
+                                    .clickable { ctl.resizeDock(ctl.dockScale - 25) }
+                                    .semantics { contentDescription = "Уменьшить кнопку наставника" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("−", style = MaterialTheme.typography.labelMedium, color = Brand.InkSoft)
+                            }
+                            Text(
+                                "${ctl.dockScale}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Brand.InkSoft,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clickable { ctl.resizeDock(100) }
+                                    .padding(horizontal = 4.dp)
+                                    .semantics { contentDescription = "Сбросить размер кнопки наставника" },
+                            )
+                            Box(
+                                Modifier
+                                    .size(24.dp)
+                                    .clickable { ctl.resizeDock(ctl.dockScale + 25) }
+                                    .semantics { contentDescription = "Увеличить кнопку наставника" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("+", style = MaterialTheme.typography.labelMedium, color = Brand.InkSoft)
+                            }
+                        }
+                    }
+
+                    Text(
+                        "Удерживай — голос · двойной тап — чат",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Brand.InkSoft.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 
             // 4. Речевой пузырь ответа / разрешения с хвостиком к орбу
             AnimatedVisibility(visible = showReply, enter = enterAnim, exit = exitAnim) {
                 val a = answer ?: return@AnimatedVisibility
-                val shape = remember(alignEnd) { bubbleShape(tailEnd = alignEnd) }
+                val shape = remember(alignEnd, openBelow) { bubbleShape(tailEnd = alignEnd, tailTop = openBelow) }
                 val dismissThresholdPx = with(density) { 60.dp.toPx() }
                 Box(
                     Modifier
@@ -448,7 +525,12 @@ fun BoxScope.MentorDock(
                         .glass(shape, 12.dp, strong = true)
                         .border(0.8.dp, Brand.Line, shape)
                         .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 400f))
-                        .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 22.dp),
+                        .padding(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = if (openBelow) 22.dp else 12.dp,
+                            bottom = if (openBelow) 12.dp else 22.dp,
+                        ),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         a.errorText?.let { err ->
@@ -732,7 +814,7 @@ private fun StaggeredDockChip(index: Int, content: @Composable () -> Unit) {
     }
 }
 
-private fun bubbleShape(tailEnd: Boolean): Shape = GenericShape { size, _ ->
+private fun bubbleShape(tailEnd: Boolean, tailTop: Boolean = false): Shape = GenericShape { size, _ ->
     val w = size.width
     val tailH = (size.height * 0.07f).coerceIn(14f, 24f)
     val bodyH = (size.height - tailH).coerceAtLeast(32f)
@@ -740,19 +822,36 @@ private fun bubbleShape(tailEnd: Boolean): Shape = GenericShape { size, _ ->
     val tipX = (if (tailEnd) w - 42f else 42f).coerceIn(r + 16f, (w - r - 16f).coerceAtLeast(r + 16f))
     val halfBase = 12f
 
-    moveTo(r, 0f)
-    lineTo(w - r, 0f)
-    arcTo(Rect(w - 2 * r, 0f, w, 2 * r), -90f, 90f, false)
-    lineTo(w, bodyH - r)
-    arcTo(Rect(w - 2 * r, bodyH - 2 * r, w, bodyH), 0f, 90f, false)
+    if (tailTop) {
+        val topY = tailH
+        moveTo(r, topY)
+        lineTo((tipX - halfBase).coerceAtLeast(r), topY)
+        lineTo(tipX, 0f)
+        lineTo((tipX + halfBase).coerceAtMost(w - r), topY)
+        lineTo(w - r, topY)
+        arcTo(Rect(w - 2 * r, topY, w, topY + 2 * r), -90f, 90f, false)
+        lineTo(w, size.height - r)
+        arcTo(Rect(w - 2 * r, size.height - 2 * r, w, size.height), 0f, 90f, false)
+        lineTo(r, size.height)
+        arcTo(Rect(0f, size.height - 2 * r, 2 * r, size.height), 90f, 90f, false)
+        lineTo(0f, topY + r)
+        arcTo(Rect(0f, topY, 2 * r, topY + 2 * r), 180f, 90f, false)
+        close()
+    } else {
+        moveTo(r, 0f)
+        lineTo(w - r, 0f)
+        arcTo(Rect(w - 2 * r, 0f, w, 2 * r), -90f, 90f, false)
+        lineTo(w, bodyH - r)
+        arcTo(Rect(w - 2 * r, bodyH - 2 * r, w, bodyH), 0f, 90f, false)
 
-    lineTo((tipX + halfBase).coerceAtMost(w - r), bodyH)
-    lineTo(tipX, size.height)
-    lineTo((tipX - halfBase).coerceAtLeast(r), bodyH)
+        lineTo((tipX + halfBase).coerceAtMost(w - r), bodyH)
+        lineTo(tipX, size.height)
+        lineTo((tipX - halfBase).coerceAtLeast(r), bodyH)
 
-    lineTo(r, bodyH)
-    arcTo(Rect(0f, bodyH - 2 * r, 2 * r, bodyH), 90f, 90f, false)
-    lineTo(0f, r)
-    arcTo(Rect(0f, 0f, 2 * r, 2 * r), 180f, 90f, false)
-    close()
+        lineTo(r, bodyH)
+        arcTo(Rect(0f, bodyH - 2 * r, 2 * r, bodyH), 90f, 90f, false)
+        lineTo(0f, r)
+        arcTo(Rect(0f, 0f, 2 * r, 2 * r), 180f, 90f, false)
+        close()
+    }
 }

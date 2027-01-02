@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -149,9 +150,42 @@ fun ScheduleScreen(onBack: (() -> Unit)?) {
     ScreenScaffold(title = "", onBack = null, scrollable = true) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (onBack != null) RoundIconButton(R.drawable.ic_arrow_back, "Назад", onBack)
-            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+            Column(Modifier.weight(1f).padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text("Расписание", style = MaterialTheme.typography.headlineMedium)
-                Text(group, style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { picking = true })
+                if (Brand.compact) {
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Brand.Accent.copy(alpha = 0.10f))
+                            .border(0.6.dp, Brand.Accent.copy(alpha = 0.25f), CircleShape)
+                            .clickable { picking = true }
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            group,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Brand.Accent,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            painterResource(R.drawable.ic_chevron),
+                            contentDescription = null,
+                            tint = Brand.Accent,
+                            modifier = Modifier.size(11.dp).graphicsLayer { rotationZ = 90f },
+                        )
+                    }
+                } else {
+                    Text(
+                        "$group ▾",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Brand.InkSoft,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { picking = true },
+                    )
+                }
             }
             val isToday = day == LocalDate.now()
             AnimatedVisibility(
@@ -184,18 +218,19 @@ fun ScheduleScreen(onBack: (() -> Unit)?) {
             StatusLine(error.orEmpty(), Tone.ERROR)
         }
 
+        val swipeThresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
         AnimatedContent(
             targetState = day,
             transitionSpec = {
                 val dir = if (targetState.isAfter(initialState)) 1 else -1
-                (fadeIn(tween(240, easing = Motion.Decelerate)) + slideInHorizontally(tween(280, easing = Motion.Emphasized)) { (it * 0.18f * dir).toInt() })
-                    .togetherWith(fadeOut(tween(160, easing = Motion.Accelerate)) + slideOutHorizontally(tween(280, easing = Motion.Emphasized)) { (-it * 0.18f * dir).toInt() })
+                (fadeIn(tween(240, easing = Motion.TelegramOut)) + slideInHorizontally(tween(260, easing = Motion.TelegramOut)) { (it * 0.16f * dir).toInt() })
+                    .togetherWith(fadeOut(tween(150, easing = Motion.Accelerate)) + slideOutHorizontally(tween(240, easing = Motion.TelegramOut)) { (-it * 0.14f * dir).toInt() })
             },
             label = "day",
-            modifier = Modifier.pointerInput(Unit) {
+            modifier = Modifier.pointerInput(swipeThresholdPx) {
                 var acc = 0f
                 detectHorizontalDragGestures(onDragEnd = {
-                    if (acc < -80) day = day.plusDays(1) else if (acc > 80) day = day.minusDays(1)
+                    if (acc < -swipeThresholdPx) day = day.plusDays(1) else if (acc > swipeThresholdPx) day = day.minusDays(1)
                     acc = 0f
                 }) { _, d -> acc += d }
             },
@@ -260,18 +295,35 @@ private fun WeekStrip(day: LocalDate, lessons: List<Lesson>, onPick: (LocalDate)
             (0..6).forEach { i ->
                 val d = monday.plusDays(i.toLong())
                 val sel = d == day
+                val isTodayTile = d == today
                 val bg by androidx.compose.animation.animateColorAsState(if (sel) Brand.Accent else Brand.Glass, Motion.enter(220), label = "dayBg")
                 val scale by animateFloatAsState(if (sel) 1.05f else 1f, spring(dampingRatio = 0.65f, stiffness = 600f), label = "dayScale")
                 val src = remember(d) { MutableInteractionSource() }
+                val tileShape = RoundedCornerShape(16.dp)
                 Column(
-                    Modifier.weight(1f).graphicsLayer { scaleX = scale; scaleY = scale }.pressable(src).clip(RoundedCornerShape(16.dp)).background(bg).clickable(src, indication = ripple()) { onPick(d) }.padding(vertical = 8.dp),
+                    Modifier
+                        .weight(1f)
+                        .graphicsLayer { scaleX = scale; scaleY = scale }
+                        .pressable(src)
+                        .clip(tileShape)
+                        .background(bg)
+                        .then(
+                            if (isTodayTile && !sel) Modifier.border(1.4.dp, Brand.Accent.copy(alpha = 0.7f), tileShape)
+                            else Modifier,
+                        )
+                        .clickable(src, indication = ripple()) { onPick(d) }
+                        .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    val fg = if (sel) Brand.OnAccent else MaterialTheme.colorScheme.onSurface
-                    Text(d.dayOfWeek.getDisplayName(TextStyle.SHORT, ru).replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.7f))
+                    val fg = when {
+                        sel -> Brand.OnAccent
+                        isTodayTile -> Brand.Accent
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+                    Text(d.dayOfWeek.getDisplayName(TextStyle.SHORT, ru).replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.75f))
                     Text(
                         d.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, color = fg,
-                        fontWeight = if (d == today) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        fontWeight = if (isTodayTile || sel) FontWeight.Bold else FontWeight.SemiBold,
                     )
                     Box(Modifier.padding(top = 3.dp).size(5.dp).clip(CircleShape).background(if (d.toString() in busy) (if (sel) Brand.OnAccent else Brand.Accent) else Color.Transparent))
                 }
@@ -320,19 +372,23 @@ fun LessonCard(l: Lesson, now: LocalDateTime, index: Int = 0, compact: Boolean =
     val live = start != null && end != null && !now.isBefore(start) && now.isBefore(end)
     var shown by remember(l.id) { mutableStateOf(false) }
     LaunchedEffect(l.id) { delay(30L * index); shown = true }
-    val appear by animateFloatAsState(if (shown) 1f else 0f, Motion.enter(380), label = "appear")
+    val appear by animateFloatAsState(if (shown) 1f else 0f, Motion.smooth(), label = "appear")
+    val appearTy = with(LocalDensity.current) { (1f - appear) * 10.dp.toPx() }
+    val appearScale = 0.97f + 0.03f * appear
     val color = lessonColor(l.type)
     val exp = Brand.experimental
     Column(
         Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                alpha = appear
-                translationY = (1 - appear) * 10.dp.toPx()
-                val s = 0.97f + 0.03f * appear
-                scaleX = s
-                scaleY = s
-            }
+            .then(
+                if (appear >= 0.999f) Modifier
+                else Modifier.graphicsLayer(
+                    alpha = appear,
+                    translationY = appearTy,
+                    scaleX = appearScale,
+                    scaleY = appearScale,
+                ),
+            )
             .glass(RoundedCornerShape(if (exp) 18.dp else 24.dp))
             .then(
                 if (exp) Modifier.background(

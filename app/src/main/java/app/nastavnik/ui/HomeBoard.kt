@@ -57,7 +57,7 @@ private val WIDGETS = listOf(
     Widget("plan", "План на день", R.drawable.ic_sparkle, listOf(Size.M, Size.L)),
     Widget("notebooks", "Конспекты", R.drawable.ic_notebook, listOf(Size.S, Size.M, Size.L)),
     Widget("exam", "Экзамен", R.drawable.ic_target, listOf(Size.S, Size.M, Size.L)),
-    Widget("progress", "Прогресс", R.drawable.ic_chart, listOf(Size.S, Size.M)),
+    Widget("progress", "Прогресс", R.drawable.ic_flame, listOf(Size.S, Size.M)),
     Widget("grades", "Успеваемость", R.drawable.ic_chart, listOf(Size.S, Size.M, Size.L)),
     Widget("sections", "Разделы", R.drawable.ic_chart, listOf(Size.M, Size.L), tabletOnly = true),
 )

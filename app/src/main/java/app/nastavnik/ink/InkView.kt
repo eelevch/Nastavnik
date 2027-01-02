@@ -425,6 +425,8 @@ class InkView(context: Context) : View(context) {
     private var selectionAppear = 1f
 
     val hasSelection: Boolean get() = selStrokes.isNotEmpty() || selTexts.isNotEmpty() || selSnippets.isNotEmpty()
+    val hasColorableSelection: Boolean get() = selStrokes.isNotEmpty() || selTexts.isNotEmpty()
+    val selectedLinkedSnippet: PageSnippet? get() = selSnippets.singleOrNull()?.takeIf { it.bookId.isNotBlank() }
 
     fun clearSelection() {
         if (!hasSelection && lassoPath.isEmpty()) return

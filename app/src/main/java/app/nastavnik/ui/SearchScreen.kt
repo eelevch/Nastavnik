@@ -4,16 +4,20 @@ import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,6 +32,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,6 +92,14 @@ private sealed interface Hit {
     data class Notebook(val id: Long, override val title: String, override val snippet: String, override val score: Int) : Hit
 }
 
+private enum class SearchScope(val label: String) {
+    ALL("Все"),
+    PAGES("Страницы"),
+    NOTES("Чистовики"),
+    TASKS("Задачи"),
+    NOTEBOOKS("Тетради"),
+}
+
 /** Поиск по конспектам, разговорам с наставником, страницам рукописей и тетрадям. */
 @Composable
 fun SearchScreen(onBack: () -> Unit, onOpenNotebook: (Long) -> Unit) {
@@ -92,6 +107,7 @@ fun SearchScreen(onBack: () -> Unit, onOpenNotebook: (Long) -> Unit) {
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<Hit>?>(null) }
+    var activeScope by remember(query) { mutableStateOf(SearchScope.ALL) }
     var problem by remember(query) { mutableStateOf<String?>(null) }
     var opened by remember(query) { mutableStateOf<Hit?>(null) }
     var indexStats by remember { mutableStateOf<NotebookIndexRepo.IndexStats?>(null) }
@@ -121,6 +137,25 @@ fun SearchScreen(onBack: () -> Unit, onOpenNotebook: (Long) -> Unit) {
             query, { query = it }, "Что найти",
             placeholder = "Например: теорема Коши или производная",
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable { query = "" }
+                            .semantics { contentDescription = "Очистить поиск" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_close),
+                            contentDescription = null,
+                            tint = Brand.InkSoft,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            } else null,
         )
         if (!BuildConfig.MASS) {
             val st = indexStats
@@ -212,21 +247,67 @@ fun SearchScreen(onBack: () -> Unit, onOpenNotebook: (Long) -> Unit) {
         problem?.let { StatusLine(it, Tone.ERROR) }
         val list = hits
         when {
-            list == null -> Text(
-                if (BuildConfig.MASS) "Ищу по чистовикам, ответам наставника и тетрадям."
-                else "Ищу по чистовикам, ответам наставника, страницам конспектов (текст, закладки, вырезки, ИИ-индекс рукописи) и тетрадям.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            list.isEmpty() -> Text("Ничего не нашлось. Попробуй другое слово или часть слова.", style = MaterialTheme.typography.bodyMedium)
-            else -> {
-                val groups = listOf(
-                    "Чистовики" to list.filterIsInstance<Hit.Note>(),
-                    "Задачи с наставником" to list.filterIsInstance<Hit.Task>(),
-                    "Страницы конспектов" to list.filterIsInstance<Hit.NotebookPage>(),
-                    "Тетради" to list.filterIsInstance<Hit.Notebook>(),
+            list == null -> Column(
+                Modifier
+                    .fillMaxWidth()
+                    .glass(RoundedCornerShape(22.dp), 6.dp)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("Сквозной поиск", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (BuildConfig.MASS) "Ищу по чистовикам, ответам наставника и тетрадям."
+                    else "Ищу по чистовикам, ответам наставника, страницам конспектов (текст, закладки, вырезки, ИИ-индекс рукописи) и тетрадям.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                groups.filter { it.second.isNotEmpty() }.forEach { (label, items) ->
+            }
+            list.isEmpty() -> Column(
+                Modifier
+                    .fillMaxWidth()
+                    .glass(RoundedCornerShape(22.dp), 6.dp)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("Ничего не нашлось", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Попробуй другое слово, часть формулы или проиндексируй рукопись в карточке выше.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            else -> {
+                val notes = list.filterIsInstance<Hit.Note>()
+                val tasks = list.filterIsInstance<Hit.Task>()
+                val nbPages = list.filterIsInstance<Hit.NotebookPage>()
+                val notebooks = list.filterIsInstance<Hit.Notebook>()
+                val groups = listOf(
+                    Triple(SearchScope.NOTES, "Чистовики", notes),
+                    Triple(SearchScope.TASKS, "Задачи с наставником", tasks),
+                    Triple(SearchScope.PAGES, "Страницы конспектов", nbPages),
+                    Triple(SearchScope.NOTEBOOKS, "Тетради", notebooks),
+                ).filter { it.third.isNotEmpty() }
+
+                if (!BuildConfig.MASS && groups.size > 1) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ChipButton("Все · ${list.size}", selected = activeScope == SearchScope.ALL) {
+                            activeScope = SearchScope.ALL
+                        }
+                        groups.forEach { (sc, _, items) ->
+                            ChipButton("${sc.label} · ${items.size}", selected = activeScope == sc) {
+                                activeScope = sc
+                            }
+                        }
+                    }
+                }
+
+                groups.filter { activeScope == SearchScope.ALL || it.first == activeScope }.forEach { (_, label, items) ->
                     SectionLabel("$label · ${items.size}")
                     items.forEach { h ->
                         val expanded = opened == h

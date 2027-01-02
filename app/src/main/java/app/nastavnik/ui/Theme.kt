@@ -164,14 +164,19 @@ enum class Backdrop(val label: String) { BLOBS("Пятна"), LIVE("Живые")
 /** Как выбрана тема в настройках. */
 enum class ThemeMode(val label: String) { SYSTEM("Как в системе"), LIGHT("Светлая"), DARK("Тёмная") }
 
-/** Стиль интерфейса: привычный стандартный или новый экспериментальный. */
+/** Стиль интерфейса: стандартный, в стиле новейшего Telegram (Liquid Glass) или студийный экспериментальный. */
 enum class UiDesignStyle(val id: String, val label: String) {
-    STANDARD("standard", "Стандартный"),
-    EXPERIMENTAL("experimental", "Экспериментальный"),
+    STANDARD("standard", "Стандарт"),
+    TELEGRAM("telegram", "Новый"),
+    EXPERIMENTAL("experimental", "Студия"),
     ;
 
     companion object {
-        fun byId(id: String?): UiDesignStyle = entries.firstOrNull { it.id == id } ?: STANDARD
+        fun byId(id: String?): UiDesignStyle = when (id) {
+            "telegram", "compact" -> TELEGRAM
+            "experimental" -> EXPERIMENTAL
+            else -> STANDARD
+        }
     }
 }
 
@@ -196,8 +201,25 @@ data class Appearance(
             ThemeMode.DARK -> true
         }
         val raw = if (useDark) Palettes.byId(dark, Palettes.GRAPHITE) else Palettes.byId(light, Palettes.PAPER)
-        val base = if (designStyle == UiDesignStyle.EXPERIMENTAL) {
-            if (useDark) raw.copy(
+        val base = when (designStyle) {
+            UiDesignStyle.TELEGRAM -> if (useDark) raw.copy(
+                paper = lerp(Color(0xFF17212B), raw.paper, 0.14f),
+                glass = lerp(Color(0xFF232E3C), raw.glass, 0.12f),
+                line = Color(0x228AB4E8),
+                ink = Color(0xFFF5F7FA),
+                inkSoft = Color(0xFF7F91A4),
+                accent = if (accent == 0) Color(0xFF5EB5F7) else raw.accent,
+                onAccent = if (accent == 0) Color(0xFF0E1621) else raw.onAccent,
+            ) else raw.copy(
+                paper = lerp(Color(0xFFEFF2F7), raw.paper, 0.22f),
+                glass = Color(0xFFFFFFFF),
+                line = Color(0x18102030),
+                ink = Color(0xFF111B27),
+                inkSoft = Color(0xFF6E7B8B),
+                accent = if (accent == 0) Color(0xFF3390EC) else raw.accent,
+                onAccent = Color.White,
+            )
+            UiDesignStyle.EXPERIMENTAL -> if (useDark) raw.copy(
                 paper = lerp(Color(0xFF06080D), raw.paper, 0.18f),
                 glass = lerp(Color(0xFF101521), raw.accent, 0.045f),
                 line = Color(0x2EE6EEFF),
@@ -210,8 +232,7 @@ data class Appearance(
                 ink = Color(0xFF0D1321),
                 inkSoft = Color(0xFF56637A),
             )
-        } else {
-            raw
+            UiDesignStyle.STANDARD -> raw
         }
         if (accent == 0) return base
         val a = Color(accent)
@@ -232,7 +253,9 @@ object Brand {
     var visionStyle by mutableStateOf(MentorVisionStyle.AURORA_SCAN)
     var customMascotEnabled by mutableStateOf(false)
     var designStyle by mutableStateOf(UiDesignStyle.STANDARD)
+    val telegram: Boolean get() = designStyle == UiDesignStyle.TELEGRAM
     val experimental: Boolean get() = designStyle == UiDesignStyle.EXPERIMENTAL
+    val compact: Boolean get() = designStyle == UiDesignStyle.TELEGRAM || designStyle == UiDesignStyle.EXPERIMENTAL
 
     /** Своя картинка фона (для [Backdrop.IMAGE]). */
     var backdropImage by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
