@@ -106,13 +106,15 @@ fun AppearanceScreen(onBack: () -> Unit, initialMascotDemoMode: String? = null) 
                     UiDesignStyle.STANDARD ->
                         "Стандартный — привычный спокойный интерфейс и классический каталог тетрадей с выбором бумаги."
                     UiDesignStyle.TELEGRAM ->
-                        "Новый (в стиле Telegram) — жидкое стекло, парящая нижняя капсула, фирменный голубой акцент, цветные значки разделов и компактный каталог тетрадей."
+                        if (Brand.telegramIos) "В стиле Telegram для iOS. Расположение вкладок можно настроить ниже."
+                        else "Новый (в стиле Telegram) — жидкое стекло, парящая нижняя капсула, фирменный голубой акцент, цветные значки разделов и компактный каталог тетрадей."
                     UiDesignStyle.EXPERIMENTAL ->
                         "Экспериментальный «Spatial Atelier» — направленные световые кромки, чертёжная сетка, плавающий док и компактная эргономика."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (Brand.telegramIos) SiriusStyleEditor(s.siriusStyle, repo::setSiriusStyle)
         }
 
         MascotStyleCard(
@@ -135,29 +137,39 @@ fun AppearanceScreen(onBack: () -> Unit, initialMascotDemoMode: String? = null) 
             )
         }
 
+        if (Brand.telegramIos && !s.siriusStyle.palette) {
+            Text("Выбор темы заменит стандартные цвета стиля «Новый».", style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft)
+        }
         SectionLabel("Светлые темы")
         ThemeRow(Palettes.light, selected = s.lightTheme) { p ->
+            if (Brand.telegramIos) repo.setSiriusStyle(s.siriusStyle.copy(palette = true))
             repo.setLightTheme(p.id)
             if (mode == ThemeMode.DARK) repo.setThemeMode(ThemeMode.LIGHT.name)
             refresh()
         }
         SectionLabel("Тёмные темы")
         ThemeRow(Palettes.dark, selected = s.darkTheme) { p ->
+            if (Brand.telegramIos) repo.setSiriusStyle(s.siriusStyle.copy(palette = true))
             repo.setDarkTheme(p.id)
             if (mode == ThemeMode.LIGHT) repo.setThemeMode(ThemeMode.DARK.name)
             refresh()
         }
 
         SectionCard("Акцент") {
+            val accent = if (Brand.telegramIos && s.siriusStyle.accent != 0) s.siriusStyle.accent else s.accent
+            fun pickAccent(c: Int) {
+                if (Brand.telegramIos && s.siriusStyle.accent != 0) repo.setSiriusStyle(s.siriusStyle.copy(accent = 0))
+                repo.setAccent(c)
+            }
             FieldLabel("Цвет кнопок и выбранного", "Свой цвет поверх любой темы — или как задумано в теме.")
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ChipButton("Как в теме", selected = s.accent == 0) { repo.setAccent(0); refresh() }
+                ChipButton("Как в теме", selected = accent == 0) { pickAccent(0) }
                 Palettes.accents.forEach { c ->
-                    AccentDot(Color(c), s.accent == c) { repo.setAccent(c); refresh() }
+                    AccentDot(Color(c), accent == c) { pickAccent(c) }
                 }
             }
         }

@@ -28,6 +28,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.nastavnik.BuildConfig
+import app.nastavnik.data.SiriusStyle
 import app.nastavnik.R
 import app.nastavnik.theme.MascotColor
 import app.nastavnik.theme.MentorVisionStyle
@@ -193,6 +195,7 @@ data class Appearance(
     val visionStyle: MentorVisionStyle = MentorVisionStyle.AURORA_SCAN,
     val customMascotEnabled: Boolean = false,
     val designStyle: UiDesignStyle = UiDesignStyle.STANDARD,
+    val siriusStyle: SiriusStyle = SiriusStyle(),
 ) {
     fun resolve(systemDark: Boolean): Palette {
         val useDark = when (mode) {
@@ -202,7 +205,18 @@ data class Appearance(
         }
         val raw = if (useDark) Palettes.byId(dark, Palettes.GRAPHITE) else Palettes.byId(light, Palettes.PAPER)
         val base = when (designStyle) {
-            UiDesignStyle.TELEGRAM -> if (useDark) raw.copy(
+            UiDesignStyle.TELEGRAM -> if (!BuildConfig.MASS) {
+                // Telegram-iOS DefaultDay / DefaultDark list and tab bar colors.
+                if (siriusStyle.palette) raw else if (useDark) raw.copy(
+                    paper = Color.Black, glass = Color(0xFF1C1C1D),
+                    line = Color(0x8C545458), ink = Color.White, inkSoft = Color(0xFF98989E),
+                    accent = Color.White, onAccent = Color.Black,
+                ) else raw.copy(
+                    paper = Color(0xFFEFEFF4), glass = Color.White,
+                    line = Color(0xFFC8C7CC), ink = Color.Black, inkSoft = Color(0xFF8E8E93),
+                    accent = Color(0xFF0088FF), onAccent = Color.White,
+                )
+            } else if (useDark) raw.copy(
                 paper = lerp(Color(0xFF17212B), raw.paper, 0.14f),
                 glass = lerp(Color(0xFF232E3C), raw.glass, 0.12f),
                 line = Color(0x228AB4E8),
@@ -234,11 +248,16 @@ data class Appearance(
             )
             UiDesignStyle.STANDARD -> raw
         }
-        if (accent == 0) return base
-        val a = Color(accent)
+        val ios = !BuildConfig.MASS && designStyle == UiDesignStyle.TELEGRAM
+        val result = if (ios && siriusStyle.contrast) base.copy(
+            inkSoft = lerp(base.inkSoft, base.ink, 0.42f), line = lerp(base.line, base.ink, 0.25f),
+        ) else base
+        val tint = if (ios && siriusStyle.accent != 0) siriusStyle.accent else accent
+        if (tint == 0) return result
+        val a = Color(tint)
         // Текст на акценте: белый на тёмном акценте, тёмный на светлом.
         val lum = 0.299f * a.red + 0.587f * a.green + 0.114f * a.blue
-        return base.copy(accent = a, onAccent = if (lum > 0.62f) Color(0xFF16161A) else Color.White)
+        return result.copy(accent = a, onAccent = if (lum > 0.62f) Color(0xFF16161A) else Color.White)
     }
 }
 
@@ -253,6 +272,8 @@ object Brand {
     var visionStyle by mutableStateOf(MentorVisionStyle.AURORA_SCAN)
     var customMascotEnabled by mutableStateOf(false)
     var designStyle by mutableStateOf(UiDesignStyle.STANDARD)
+    var iosStyle by mutableStateOf(SiriusStyle())
+    val telegramIos: Boolean get() = !BuildConfig.MASS && telegram
     val telegram: Boolean get() = designStyle == UiDesignStyle.TELEGRAM
     val experimental: Boolean get() = designStyle == UiDesignStyle.EXPERIMENTAL
     val compact: Boolean get() = designStyle == UiDesignStyle.TELEGRAM || designStyle == UiDesignStyle.EXPERIMENTAL
@@ -303,16 +324,36 @@ val Onest = FontFamily(
     Font(R.font.onest_bold, FontWeight.Bold),
 )
 
-private fun typography(k: Float, experimental: Boolean = false): Typography {
+private fun typography(k: Float, experimental: Boolean = false, ios: Boolean = false, style: SiriusStyle = SiriusStyle()): Typography {
     fun t(size: Int, line: Int, weight: FontWeight, tracking: Double = 0.0, tnum: Boolean = false) =
         TextStyle(
-            fontFamily = Onest,
+            fontFamily = if (!ios) Onest else when (style.font) {
+                1 -> Onest
+                2 -> FontFamily.Serif
+                3 -> FontFamily.Monospace
+                else -> FontFamily.SansSerif
+            },
             fontSize = (size * k).sp,
             lineHeight = (line * k).sp,
-            fontWeight = weight,
+            fontWeight = if (ios && style.bold) FontWeight((weight.weight + 150).coerceAtMost(900)) else weight,
             letterSpacing = tracking.sp,
             fontFeatureSettings = if (tnum || experimental) "tnum" else null,
         )
+    if (ios) return Typography(
+        displaySmall = t(34, 41, FontWeight.Bold),
+        headlineLarge = t(34, 41, FontWeight.Bold),
+        headlineMedium = t(30, 36, FontWeight.Bold),
+        headlineSmall = t(22, 28, FontWeight.Bold),
+        titleLarge = t(20, 25, FontWeight.SemiBold),
+        titleMedium = t(17, 22, FontWeight.Medium, -0.35),
+        titleSmall = t(15, 20, FontWeight.Medium, -0.2),
+        bodyLarge = t(17, 22, FontWeight.Normal, -0.35),
+        bodyMedium = t(15, 20, FontWeight.Normal, -0.2),
+        bodySmall = t(13, 17, FontWeight.Normal),
+        labelLarge = t(15, 20, FontWeight.Medium),
+        labelMedium = t(13, 17, FontWeight.Medium),
+        labelSmall = t(11, 13, FontWeight.Medium),
+    )
     return Typography(
         displaySmall = t(if (experimental) 36 else 34, if (experimental) 42 else 40, FontWeight.Bold, if (experimental) -1.1 else -0.6, true),
         headlineLarge = t(if (experimental) 31 else 30, if (experimental) 37 else 36, FontWeight.Bold, if (experimental) -0.85 else -0.5, true),
@@ -395,6 +436,7 @@ fun NastavnikTheme(appearance: Appearance = Appearance(), content: @Composable (
     Brand.visionStyle = appearance.visionStyle
     Brand.customMascotEnabled = appearance.customMascotEnabled
     Brand.designStyle = appearance.designStyle
+    Brand.iosStyle = if (Brand.telegramIos) appearance.siriusStyle else SiriusStyle()
     // Своя картинка фона — загружаем, когда выбрана (и заново, если её сменили).
     val context = androidx.compose.ui.platform.LocalContext.current
     val image by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, appearance.backdrop, CustomImages.version) {
@@ -416,12 +458,12 @@ fun NastavnikTheme(appearance: Appearance = Appearance(), content: @Composable (
         }
     }
 
-    val typography = remember(appearance.textScale, appearance.designStyle) {
-        typography(appearance.textScale, appearance.designStyle == UiDesignStyle.EXPERIMENTAL)
+    val typography = remember(appearance.textScale, appearance.designStyle, Brand.iosStyle.font, Brand.iosStyle.bold) {
+        typography(appearance.textScale, appearance.designStyle == UiDesignStyle.EXPERIMENTAL, Brand.telegramIos, Brand.iosStyle)
     }
     val exp = appearance.designStyle == UiDesignStyle.EXPERIMENTAL
     MaterialTheme(
-        colorScheme = scheme(palette),
+        colorScheme = if (Brand.telegramIos) scheme(palette).copy(surface = glass, outlineVariant = line) else scheme(palette),
         typography = typography,
         shapes = Shapes(
             extraSmall = RoundedCornerShape(if (exp) 8.dp else 10.dp),

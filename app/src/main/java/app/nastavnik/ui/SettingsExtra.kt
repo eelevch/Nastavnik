@@ -181,7 +181,7 @@ fun BackupSection() {
             "Тетради, прогресс и настройки. Сохрани на Диск — и на новом устройстве всё вернётся.",
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            InkButton("Сохранить копию", icon = R.drawable.ic_share) {
+            InkButton(if (Brand.telegramIos) "Сохранить" else "Сохранить копию", icon = R.drawable.ic_share) {
                 val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                 runCatching { save.launch("Наставник-копия-$date.zip") }
                     .onFailure { status = "На устройстве не найден файловый менеджер." to Tone.ERROR }

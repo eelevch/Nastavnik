@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -85,6 +86,14 @@ fun Modifier.softCard(shape: Shape = RoundedCornerShape(24.dp), elevation: Dp = 
 fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), elevation: Dp = 10.dp, strong: Boolean = false): Modifier {
     val exp = Brand.experimental
     val tg = Brand.telegram
+    if (Brand.telegramIos && !strong) {
+        val block = when (shape) {
+            RoundedCornerShape(24.dp) -> RoundedCornerShape(Brand.iosStyle.radius.dp)
+            RoundedCornerShape(28.dp) -> if (Brand.iosStyle.radius == 16) shape else RoundedCornerShape(Brand.iosStyle.radius.dp)
+            else -> shape
+        }
+        return clip(block).background(Brand.Glass)
+    }
     val actualShape = if (exp && (shape == RoundedCornerShape(24.dp) || shape == RoundedCornerShape(28.dp) || shape == RoundedCornerShape(26.dp))) {
         RoundedCornerShape(18.dp)
     } else {
@@ -158,7 +167,7 @@ fun Modifier.paperBackdrop(): Modifier = drawBehind {
     val w = size.width
     val h = size.height
     val m = maxOf(w, h)
-    if (Brand.telegram && Brand.backdrop == Backdrop.PLAIN) {
+    if (Brand.telegram && !Brand.telegramIos && Brand.backdrop == Backdrop.PLAIN) {
         // Нежное атмосферное свечение в стиле новейшего Telegram (без точек и сетки)
         val rTop = (m * 0.58f).coerceAtLeast(1f)
         val cTop = Offset(w * 0.88f, h * 0.04f)
@@ -295,7 +304,7 @@ val LocalBottomBarInset = androidx.compose.runtime.staticCompositionLocalOf { 0.
  */
 @Composable
 fun Modifier.enter(): Modifier {
-    if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return this
+    if (!Brand.iosStyle.animateCards || !android.animation.ValueAnimator.areAnimatorsEnabled()) return this
     val order = LocalEnterOrder.current
     val index = remember { order?.getAndIncrement() ?: 0 }
     val progress = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -344,7 +353,7 @@ fun ScreenScaffold(
             .padding(inner)
         Column(
             modifier = (if (scrollable) base.verticalScroll(rememberScrollState()) else base)
-                .padding(PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp + LocalBottomBarInset.current)),
+                .padding(PaddingValues(start = if (Brand.telegramIos) 16.dp else 20.dp, end = if (Brand.telegramIos) 16.dp else 20.dp, top = 12.dp, bottom = 32.dp + LocalBottomBarInset.current)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
@@ -354,7 +363,7 @@ fun ScreenScaffold(
                 if (onBack != null || title.isNotBlank()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         if (onBack != null) RoundIconButton(R.drawable.ic_arrow_back, "Назад", onBack)
-                        Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 2)
+                        Text(title, style = if (Brand.telegramIos && onBack == null) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium, maxLines = 2)
                     }
                 }
                 content()
@@ -384,14 +393,15 @@ fun RoundIconButton(icon: Int, description: String, onClick: () -> Unit) {
 /** Раздел: маленькая подпись над белой карточкой. */
 @Composable
 fun SectionCard(title: String?, content: @Composable ColumnScope.() -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val ios = Brand.telegramIos
+    Column(verticalArrangement = Arrangement.spacedBy(if (ios) 6.dp else 10.dp)) {
         if (title != null) SectionLabel(title)
         Column(
             Modifier
                 .fillMaxWidth()
                 .enter()
                 .glass()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .padding(horizontal = if (ios) 16.dp else 20.dp, vertical = if (ios) (14 + Brand.iosStyle.spacing * 3).dp else 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             content()
@@ -402,6 +412,11 @@ fun SectionCard(title: String?, content: @Composable ColumnScope.() -> Unit) {
 @Composable
 fun SectionLabel(text: String) {
     when {
+        Brand.telegramIos -> Text(
+            text.uppercase(), style = MaterialTheme.typography.bodySmall,
+            color = if (Brand.dark) Color(0xFF8D8E93) else Color(0xFF6D6D72),
+            modifier = Modifier.padding(start = 16.dp, top = 6.dp),
+        )
         Brand.telegram -> Text(
             text,
             style = MaterialTheme.typography.titleSmall,
@@ -473,14 +488,15 @@ fun InkButton(
             .pressable(source)
             .heightIn(min = if (exp) 48.dp else 50.dp)
             .shadow(
-                if (enabled) (if (exp) 6.dp else 8.dp) else 0.dp,
+                if (enabled && !Brand.telegramIos) (if (exp) 6.dp else 8.dp) else 0.dp,
                 shape,
                 ambientColor = bg.copy(alpha = 0.28f),
                 spotColor = bg.copy(alpha = 0.40f),
             )
             .clip(shape)
             .then(
-                if (exp) Modifier
+                if (Brand.telegramIos) Modifier.background(bg)
+                else if (exp) Modifier
                     .background(Brush.verticalGradient(listOf(lerp(bg, Color.White, 0.16f), bg)))
                     .border(0.85.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.34f), Color.Transparent)), shape)
                 else Modifier.background(Brush.verticalGradient(listOf(lerp(bg, Color.White, 0.12f), bg)))
@@ -632,13 +648,14 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> 
                 .clip(thumbShape)
                 .background(
                     when {
+                        Brand.telegramIos && Brand.dark -> Color(0xFF636366)
                         tg && Brand.dark -> Brand.Accent.copy(alpha = 0.28f)
                         exp && Brand.dark -> Brand.Accent.copy(alpha = 0.24f)
                         else -> Brand.Glass
                     },
                 )
                 .then(
-                    if (exp || tg) Modifier.border(
+                    if (exp || (tg && !Brand.telegramIos)) Modifier.border(
                         0.6.dp,
                         if (Brand.dark) Brand.Accent.copy(alpha = 0.40f) else Color.White.copy(alpha = 0.8f),
                         thumbShape,
@@ -650,6 +667,7 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> 
                 val on = value == selected
                 val fg by animateColorAsState(
                     when {
+                        Brand.telegramIos -> Brand.Ink
                         on && tg -> Brand.Accent
                         on -> if (exp) Brand.Ink else MaterialTheme.colorScheme.onSurface
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -854,4 +872,23 @@ fun AppSlider(value: Float, onValueChange: (Float) -> Unit, onValueChangeFinishe
             inactiveTickColor = Brand.Ink.copy(alpha = 0.3f),
         ),
     )
+}
+
+@Composable
+internal fun TelegramSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+    val track by animateColorAsState(
+        if (checked) {
+            if (Brand.iosStyle.switchAccent) Brand.Accent else if (Brand.dark) Color(0xFF08A723) else Color(0xFF00C900)
+        } else if (Brand.dark) Color(0xFF39393D) else Color(0xFFE9E9EA),
+        tween(180), label = "switchTrack",
+    )
+    val x by animateDpAsState(if (checked) 20.dp else 0.dp, Motion.spatial(), label = "switchThumb")
+    Box(
+        Modifier.size(51.dp, 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(51.dp, 31.dp).background(track, CircleShape).padding(2.dp)) {
+            Box(Modifier.offset(x = x).size(27.dp).shadow(2.dp, CircleShape).background(Color.White, CircleShape))
+        }
+    }
 }

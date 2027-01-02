@@ -1535,6 +1535,7 @@ internal fun ExamDialog(onStart: (Int) -> Unit, onDismiss: () -> Unit) {
 /** Переключатель в общем стиле: графитовый, когда включён. */
 @Composable
 fun AppSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+    if (Brand.telegramIos) return TelegramSwitch(checked, onChange)
     androidx.compose.material3.Switch(
         checked = checked,
         onCheckedChange = onChange,

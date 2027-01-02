@@ -64,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -89,6 +90,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nastavnik.R
 import app.nastavnik.app
@@ -257,7 +259,7 @@ fun TabRowBar(
 ) {
     val density = LocalDensity.current
     var barHeightPx by remember { mutableIntStateOf(0) }
-    val hasBlur = contentLayer != null && rootHeightPx > 0 && barHeightPx > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val hasBlur = Brand.iosStyle.blur > 0 && contentLayer != null && rootHeightPx > 0 && barHeightPx > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val fade = Brush.verticalGradient(
         0.00f to Color.Transparent,
         0.14f to Brand.Paper.copy(alpha = if (hasBlur) 0.28f else 0.38f),
@@ -281,8 +283,9 @@ fun TabRowBar(
                         drawRect(
                             Brush.verticalGradient(
                                 0.00f to Color.Transparent,
-                                0.16f to Color.Black.copy(alpha = 0.65f),
-                                0.32f to Color.Black,
+                                0.16f to if (Brand.telegramIos) Color.Transparent else Color.Black.copy(alpha = 0.65f),
+                                0.32f to if (Brand.telegramIos) Color.Transparent else Color.Black,
+                                0.40f to Color.Black,
                                 1.00f to Color.Black,
                             ),
                             blendMode = BlendMode.DstIn,
@@ -294,7 +297,7 @@ fun TabRowBar(
                         .matchParentSize()
                         .clipToBounds()
                         .graphicsLayer {
-                            val r = with(density) { 42.dp.toPx() }
+                            val r = with(density) { Brand.iosStyle.blur.dp.toPx() }
                             renderEffect = BlurEffect(r, r, TileMode.Mirror)
                         }
                         .drawWithContent {
@@ -307,7 +310,8 @@ fun TabRowBar(
                 )
             }
         }
-        Box(Modifier.matchParentSize().background(fade))
+        val ios = Brand.telegramIos
+        if (!ios) Box(Modifier.matchParentSize().background(fade))
         val exp = Brand.experimental
         val tg = Brand.telegram
         val haptic = LocalHapticFeedback.current
@@ -333,7 +337,12 @@ fun TabRowBar(
                                 .widthIn(max = 420.dp)
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp, vertical = 10.dp)
-                                .glass(CircleShape, 16.dp, strong = true)
+                                .then(
+                                    if (ios) Modifier.shadow(10.dp, CircleShape)
+                                        .background(Brand.Glass.copy(alpha = if (hasBlur) Brand.iosStyle.opacity / 100f else maxOf(0.96f, Brand.iosStyle.opacity / 100f)))
+                                        .border(0.7.dp, Color.White.copy(alpha = if (Brand.dark) 0.24f else 0.95f), CircleShape)
+                                    else Modifier.glass(CircleShape, 16.dp, strong = true),
+                                )
                                 .padding(horizontal = 6.dp, vertical = 4.dp)
                             exp -> Modifier
                                 .widthIn(max = 460.dp)
@@ -371,35 +380,39 @@ fun TabRowBar(
                             .fillMaxHeight()
                             .padding(horizontal = if (tg) 2.dp else 4.dp, vertical = if (tg) 2.dp else 5.dp),
                     ) {
-                        val pillShape = if (tg) CircleShape else RoundedCornerShape(14.dp)
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .clip(pillShape)
-                                .background(
-                                    if (tg) {
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Brand.Accent.copy(alpha = if (Brand.dark) 0.28f else 0.16f),
-                                                Brand.Accent.copy(alpha = if (Brand.dark) 0.16f else 0.09f),
-                                            ),
-                                        )
-                                    } else {
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Brand.Accent.copy(alpha = if (Brand.dark) 0.24f else 0.14f),
-                                                Brand.Accent.copy(alpha = if (Brand.dark) 0.10f else 0.06f),
-                                            ),
-                                        )
-                                    },
-                                )
-                                .border(
-                                    0.75.dp,
-                                    if (tg) Brand.Accent.copy(alpha = if (Brand.dark) 0.42f else 0.24f)
-                                    else Brand.Accent.copy(alpha = if (Brand.dark) 0.38f else 0.22f),
-                                    pillShape,
-                                ),
-                        )
+                        if (ios) {
+                            Box(Modifier.fillMaxSize().background(Brand.Ink.copy(alpha = if (Brand.dark) 0.15f else 0.07f), CircleShape))
+                        } else {
+                            val pillShape = if (tg) CircleShape else RoundedCornerShape(14.dp)
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .clip(pillShape)
+                                    .background(
+                                        if (tg) {
+                                            Brush.verticalGradient(
+                                                listOf(
+                                                    Brand.Accent.copy(alpha = if (Brand.dark) 0.28f else 0.16f),
+                                                    Brand.Accent.copy(alpha = if (Brand.dark) 0.16f else 0.09f),
+                                                ),
+                                            )
+                                        } else {
+                                            Brush.verticalGradient(
+                                                listOf(
+                                                    Brand.Accent.copy(alpha = if (Brand.dark) 0.24f else 0.14f),
+                                                    Brand.Accent.copy(alpha = if (Brand.dark) 0.10f else 0.06f),
+                                                ),
+                                            )
+                                        },
+                                    )
+                                    .border(
+                                        0.75.dp,
+                                        if (tg) Brand.Accent.copy(alpha = if (Brand.dark) 0.42f else 0.24f)
+                                        else Brand.Accent.copy(alpha = if (Brand.dark) 0.38f else 0.22f),
+                                        pillShape,
+                                    ),
+                            )
+                        }
                         if (exp) {
                             // Светящаяся студийная полоска активной вкладки снизу
                             Box(
@@ -418,12 +431,12 @@ fun TabRowBar(
             Row(Modifier.fillMaxSize()) {
                 items.forEachIndexed { i, (title, icon, sel) ->
                     val fg by animateColorAsState(
-                        if (sel) Brand.Accent else Brand.InkSoft.copy(alpha = if (tg) 0.80f else 0.68f),
+                        if (sel) Brand.Accent else if (ios) Brand.Ink else Brand.InkSoft.copy(alpha = if (tg) 0.80f else 0.68f),
                         tween(220, easing = Motion.Emphasized),
                         label = "tabColor",
                     )
                     val iconScale by animateFloatAsState(
-                        if (sel) (if (tg) 1.12f else if (showLabels) 1.08f else 1.10f) else 1f,
+                        if (sel && !ios) (if (tg) 1.12f else if (showLabels) 1.08f else 1.10f) else 1f,
                         spring(dampingRatio = if (tg) 0.56f else 0.88f, stiffness = 560f),
                         label = "tabIconScale",
                     )
@@ -434,7 +447,7 @@ fun TabRowBar(
                             .fillMaxHeight()
                             .pressable(source)
                             .clickable(source, indication = null) {
-                                if (!sel) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (!sel && Brand.iosStyle.vibration) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onClick(i)
                             }
                             .then(if (showLabels || exp || tg) Modifier else Modifier.padding(bottom = 11.dp))
@@ -447,13 +460,14 @@ fun TabRowBar(
                             contentDescription = null,
                             tint = fg,
                             modifier = Modifier
-                                .size(if (showLabels) 23.dp else 27.dp)
+                                .size(if (ios) 25.dp else if (showLabels) 23.dp else 27.dp)
                                 .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
                         )
                         if (showLabels) {
                             Text(
                                 title,
                                 style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = if (ios) 10.sp else MaterialTheme.typography.labelSmall.fontSize,
                                     fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
                                 ),
                                 color = fg,

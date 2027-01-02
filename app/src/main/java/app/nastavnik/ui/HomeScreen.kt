@@ -147,6 +147,19 @@ fun HomeScreen(resumeTick: Int, go: (String) -> Unit, openNotebook: (Long) -> Un
 /** Короткая плашка «нужно внимание» в одну строку. */
 @Composable
 internal fun Banner(text: String, action: String, onAction: () -> Unit) {
+    if (Brand.telegramIos) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Brand.Glass)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(Modifier.size(7.dp).background(Brand.Error, CircleShape))
+            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            LinkText(action, onClick = onAction)
+        }
+        return
+    }
     Row(
         Modifier
             .fillMaxWidth()

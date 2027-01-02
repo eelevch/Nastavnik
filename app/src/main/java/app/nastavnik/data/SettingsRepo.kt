@@ -127,6 +127,7 @@ data class AppSettings(
     /** Использовать пользовательский спрайт маскота с эмоциями вместо 3D-сферы. */
     val customMascotEnabled: Boolean = false,
     /** Стиль дизайна интерфейса: "standard" (Стандарт), "telegram" (Telegram) или "experimental" (Студия). */
+    val siriusStyle: SiriusStyle = SiriusStyle(),
     val uiDesignStyle: String = "standard",
     /** Формат новых страниц/тетрадей по умолчанию: true — бесконечное полотно, false — лист A4. */
     val defaultInfiniteCanvas: Boolean = false,
@@ -224,6 +225,7 @@ class SettingsRepo(private val context: Context) {
         mentorDockX = mentorDockX(),
         mentorDockY = mentorDockY(),
         customMascotEnabled = customMascotEnabled(),
+        siriusStyle = if (BuildConfig.MASS) SiriusStyle() else SiriusStyle.decode(prefs.getString(K_SIRIUS_STYLE, null)),
         uiDesignStyle = uiDesignStyle(),
         defaultInfiniteCanvas = defaultInfiniteCanvas(),
     )
@@ -245,6 +247,9 @@ class SettingsRepo(private val context: Context) {
     fun setAccent(c: Int) = prefs.edit { putInt(K_ACCENT, c) }
     fun setBackdrop(name: String) = prefs.edit { putString(K_BACKDROP, name) }
     fun setTextScale(k: Float) = prefs.edit { putFloat(K_TEXT_SCALE, k.coerceIn(0.9f, 1.25f)) }
+    fun setSiriusStyle(style: SiriusStyle) = prefs.edit {
+        if (!BuildConfig.MASS) putString(K_SIRIUS_STYLE, style.encode())
+    }
     fun uiDesignStyle(): String = prefs.getString(K_UI_DESIGN_STYLE, "standard") ?: "standard"
     fun setUiDesignStyle(id: String) = prefs.edit {
         putString(
@@ -879,6 +884,7 @@ class SettingsRepo(private val context: Context) {
         private const val K_MENTOR_DOCK_X = "mentor_dock_x"
         private const val K_MENTOR_DOCK_Y = "mentor_dock_y"
         private const val K_CUSTOM_MASCOT_ENABLED = "custom_mascot_enabled"
+        private const val K_SIRIUS_STYLE = "sirius_ios_style"
         private const val K_UI_DESIGN_STYLE = "ui_design_style"
         private const val K_DEFAULT_INFINITE = "default_infinite_canvas"
         private const val K_SUBJECT_MEMORY = "notebook_subject_memory"
