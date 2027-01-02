@@ -55,7 +55,7 @@ jobs:
 
       - name: Отчёты тестов
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: test-reports
           path: |
@@ -102,7 +102,7 @@ jobs:
           cat sha256sums-debug.txt
 
       - name: Артефакты для тестирования
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: test-apks
           path: |
@@ -112,7 +112,7 @@ jobs:
           if-no-files-found: error
 
       - name: Неподписанные APK для публикации
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: unsigned-apks
           path: |
@@ -163,7 +163,7 @@ jobs:
 
       - name: Отчёт
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: smoke-reports-${{ matrix.shard }}
           path: app/build/reports/androidTests/
@@ -278,7 +278,7 @@ jobs:
           }
 
       - name: Загрузка подписанных релизных APK в артефакты
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: published-release-apks
           path: |
