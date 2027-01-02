@@ -472,14 +472,42 @@ private fun ZoomablePage(
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
+            val hint = if (paste != null && explain != null) {
+                "Обведи фрагмент → «На лист» или «Объяснить»"
+            } else {
+                "Обведи нужный фрагмент учебника"
+            }
             Text(
-                "Обведи нужный фрагмент учебника",
+                hint,
                 style = MaterialTheme.typography.labelMedium,
                 color = Brand.OnAccent,
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(Brand.Accent.copy(alpha = 0.9f))
                     .padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
+        // Быстрый сброс масштаба учебника в 1 нажатие
+        AnimatedVisibility(
+            visible = !lassoMode && zoom > 1.06f,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp),
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Text(
+                "${(zoom * 100).roundToInt()}% · сброс",
+                style = MaterialTheme.typography.labelSmall,
+                color = Brand.Ink,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .glass(CircleShape, 6.dp, strong = true)
+                    .border(0.7.dp, Brand.Line, CircleShape)
+                    .clickable {
+                        zoom = 1f
+                        offset = Offset.Zero
+                    }
+                    .semantics { contentDescription = "Сбросить масштаб учебника" }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
         // Плавающие кнопки «На лист» и «Объяснить» для выделенного фрагмента учебника

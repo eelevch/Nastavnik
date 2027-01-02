@@ -18,9 +18,9 @@ android {
         targetSdk = 36
         // Номер сборки GitHub Actions: каждая новая сборка «новее» предыдущей — по нему приложение
         // находит обновление в GitHub Releases и ставит его поверх.
-        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 20501
-        versionCode = maxOf(build, 20501)
-        versionName = "2.5.1"
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 20502
+        versionCode = maxOf(build, 20502)
+        versionName = "2.5.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "STUDENT", "false")
         buildConfigField("boolean", "SELF_UPDATE", "true")

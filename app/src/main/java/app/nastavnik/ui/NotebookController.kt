@@ -281,10 +281,14 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     var tempEraser by mutableStateOf(false)
         private set
 
-    /** Выделение лассо: рамка на экране и сколько выделено. */
+    /** Выделение лассо: рамка на экране, количество и метаданные выделенного. */
     var selection by mutableStateOf<RectF?>(null)
         private set
     var selectionCount by mutableIntStateOf(0)
+        private set
+    var hasColorableSelection by mutableStateOf(false)
+        private set
+    var selectedLinkedSnippet by mutableStateOf<PageSnippet?>(null)
         private set
 
     /** Скопированное лассо (можно вставить на другую страницу). */
@@ -1032,6 +1036,10 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     fun recolorSelection(c: Int) = ink.recolorSelection(c)
     fun scaleSelection(factor: Float) = ink.scaleSelection(factor)
     fun clearSelection() = ink.clearSelection()
+    fun openSelectedSnippetSource() {
+        val sn = selectedLinkedSnippet ?: return
+        onOpenReferencePage?.invoke(sn.bookId, sn.bookPage)
+    }
 
     /** Задать вопрос наставнику конкретно по выделенной лассо области (штрихам, формулам, задачам). */
     fun askSelection(customQuestion: String? = null) {
@@ -1183,6 +1191,8 @@ class NotebookController(val app: NastavnikApp, val notebookId: Long, private va
     override fun onSelectionChanged(screen: RectF?, count: Int) {
         selection = screen
         selectionCount = count
+        hasColorableSelection = if (screen != null) ink.hasColorableSelection else false
+        selectedLinkedSnippet = if (screen != null) ink.selectedLinkedSnippet else null
     }
 
     override fun onTextRequest(x: Float, y: Float, existing: TextBox?) {

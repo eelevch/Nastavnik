@@ -466,7 +466,12 @@ fun NotebookScreen(
                             onRequestRecord = requestLectureRecord,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(top = 12.dp, end = 12.dp),
+                                .padding(top = 12.dp, end = 12.dp)
+                                .graphicsLayer {
+                                    if (wide) {
+                                        translationX = -panelSlideState.value * (effectivePanelWidth.dp.toPx() + 16.dp.toPx())
+                                    }
+                                },
                         )
                     }
 

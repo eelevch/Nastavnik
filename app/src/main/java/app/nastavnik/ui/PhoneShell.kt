@@ -77,9 +77,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -170,10 +172,10 @@ fun PhoneShell(
                 AnimatedContent(
                     targetState = tab,
                     transitionSpec = {
-                        // Вкладки — плавный сдвиг и мягкое проявление без скачков и пауз.
+                        // Вкладки — упругий скользящий параллакс в стиле Telegram.
                         val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                        (fadeIn(tween(260, easing = Motion.Decelerate)) + slideInHorizontally(tween(300, easing = Motion.Emphasized)) { (it * 0.18f * dir).toInt() })
-                            .togetherWith(fadeOut(tween(180, easing = Motion.Accelerate)) + slideOutHorizontally(tween(300, easing = Motion.Emphasized)) { (-it * 0.18f * dir).toInt() })
+                        (fadeIn(tween(240, easing = Motion.TelegramOut)) + slideInHorizontally(tween(280, easing = Motion.TelegramOut)) { (it * 0.14f * dir).toInt() })
+                            .togetherWith(fadeOut(tween(150, easing = Motion.Accelerate)) + slideOutHorizontally(tween(260, easing = Motion.TelegramOut)) { (-it * 0.12f * dir).toInt() })
                     },
                     label = "tab",
                     modifier = Modifier.fillMaxSize(),
@@ -307,82 +309,122 @@ fun TabRowBar(
         }
         Box(Modifier.matchParentSize().background(fade))
         val exp = Brand.experimental
+        val tg = Brand.telegram
+        val haptic = LocalHapticFeedback.current
         val selIdx = items.indexOfFirst { it.third }.coerceAtLeast(0)
+        var prevIdx by remember { mutableIntStateOf(selIdx) }
+        var movingForward by remember { mutableStateOf(true) }
+        if (selIdx != prevIdx) {
+            movingForward = selIdx > prevIdx
+            prevIdx = selIdx
+        }
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(top = if (showLabels) 58.dp else 52.dp)
+                .padding(top = if (tg) 26.dp else if (showLabels) 58.dp else 52.dp)
                 .navigationBarsPadding(),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Box(
                 Modifier
                     .then(
-                        if (exp) {
-                            Modifier
+                        when {
+                            tg -> Modifier
+                                .widthIn(max = 420.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 10.dp)
+                                .glass(CircleShape, 16.dp, strong = true)
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                            exp -> Modifier
                                 .widthIn(max = 460.dp)
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 6.dp)
                                 .glass(RoundedCornerShape(22.dp), 12.dp, strong = true)
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
-                        } else {
-                            Modifier.fillMaxWidth()
+                            else -> Modifier.fillMaxWidth()
                         },
                     )
-                    .height(if (showLabels) 60.dp else 52.dp),
+                    .height(if (tg) (if (showLabels) 56.dp else 48.dp) else if (showLabels) 60.dp else 52.dp),
             ) {
-            if (exp && items.isNotEmpty()) {
+            if ((exp || tg) && items.isNotEmpty()) {
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                     val slotW = maxWidth / items.size
-                    val pillX by androidx.compose.animation.core.animateDpAsState(
-                        targetValue = slotW * selIdx,
-                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
-                        label = "expTabPill",
+                    val fastSpec = remember { spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.78f, stiffness = 600f) }
+                    val tailSpec = remember { spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.74f, stiffness = 340f) }
+                    val targetStart = slotW * selIdx
+                    val targetEnd = slotW * (selIdx + 1)
+                    val animStart by androidx.compose.animation.core.animateDpAsState(
+                        targetValue = targetStart,
+                        animationSpec = if (tg) (if (movingForward) tailSpec else fastSpec) else spring(dampingRatio = 0.80f, stiffness = 520f),
+                        label = "tabPillStart",
                     )
+                    val animEnd by androidx.compose.animation.core.animateDpAsState(
+                        targetValue = targetEnd,
+                        animationSpec = if (tg) (if (movingForward) fastSpec else tailSpec) else spring(dampingRatio = 0.80f, stiffness = 520f),
+                        label = "tabPillEnd",
+                    )
+                    val pillWidth = (animEnd - animStart).coerceAtLeast(slotW)
                     Box(
                         Modifier
-                            .offset { androidx.compose.ui.unit.IntOffset(pillX.roundToPx(), 0) }
-                            .width(slotW)
+                            .offset { androidx.compose.ui.unit.IntOffset(animStart.roundToPx(), 0) }
+                            .width(pillWidth)
                             .fillMaxHeight()
-                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                            .padding(horizontal = if (tg) 2.dp else 4.dp, vertical = if (tg) 2.dp else 5.dp),
                     ) {
+                        val pillShape = if (tg) CircleShape else RoundedCornerShape(14.dp)
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(pillShape)
                                 .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Brand.Accent.copy(alpha = if (Brand.dark) 0.24f else 0.14f),
-                                            Brand.Accent.copy(alpha = if (Brand.dark) 0.10f else 0.06f),
-                                        ),
-                                    ),
+                                    if (tg) {
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Brand.Accent.copy(alpha = if (Brand.dark) 0.28f else 0.16f),
+                                                Brand.Accent.copy(alpha = if (Brand.dark) 0.16f else 0.09f),
+                                            ),
+                                        )
+                                    } else {
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Brand.Accent.copy(alpha = if (Brand.dark) 0.24f else 0.14f),
+                                                Brand.Accent.copy(alpha = if (Brand.dark) 0.10f else 0.06f),
+                                            ),
+                                        )
+                                    },
                                 )
-                                .border(0.75.dp, Brand.Accent.copy(alpha = if (Brand.dark) 0.38f else 0.22f), RoundedCornerShape(14.dp)),
+                                .border(
+                                    0.75.dp,
+                                    if (tg) Brand.Accent.copy(alpha = if (Brand.dark) 0.42f else 0.24f)
+                                    else Brand.Accent.copy(alpha = if (Brand.dark) 0.38f else 0.22f),
+                                    pillShape,
+                                ),
                         )
-                        // Светящаяся студийная полоска активной вкладки снизу
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 2.dp)
-                                .width(22.dp)
-                                .height(2.5.dp)
-                                .clip(CircleShape)
-                                .background(Brand.Accent),
-                        )
+                        if (exp) {
+                            // Светящаяся студийная полоска активной вкладки снизу
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 2.dp)
+                                    .width(22.dp)
+                                    .height(2.5.dp)
+                                    .clip(CircleShape)
+                                    .background(Brand.Accent),
+                            )
+                        }
                     }
                 }
             }
             Row(Modifier.fillMaxSize()) {
                 items.forEachIndexed { i, (title, icon, sel) ->
                     val fg by animateColorAsState(
-                        if (sel) Brand.Accent else Brand.InkSoft.copy(alpha = 0.68f),
+                        if (sel) Brand.Accent else Brand.InkSoft.copy(alpha = if (tg) 0.80f else 0.68f),
                         tween(220, easing = Motion.Emphasized),
                         label = "tabColor",
                     )
                     val iconScale by animateFloatAsState(
-                        if (sel) (if (showLabels) 1.08f else 1.10f) else 1f,
-                        spring(dampingRatio = 0.88f, stiffness = 500f),
+                        if (sel) (if (tg) 1.12f else if (showLabels) 1.08f else 1.10f) else 1f,
+                        spring(dampingRatio = if (tg) 0.56f else 0.88f, stiffness = 560f),
                         label = "tabIconScale",
                     )
                     val source = remember { MutableInteractionSource() }
@@ -391,11 +433,14 @@ fun TabRowBar(
                             .weight(1f)
                             .fillMaxHeight()
                             .pressable(source)
-                            .clickable(source, indication = null) { onClick(i) }
-                            .then(if (showLabels || exp) Modifier else Modifier.padding(bottom = 11.dp))
+                            .clickable(source, indication = null) {
+                                if (!sel) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onClick(i)
+                            }
+                            .then(if (showLabels || exp || tg) Modifier else Modifier.padding(bottom = 11.dp))
                             .semantics { contentDescription = title; selected = sel },
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = if (showLabels || exp) Arrangement.Center else Arrangement.Bottom,
+                        verticalArrangement = if (showLabels || exp || tg) Arrangement.Center else Arrangement.Bottom,
                     ) {
                         Icon(
                             painterResource(icon),

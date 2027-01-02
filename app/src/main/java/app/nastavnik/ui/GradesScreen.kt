@@ -266,12 +266,25 @@ fun GradesCard(onOpen: () -> Unit) {
     val context = LocalContext.current
     val repo = context.app.grades
     val snap by repo.snapshot.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { repo.load(); repo.refresh() }
+    val journal by repo.journal.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        repo.load()
+        repo.loadJournal()
+        if (repo.viaLks) repo.refreshLks() else repo.refresh()
+    }
     if (!repo.configured) return
-    LaunchedEffect(Unit) { repo.refreshLks() }
+    val lksRecent = remember(journal) {
+        journal?.lessons.orEmpty()
+            .flatMap { l ->
+                l.entries.flatMap { e ->
+                    e.marks.map { m -> Triple(e.date, l.title, m.value) }
+                }
+            }
+            .sortedByDescending { it.first }
+            .take(3)
+    }
     val recent = snap?.courses.orEmpty().flatMap { c -> c.items.filter { it.gradedAt > 0 && it.grade != "-" }.map { c to it } }
         .sortedByDescending { it.second.gradedAt }.take(3)
-    val journal by repo.journal.collectAsStateWithLifecycle()
     val avg = journal?.averageMark ?: snap?.courses?.flatMap { it.items }?.mapNotNull { it.raw }?.takeIf { it.isNotEmpty() }?.average()
     val src = remember { MutableInteractionSource() }
     Column(
@@ -286,12 +299,33 @@ fun GradesCard(onOpen: () -> Unit) {
                 Text("средний $str", style = MaterialTheme.typography.titleMedium, color = markColor("%.1f".format(Locale.US, it)))
             } ?: snap?.let { MoodleClient.averagePercent(it) }?.let { Text("${it.toInt()} %", style = MaterialTheme.typography.titleMedium, color = Brand.Accent) }
         }
-        if (recent.isEmpty()) Text(if (snap == null) "Загружаю…" else "Новых оценок нет", style = MaterialTheme.typography.bodyMedium, color = Brand.InkSoft)
-        recent.forEach { (c, i) ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(gradeColor(i)))
-                Text("${c.name} · ${if (Regex("""\d{4}-\d{2}-\d{2}""").matches(i.name)) fullDate(i.name) else i.name}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text(i.grade, style = MaterialTheme.typography.titleSmall, color = gradeColor(i))
+        if (repo.viaLks) {
+            if (lksRecent.isEmpty()) {
+                Text(if (journal == null) "Загружаю…" else "Новых оценок нет", style = MaterialTheme.typography.bodyMedium, color = Brand.InkSoft)
+            } else {
+                lksRecent.forEach { (date, subject, value) ->
+                    val col = markColor(value)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(col))
+                        Text(
+                            "$subject · ${fullDate(date.take(10))}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(value, style = MaterialTheme.typography.titleSmall, color = col)
+                    }
+                }
+            }
+        } else {
+            if (recent.isEmpty()) Text(if (snap == null) "Загружаю…" else "Новых оценок нет", style = MaterialTheme.typography.bodyMedium, color = Brand.InkSoft)
+            recent.forEach { (c, i) ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(gradeColor(i)))
+                    Text("${c.name} · ${if (Regex("""\d{4}-\d{2}-\d{2}""").matches(i.name)) fullDate(i.name) else i.name}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(i.grade, style = MaterialTheme.typography.titleSmall, color = gradeColor(i))
+                }
             }
         }
     }
@@ -416,10 +450,12 @@ fun markColor(v: String): Color {
 @Composable
 private fun LksLessonCard(l: app.nastavnik.grades.LksLesson) {
     var open by remember { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (open) 90f else 0f, Motion.enter(240), label = "lksArrow")
     val src = remember { MutableInteractionSource() }
     val marks = l.entries.flatMap { e -> e.marks.map { it.value } }
     val missed = l.entries.count { it.absent }
     val unexcused = l.entries.count { it.absent && it.absentValid != true }
+    val hasDetails = l.entries.any { it.absent || it.marks.isNotEmpty() || !it.comment.isNullOrBlank() || !it.hometask.isNullOrBlank() }
     Column(
         Modifier.fillMaxWidth().enter().pressable(src).glass()
             .clickable(src, indication = ripple()) { open = !open }
@@ -427,7 +463,7 @@ private fun LksLessonCard(l: app.nastavnik.grades.LksLesson) {
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(l.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val sub = listOfNotNull(
@@ -438,6 +474,14 @@ private fun LksLessonCard(l: app.nastavnik.grades.LksLesson) {
                 Text(sub, style = MaterialTheme.typography.bodySmall, color = when { unexcused > 0 -> Brand.Error; missed > 0 -> Color(0xFFE0A21E); else -> Brand.InkSoft })
             }
             l.displayAvg?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp), color = markColor(it)) }
+            if (hasDetails) {
+                Icon(
+                    painterResource(R.drawable.ic_chevron),
+                    contentDescription = if (open) "Свернуть оценки" else "Показать по датам",
+                    tint = Brand.InkSoft,
+                    modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = turn },
+                )
+            }
         }
         if (marks.isNotEmpty()) {
             Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

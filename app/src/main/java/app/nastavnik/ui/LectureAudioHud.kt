@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -37,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -82,6 +84,29 @@ fun LectureAudioHud(
         selectedTrackId = audio.playingTrackId
     }
     val activeTrack = tracks.firstOrNull { it.id == selectedTrackId } ?: tracks.lastOrNull()
+    var confirmDeleteTrack by remember { mutableStateOf<LectureAudioTrack?>(null) }
+
+    confirmDeleteTrack?.let { tr ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteTrack = null },
+            title = { Text("Удалить «${tr.title}»?") },
+            text = {
+                Text(
+                    "Аудиозапись лекции (${LectureAudioController.formatTime(tr.durationMs)}) будет удалена без возможности восстановления. Рукописные записи на листе останутся.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                InkButton("Удалить", danger = true) {
+                    ctl.deleteAudioTrack(tr.id)
+                    confirmDeleteTrack = null
+                }
+            },
+            dismissButton = { SoftButton("Отмена") { confirmDeleteTrack = null } },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(26.dp),
+        )
+    }
 
     AnimatedVisibility(
         visible = visible,
@@ -214,9 +239,15 @@ fun LectureAudioHud(
                         track = activeTrack,
                         audio = audio,
                         onTogglePlay = { ctl.togglePlayAudioTrack(activeTrack.id) },
-                        onSeek = { audio.seekTo(it) },
+                        onSeek = { targetMs ->
+                            if (audio.playingTrackId == activeTrack.id) {
+                                audio.seekTo(targetMs)
+                            } else {
+                                ctl.playAudioTrack(activeTrack.id, targetMs)
+                            }
+                        },
                         onCycleSpeed = { audio.cycleSpeed() },
-                        onDelete = { ctl.deleteAudioTrack(activeTrack.id) },
+                        onDelete = { confirmDeleteTrack = activeTrack },
                     )
                 }
             }
@@ -349,7 +380,7 @@ internal fun TrackPlayerRow(
             Slider(
                 value = frac,
                 onValueChange = { f ->
-                    if (active) onSeek((f * durMs).toInt())
+                    onSeek((f * durMs).toInt())
                 },
                 modifier = Modifier.weight(1f).height(24.dp),
                 colors = SliderDefaults.colors(

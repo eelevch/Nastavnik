@@ -188,6 +188,7 @@ internal fun NotebookTopBar(
         }
     }
     var deletePageConfirm by remember { mutableStateOf(false) }
+    var clearPageConfirm by remember { mutableStateOf(false) }
     var customizeBarDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var existingSubjects by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -242,9 +243,7 @@ internal fun NotebookTopBar(
                         Modifier
                             .height(34.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                if (recentNotebooks.size > 1) switchNotebookMenu = true else renaming = true
-                            }
+                            .clickable { switchNotebookMenu = true }
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -262,7 +261,7 @@ internal fun NotebookTopBar(
                                 },
                             ),
                         )
-                        if (subj.isNotEmpty() && !inlineTools) {
+                        if (subj.isNotEmpty() && (!inlineTools || screenWidthDp >= 1060)) {
                             Text(
                                 subj,
                                 style = MaterialTheme.typography.labelSmall,
@@ -270,20 +269,19 @@ internal fun NotebookTopBar(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
+                                    .widthIn(max = if (inlineTools) 76.dp else 120.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(Brand.Accent.copy(alpha = 0.12f))
                                     .clickable { choosingSubject = true }
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
-                        if (recentNotebooks.size > 1) {
-                            Icon(
-                                painterResource(R.drawable.ic_chevron),
-                                contentDescription = "Сменить тетрадь",
-                                tint = Brand.InkSoft,
-                                modifier = Modifier.size(14.dp).graphicsLayer { rotationZ = 90f },
-                            )
-                        }
+                        Icon(
+                            painterResource(R.drawable.ic_chevron),
+                            contentDescription = "Меню тетради",
+                            tint = Brand.InkSoft,
+                            modifier = Modifier.size(13.dp).graphicsLayer { rotationZ = 90f },
+                        )
                     }
                     DropdownMenu(
                         expanded = switchNotebookMenu,
@@ -291,24 +289,36 @@ internal fun NotebookTopBar(
                         containerColor = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(18.dp),
                     ) {
-                        recentNotebooks.forEach { nb ->
-                            val current = nb.id == ctl.notebookId
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        (if (current) "✓ " else "") + nb.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (current) Brand.Accent else Brand.Ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                onClick = {
-                                    switchNotebookMenu = false
-                                    onOpenNotebook(nb.id)
-                                },
-                            )
+                        if (recentNotebooks.size > 1) {
+                            MenuSectionHeader("Недавние тетради")
+                            recentNotebooks.forEach { nb ->
+                                val current = nb.id == ctl.notebookId
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            (if (current) "✓ " else "") + nb.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (current) Brand.Accent else Brand.Ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    onClick = {
+                                        switchNotebookMenu = false
+                                        onOpenNotebook(nb.id)
+                                    },
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                        MenuItem("Переименовать тетрадь", R.drawable.ic_pen) {
+                            switchNotebookMenu = false
+                            renaming = true
+                        }
+                        MenuItem(if (subj.isNotEmpty()) "Предмет: $subj" else "Задать предмет…", R.drawable.ic_layers) {
+                            switchNotebookMenu = false
+                            choosingSubject = true
                         }
                     }
                 }
@@ -329,9 +339,6 @@ internal fun NotebookTopBar(
                         modifier = Modifier.clickable(onClick = onPages).semantics { contentDescription = "Все страницы" }.padding(horizontal = 3.dp),
                     )
                     BarIcon(R.drawable.ic_chevron, "Следующая страница", enabled = ctl.index < ctl.pages.lastIndex) { ctl.showPage(ctl.index + 1) }
-                    if (ctl.pages.size > 1) {
-                        BarIcon(R.drawable.ic_trash, "Удалить страницу") { deletePageConfirm = true }
-                    }
                 }
             }
             NotebookBarItem.ADD_PAGE -> {
@@ -384,7 +391,7 @@ internal fun NotebookTopBar(
                 )
             }
             NotebookBarItem.CLEAR -> {
-                BarButton(R.drawable.ic_eraser, "Очистить страницу") { ctl.clearPage() }
+                BarButton(R.drawable.ic_eraser, "Очистить страницу") { clearPageConfirm = true }
             }
             NotebookBarItem.AUDIO_INK -> {
                 val activeAudio = ctl.audio.isRecording || ctl.audio.isPlaying || ctl.audioHudOpen
@@ -542,26 +549,11 @@ internal fun NotebookTopBar(
             Box {
                 BarButton(R.drawable.ic_more, "Ещё") { moreMenu = true }
                 DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }, containerColor = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
-                    MenuItem("Учебники и материалы", R.drawable.ic_book) { moreMenu = false; onLibrary() }
-                    MenuItem("Настроить верхнюю панель…", R.drawable.ic_tune) {
-                        moreMenu = false
-                        customizeBarDialog = true
-                    }
-                    if (!isWide) {
-                        MenuItem(if (ctl.toolBarExpanded) "Свернуть панель кистей" else "Развернуть панель кистей", R.drawable.ic_pen) {
-                            moreMenu = false
-                            ctl.toggleToolBarExpanded()
-                        }
-                    }
-                    MenuItem(if (ctl.lockMode) "Выключить фиксацию" else "Фиксация (2 пальца + зум)", if (ctl.lockMode) R.drawable.ic_lock else R.drawable.ic_unlock) {
-                        moreMenu = false
-                        ctl.toggleLockMode()
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MenuSectionHeader("Лист и экспорт")
                     MenuItem("Новая страница", R.drawable.ic_plus) { moreMenu = false; ctl.addPage(ctl.page?.paper ?: Paper.GRID) }
+                    MenuItem("Все страницы (${ctl.pages.size})", R.drawable.ic_pages) { moreMenu = false; onPages() }
+                    MenuItem("Лист и бумага…", R.drawable.ic_notebook) { moreMenu = false; paperDialog = true }
                     MenuItem("Фото или PDF как страница", R.drawable.ic_camera) { moreMenu = false; addMenu = true }
-                    MenuItem("Все страницы", R.drawable.ic_pages) { moreMenu = false; onPages() }
-                    MenuItem("Бумага…", R.drawable.ic_notebook) { moreMenu = false; paperDialog = true }
                     if (onExportPdf != null) {
                         MenuItem("Экспорт в PDF", R.drawable.ic_pdf) {
                             moreMenu = false
@@ -569,17 +561,27 @@ internal fun NotebookTopBar(
                         }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MenuSectionHeader("Учёба и ИИ")
+                    MenuItem("Учебники и материалы", R.drawable.ic_book) { moreMenu = false; onLibrary() }
                     MenuItem(
-                        if (ctl.audio.isRecording) "Аудио-чернила (идёт запись)" else "Аудио-чернила лекции",
+                        when {
+                            ctl.audio.isRecording -> "Аудио-чернила · идёт запись"
+                            ctl.audioTracks.isNotEmpty() -> "Аудио-чернила · ${ctl.audioTracks.size}"
+                            else -> "Аудио-чернила лекции"
+                        },
                         R.drawable.ic_mic,
                     ) { moreMenu = false; ctl.toggleAudioHud() }
-                    MenuItem("Контрольная на время…", R.drawable.ic_timer) { moreMenu = false; examDialog = true }
                     MenuItem(
-                        if (focusTimer.active) "Таймер фокуса (${focusTimer.label})…" else "Таймер фокуса (25/5)…",
+                        if (focusTimer.active) "Таймер фокуса · ${focusTimer.label}" else "Таймер фокуса (25/5)…",
                         R.drawable.ic_timer,
                     ) { moreMenu = false; focusDialog = true }
+                    MenuItem("Контрольная на время…", R.drawable.ic_timer) { moreMenu = false; examDialog = true }
                     MenuItem((if (ctl.autoCheck) "✓ " else "") + "Проверять, когда остановлюсь", R.drawable.ic_eye) { moreMenu = false; ctl.toggleAutoCheck() }
                     if (!BuildConfig.MASS) {
+                        MenuItem((if (ctl.subjectMemory) "✓ " else "") + "Память предмета", R.drawable.ic_layers) {
+                            moreMenu = false
+                            ctl.toggleSubjectMemory()
+                        }
                         MenuItem(
                             ctl.indexingStatus ?: "Индексировать рукопись",
                             R.drawable.ic_search,
@@ -590,12 +592,27 @@ internal fun NotebookTopBar(
                     }
                     MenuItem(if (panel) "Скрыть чат наставника" else "Открыть чат наставника", R.drawable.ic_panel) { moreMenu = false; onTogglePanel() }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MenuItem(if (subj.isNotEmpty()) "Группа: $subj" else "Добавить в группу…", R.drawable.ic_panel) { moreMenu = false; choosingSubject = true }
+                    MenuSectionHeader("Тетрадь и панель")
+                    MenuItem("Настроить верхнюю панель…", R.drawable.ic_tune) {
+                        moreMenu = false
+                        customizeBarDialog = true
+                    }
+                    if (!isWide) {
+                        MenuItem(if (ctl.toolBarExpanded) "Свернуть панель кистей" else "Развернуть панель кистей", R.drawable.ic_pen) {
+                            moreMenu = false
+                            ctl.toggleToolBarExpanded()
+                        }
+                    }
+                    MenuItem(if (ctl.lockMode) "✓ Фиксация листа (2 пальца)" else "Фиксация листа (2 пальца)", if (ctl.lockMode) R.drawable.ic_lock else R.drawable.ic_unlock) {
+                        moreMenu = false
+                        ctl.toggleLockMode()
+                    }
+                    MenuItem(if (subj.isNotEmpty()) "Предмет: $subj" else "Задать предмет…", R.drawable.ic_layers) { moreMenu = false; choosingSubject = true }
                     MenuItem("Переименовать", R.drawable.ic_pen) { moreMenu = false; renaming = true }
                     if (ctl.pages.size > 1) {
                         MenuItem("Удалить текущую страницу", R.drawable.ic_trash) { moreMenu = false; deletePageConfirm = true }
                     }
-                    MenuItem("Очистить страницу", R.drawable.ic_eraser) { moreMenu = false; ctl.clearPage() }
+                    MenuItem("Очистить страницу", R.drawable.ic_eraser) { moreMenu = false; clearPageConfirm = true }
                 }
                 DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }, containerColor = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
                     MenuItem("Открыть рядом с конспектом", R.drawable.ic_book) { addMenu = false; onLibrary() }
@@ -617,6 +634,27 @@ internal fun NotebookTopBar(
                 TopToolBar(ctl, Modifier.fillMaxWidth())
             }
         }
+    }
+    if (clearPageConfirm) {
+        AlertDialog(
+            onDismissRequest = { clearPageConfirm = false },
+            title = { Text("Очистить страницу?") },
+            text = {
+                Text(
+                    "Все записи и вырезки на текущем листе будут удалены. При необходимости их можно вернуть кнопкой «Отменить».",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                InkButton("Очистить", danger = true) {
+                    ctl.clearPage()
+                    clearPageConfirm = false
+                }
+            },
+            dismissButton = { SoftButton("Отмена") { clearPageConfirm = false } },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(24.dp),
+        )
     }
     if (deletePageConfirm) {
         AlertDialog(
@@ -687,6 +725,17 @@ internal fun NotebookTopBar(
             shape = RoundedCornerShape(28.dp),
         )
     }
+}
+
+@Composable
+private fun MenuSectionHeader(title: String) {
+    Text(
+        title.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        color = Brand.InkSoft,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+    )
 }
 
 @Composable

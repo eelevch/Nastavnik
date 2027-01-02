@@ -228,26 +228,37 @@ fun HomeTile(
 ) {
     val src = remember { MutableInteractionSource() }
     val exp = Brand.experimental
+    val tg = Brand.telegram
     val shape = RoundedCornerShape(if (exp) 18.dp else 24.dp)
-    val badgeShape = if (exp) RoundedCornerShape(11.dp) else CircleShape
+    val badgeShape = if (exp || tg) RoundedCornerShape(11.dp) else CircleShape
     Column(
         modifier
             .heightIn(min = 124.dp)
             .enter()
             .pressable(src)
             .glass(shape, 10.dp)
-            .then(if (exp) Modifier else Modifier.border(0.8.dp, Brand.Line.copy(alpha = 0.45f), shape))
+            .then(if (exp || tg) Modifier else Modifier.border(0.8.dp, Brand.Line.copy(alpha = 0.45f), shape))
             .clickable(src, indication = ripple(), onClick = onClick)
             .padding(14.dp),
     ) {
-        Box(
-            Modifier
-                .size(36.dp)
-                .clip(badgeShape)
-                .background(if (accent) Brand.Accent else Brand.Accent.copy(alpha = if (exp && Brand.dark) 0.18f else 0.12f))
-                .then(if (exp && !accent) Modifier.border(0.75.dp, Brand.Accent.copy(alpha = 0.25f), badgeShape) else Modifier),
-            contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(icon), contentDescription = null, tint = if (accent) Brand.OnAccent else Brand.Accent, modifier = Modifier.size(18.dp)) }
+        if (tg) {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(badgeShape)
+                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(telegramIconGradient(icon))),
+                contentAlignment = Alignment.Center,
+            ) { Icon(painterResource(icon), contentDescription = null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(18.dp)) }
+        } else {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(badgeShape)
+                    .background(if (accent) Brand.Accent else Brand.Accent.copy(alpha = if (exp && Brand.dark) 0.18f else 0.12f))
+                    .then(if (exp && !accent) Modifier.border(0.75.dp, Brand.Accent.copy(alpha = 0.25f), badgeShape) else Modifier),
+                contentAlignment = Alignment.Center,
+            ) { Icon(painterResource(icon), contentDescription = null, tint = if (accent) Brand.OnAccent else Brand.Accent, modifier = Modifier.size(18.dp)) }
+        }
         Text(big, style = if (exp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall, maxLines = 1, modifier = Modifier.padding(top = 10.dp))
         Text(caption, style = MaterialTheme.typography.bodySmall, color = Brand.InkSoft, maxLines = 2, overflow = TextOverflow.Ellipsis)
         extra()
@@ -269,7 +280,7 @@ fun NotebooksTile(modifier: Modifier, count: Int, go: (String) -> Unit) = HomeTi
 @Composable
 fun ProgressTile(modifier: Modifier, go: (String) -> Unit) = HomeTile(
     modifier = modifier,
-    icon = R.drawable.ic_chart,
+    icon = R.drawable.ic_flame,
     big = "Рост",
     caption = "активность и темы",
     accent = false,
@@ -334,8 +345,8 @@ fun SectionsGrid(go: (String) -> Unit, columns: Int, items: List<Triple<Int, Str
 val TABLET_SECTIONS = listOf(
     Triple(R.drawable.ic_calendar, "Расписание", MainActivity.SCREEN_SCHEDULE),
     Triple(R.drawable.ic_chart, "Оценки", MainActivity.SCREEN_GRADES),
-    Triple(R.drawable.ic_chart, "Прогресс", MainActivity.SCREEN_PROGRESS),
-    Triple(R.drawable.ic_calendar, "Экзамены", MainActivity.SCREEN_EXAMS),
+    Triple(R.drawable.ic_flame, "Прогресс", MainActivity.SCREEN_PROGRESS),
+    Triple(R.drawable.ic_target, "Экзамены", MainActivity.SCREEN_EXAMS),
 )
 
 /**

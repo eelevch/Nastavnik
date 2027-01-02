@@ -52,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -114,8 +116,12 @@ fun SettingsScreen(
             targetState = subPage,
             transitionSpec = {
                 val forward = targetState != SettingsSubPage.ROOT
-                (fadeIn(tween(200)) + slideInHorizontally(tween(220)) { if (forward) it / 8 else -it / 8 })
-                    .togetherWith(fadeOut(tween(140)) + slideOutHorizontally(tween(180)) { if (forward) -it / 10 else it / 10 })
+                (fadeIn(tween(220, easing = Motion.TelegramOut)) +
+                    slideInHorizontally(tween(260, easing = Motion.TelegramOut)) { if (forward) (it * 0.18f).toInt() else -(it * 0.12f).toInt() })
+                    .togetherWith(
+                        fadeOut(tween(150, easing = Motion.Accelerate)) +
+                            slideOutHorizontally(tween(240, easing = Motion.TelegramOut)) { if (forward) -(it * 0.10f).toInt() else (it * 0.18f).toInt() },
+                    )
             },
             label = "settingsSubPage",
         ) { page ->
@@ -276,14 +282,26 @@ private fun SettingsHubRow(
         if (leading != null) {
             Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) { leading() }
         } else if (icon != null) {
-            Box(
-                Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Brand.Ink.copy(alpha = 0.06f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(painterResource(icon), contentDescription = null, tint = Brand.Ink, modifier = Modifier.size(19.dp))
+            if (Brand.telegram) {
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Brush.verticalGradient(telegramIconGradient(icon))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(painterResource(icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+                }
+            } else {
+                Box(
+                    Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brand.Ink.copy(alpha = 0.06f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(painterResource(icon), contentDescription = null, tint = Brand.Ink, modifier = Modifier.size(19.dp))
+                }
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

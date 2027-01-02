@@ -10,8 +10,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -187,11 +187,11 @@ fun TabletShell(
                     targetState = tab,
                     transitionSpec = {
                         val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                        (fadeIn(tween(240, easing = Motion.Decelerate)) +
-                            slideInVertically(tween(280, easing = Motion.Emphasized)) { (it * 0.06f * dir).toInt() })
+                        (fadeIn(tween(240, easing = Motion.TelegramOut)) +
+                            slideInHorizontally(tween(280, easing = Motion.TelegramOut)) { (it * 0.08f * dir).toInt() })
                             .togetherWith(
-                                fadeOut(tween(160, easing = Motion.Accelerate)) +
-                                    slideOutVertically(tween(260, easing = Motion.Emphasized)) { (-it * 0.06f * dir).toInt() },
+                                fadeOut(tween(150, easing = Motion.Accelerate)) +
+                                    slideOutHorizontally(tween(240, easing = Motion.TelegramOut)) { (-it * 0.06f * dir).toInt() },
                             )
                     },
                     label = "tabletTab",

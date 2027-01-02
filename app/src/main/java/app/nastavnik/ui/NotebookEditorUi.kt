@@ -117,6 +117,7 @@ private val TOOLS = listOf(
 @Composable
 fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
     var openSettings by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
     val shown = if (ctl.tempEraser) EditTool.ERASER else ctl.editTool
     val scroll = rememberScrollState()
     LaunchedEffect(ctl.editTool, ctl.shapeKind.solid) { scroll.scrollTo(0) }
@@ -285,7 +286,7 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
                             .height(24.dp)
                             .clip(CircleShape)
                             .background(Brand.Error.copy(alpha = 0.12f))
-                            .clickable { ctl.clearPage() }
+                            .clickable { confirmClear = true }
                             .padding(horizontal = 8.dp)
                             .semantics { contentDescription = "Очистить страницу" },
                         verticalAlignment = Alignment.CenterVertically,
@@ -316,13 +317,29 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
                         color = Brand.InkSoft,
                         maxLines = 1,
                     )
-                    if (ctl.selectionCount > 0) {
+                    if (ctl.selectionCount > 0 && ctl.hasColorableSelection) {
                         ToolSubDivider()
                         InlineColorStrip(
                             colors = NotebookController.PENS,
                             selected = -1,
                             onPick = ctl::recolorSelection,
                         )
+                    }
+                    if (ctl.selectedLinkedSnippet != null) {
+                        ToolSubDivider()
+                        Row(
+                            Modifier
+                                .height(24.dp)
+                                .clip(CircleShape)
+                                .background(Brand.Accent.copy(alpha = 0.14f))
+                                .clickable { ctl.openSelectedSnippetSource() }
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(painterResource(R.drawable.ic_book), contentDescription = null, tint = Brand.Accent, modifier = Modifier.size(13.dp))
+                            Text("Учебник", style = MaterialTheme.typography.labelSmall, color = Brand.Accent, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                     if (ctl.canPaste) {
                         ToolSubDivider()
@@ -391,7 +408,7 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
                             PopTitle("Ластик стирает")
                             RadioRow(!ctl.partialEraser, "Линию целиком") { ctl.choosePartialEraser(false); openSettings = false }
                             RadioRow(ctl.partialEraser, "Часть линии") { ctl.choosePartialEraser(true); openSettings = false }
-                            SoftButton("Очистить страницу", Modifier.fillMaxWidth(), icon = R.drawable.ic_trash) { ctl.clearPage(); openSettings = false }
+                            SoftButton("Очистить страницу", Modifier.fillMaxWidth(), icon = R.drawable.ic_trash) { openSettings = false; confirmClear = true }
                         }
                         EditTool.LASSO -> {
                             PopTitle("Лассо")
@@ -430,6 +447,27 @@ fun TopToolBar(ctl: NotebookController, modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Очистить страницу?") },
+            text = {
+                Text(
+                    "Все записи и вырезки на этом листе будут удалены. При необходимости их можно вернуть кнопкой «Отменить».",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                InkButton("Очистить", danger = true) {
+                    ctl.clearPage()
+                    confirmClear = false
+                }
+            },
+            dismissButton = { SoftButton("Отмена") { confirmClear = false } },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(26.dp),
+        )
     }
 }
 
@@ -519,22 +557,29 @@ private fun InlineColorStrip(
     onPick: (Int) -> Unit,
 ) {
     val shape = if (marker) RoundedCornerShape(5.dp) else CircleShape
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
         colors.forEach { col ->
             val on = selected == col
             Box(
                 Modifier
-                    .size(if (on) 20.dp else 17.dp)
-                    .clip(shape)
-                    .background(Color(col))
-                    .border(
-                        width = if (on) 2.dp else 0.7.dp,
-                        color = if (on) Brand.Accent else Brand.Line,
-                        shape = shape,
-                    )
+                    .size(26.dp)
+                    .clip(CircleShape)
                     .clickable { onPick(col) }
                     .semantics { contentDescription = if (marker) "Цвет маркера" else colorName(col) },
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .size(if (on) 20.dp else 17.dp)
+                        .clip(shape)
+                        .background(Color(col))
+                        .border(
+                            width = if (on) 2.dp else 0.7.dp,
+                            color = if (on) Brand.Accent else Brand.Line,
+                            shape = shape,
+                        ),
+                )
+            }
         }
     }
 }
@@ -750,24 +795,35 @@ fun SelectionMenu(ctl: NotebookController, containerW: Dp = 800.dp, containerH: 
     ) {
         val r = rect ?: return@AnimatedVisibility
         val density = LocalDensity.current
-        val maxX = with(density) { (containerW - 430.dp).coerceAtLeast(8.dp).toPx() }
+        val maxMenuW = (containerW - 16.dp).coerceAtLeast(220.dp)
+        val estW = 440.dp.coerceAtMost(maxMenuW)
+        val maxX = with(density) { (containerW - estW - 8.dp).coerceAtLeast(8.dp).toPx() }
         val maxY = with(density) { (containerH - 110.dp).coerceAtLeast(8.dp).toPx() }
         val y = with(density) { (r.top - 64.dp.toPx()).coerceIn(8.dp.toPx(), maxY) }
-        val x = with(density) { (r.centerX() - 210.dp.toPx()).coerceIn(8.dp.toPx(), maxX) }
+        val x = with(density) { (r.centerX() - estW.toPx() * 0.5f).coerceIn(8.dp.toPx(), maxX) }
         Column(Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 Modifier
+                    .widthIn(max = maxMenuW)
                     .glass(CircleShape, 14.dp, strong = true)
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 MenuAction(R.drawable.ic_sparkle, "Спросить") { ctl.askSelection() }
+                if (ctl.selectedLinkedSnippet != null) {
+                    MenuAction(R.drawable.ic_book, "Учебник") { ctl.openSelectedSnippetSource() }
+                }
                 MenuAction(R.drawable.ic_copy, "Копировать") { ctl.copySelection() }
                 MenuAction(R.drawable.ic_duplicate, "Дублировать") { ctl.duplicateSelection() }
-                MenuAction(R.drawable.ic_palette_dot, "Цвет") { colors = !colors }
+                if (ctl.hasColorableSelection) {
+                    MenuAction(R.drawable.ic_palette_dot, "Цвет") { colors = !colors }
+                }
+                MenuAction(R.drawable.ic_shrink, "Меньше") { ctl.scaleSelection(0.85f) }
+                MenuAction(R.drawable.ic_expand, "Больше") { ctl.scaleSelection(1.18f) }
                 MenuAction(R.drawable.ic_trash, "Удалить", danger = true) { ctl.deleteSelection() }
             }
-            AnimatedVisibility(visible = colors, enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut()) {
+            AnimatedVisibility(visible = colors && ctl.hasColorableSelection, enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut()) {
                 Row(
                     Modifier
                         .glass(CircleShape, 10.dp, strong = true)
@@ -1018,9 +1074,9 @@ fun EditorTips(onDone: () -> Unit) {
             Tip(R.drawable.ic_pen, "Пиши пером", "Пальцем листаешь и увеличиваешь. Ладонь на экране не мешает.")
             Tip(R.drawable.ic_eraser, "Задержи перо на секунду", "Включится ластик — сотри, что нужно. Отпустишь — снова ручка.")
             Tip(R.drawable.ic_shapes, "Фигуры и объёмные тела", "Выбери 2D или 3D и протяни по листу. Повторное нажатие на инструмент открывает настройки.")
-            Tip(R.drawable.ic_book, "Учебник рядом", "Открой книгу в верхней панели. Потяни разделитель или сверни учебник в значок в углу.")
-            Tip(R.drawable.ic_undo, "Коснись двумя пальцами", "Отменить последнее. Двойное касание одним — увеличить.")
-            Tip(R.drawable.ic_lasso, "Лассо", "Обведи записи — двигай, копируй, перекрашивай, удаляй.")
+            Tip(R.drawable.ic_book, "Учебник и вырезки на лист", "Обведи лассо схему или формулу в учебнике → «На лист». Тап по метке вырезки вернёт к странице книги.")
+            Tip(R.drawable.ic_mic, "Аудио-чернила лекции", "Включи запись в меню «Ещё» — штрихи привяжутся к речи. Коснись записи позже, чтобы услышать этот момент.")
+            Tip(R.drawable.ic_undo, "Жесты и лассо", "Двумя пальцами — отменить; лассо — двигать, масштабировать и спрашивать наставника по фрагменту.")
             InkButton("Понятно", Modifier.fillMaxWidth(), onClick = onDone)
         }
     }

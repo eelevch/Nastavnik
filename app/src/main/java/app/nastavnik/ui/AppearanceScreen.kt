@@ -102,10 +102,13 @@ fun AppearanceScreen(onBack: () -> Unit, initialMascotDemoMode: String? = null) 
                 refresh()
             }
             Text(
-                if (designStyle == UiDesignStyle.EXPERIMENTAL) {
-                    "Экспериментальный «Spatial Atelier» — архитектура с направленными световыми кромками, чертёжной сеткой, аврора-глубиной, плавающим доком и выверенной типографикой."
-                } else {
-                    "Стандартный — привычный мягкий интерфейс с улучшенной плавностью всех переходов."
+                when (designStyle) {
+                    UiDesignStyle.STANDARD ->
+                        "Стандартный — привычный спокойный интерфейс и классический каталог тетрадей с выбором бумаги."
+                    UiDesignStyle.TELEGRAM ->
+                        "Новый (в стиле Telegram) — жидкое стекло, парящая нижняя капсула, фирменный голубой акцент, цветные значки разделов и компактный каталог тетрадей."
+                    UiDesignStyle.EXPERIMENTAL ->
+                        "Экспериментальный «Spatial Atelier» — направленные световые кромки, чертёжная сетка, плавающий док и компактная эргономика."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
