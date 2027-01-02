@@ -152,40 +152,12 @@ fun ScheduleScreen(onBack: (() -> Unit)?) {
             if (onBack != null) RoundIconButton(R.drawable.ic_arrow_back, "Назад", onBack)
             Column(Modifier.weight(1f).padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text("Расписание", style = MaterialTheme.typography.headlineMedium)
-                if (Brand.compact) {
-                    Row(
-                        Modifier
-                            .clip(CircleShape)
-                            .background(Brand.Accent.copy(alpha = 0.10f))
-                            .border(0.6.dp, Brand.Accent.copy(alpha = 0.25f), CircleShape)
-                            .clickable { picking = true }
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            group,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Brand.Accent,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Icon(
-                            painterResource(R.drawable.ic_chevron),
-                            contentDescription = null,
-                            tint = Brand.Accent,
-                            modifier = Modifier.size(11.dp).graphicsLayer { rotationZ = 90f },
-                        )
-                    }
-                } else {
-                    Text(
-                        "$group ▾",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Brand.InkSoft,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { picking = true },
-                    )
-                }
+                Text(
+                    "$group ▾",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Brand.InkSoft,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { picking = true },
+                )
             }
             val isToday = day == LocalDate.now()
             AnimatedVisibility(
@@ -376,7 +348,6 @@ fun LessonCard(l: Lesson, now: LocalDateTime, index: Int = 0, compact: Boolean =
     val appearTy = with(LocalDensity.current) { (1f - appear) * 10.dp.toPx() }
     val appearScale = 0.97f + 0.03f * appear
     val color = lessonColor(l.type)
-    val exp = Brand.experimental
     Column(
         Modifier
             .fillMaxWidth()
@@ -389,15 +360,7 @@ fun LessonCard(l: Lesson, now: LocalDateTime, index: Int = 0, compact: Boolean =
                     scaleY = appearScale,
                 ),
             )
-            .glass(RoundedCornerShape(if (exp) 18.dp else 24.dp))
-            .then(
-                if (exp) Modifier.background(
-                    Brush.horizontalGradient(
-                        0.0f to color.copy(alpha = if (Brand.dark) 0.13f else 0.06f),
-                        0.42f to Color.Transparent,
-                    ),
-                ) else Modifier,
-            )
+            .glass(RoundedCornerShape(24.dp))
             .padding(16.dp),
     ) {
         Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
@@ -413,9 +376,8 @@ fun LessonCard(l: Lesson, now: LocalDateTime, index: Int = 0, compact: Boolean =
                     val place = l.classroom?.takeIf { it.isNotBlank() } ?: if (!l.online.isNullOrBlank()) "Онлайн" else null
                     if (place != null) Row(
                         Modifier
-                            .clip(RoundedCornerShape(if (exp) 10.dp else 14.dp))
-                            .background(if (exp) Brand.Ink.copy(alpha = if (Brand.dark) 0.09f else 0.055f) else MaterialTheme.colorScheme.surfaceVariant)
-                            .then(if (exp) Modifier.border(0.6.dp, Brand.Line, RoundedCornerShape(10.dp)) else Modifier)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -439,20 +401,16 @@ fun LessonCard(l: Lesson, now: LocalDateTime, index: Int = 0, compact: Boolean =
             val p by animateFloatAsState(passed.toFloat() / total, tween(800), label = "progress")
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (exp) Box(Modifier.size(6.dp).clip(CircleShape).background(color))
                 Text("Идёт сейчас · ещё ${durationText(total - passed)}", style = MaterialTheme.typography.labelMedium, color = color)
             }
             Spacer(Modifier.height(6.dp))
-            Box(Modifier.fillMaxWidth().height(if (exp) 5.dp else 4.dp).clip(RoundedCornerShape(3.dp)).background(color.copy(alpha = 0.18f))) {
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(3.dp)).background(color.copy(alpha = 0.18f))) {
                 Box(
                     Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(p.coerceIn(0f, 1f))
                         .clip(RoundedCornerShape(3.dp))
-                        .background(
-                            if (exp) Brush.horizontalGradient(listOf(color.copy(alpha = 0.78f), color))
-                            else Brush.horizontalGradient(listOf(color, color)),
-                        ),
+                        .background(color),
                 )
             }
         }

@@ -114,7 +114,7 @@ fun LectureAudioHud(
         enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f),
         exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f),
     ) {
-        val cardShape = RoundedCornerShape(if (Brand.experimental) 20.dp else 22.dp)
+        val cardShape = RoundedCornerShape(22.dp)
         Column(
             Modifier
                 .widthIn(min = 248.dp, max = 352.dp)

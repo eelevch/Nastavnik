@@ -324,11 +324,10 @@ internal fun NotebookTopBar(
                 }
             }
             NotebookBarItem.PAGES -> {
-                val pagesShape = if (Brand.experimental) RoundedCornerShape(11.dp) else CircleShape
                 Row(
                     Modifier
                         .height(34.dp)
-                        .glass(pagesShape, 4.dp, strong = true)
+                        .glass(CircleShape, 4.dp, strong = true)
                         .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -897,13 +896,12 @@ internal fun MascotBarButton(
     onClick: () -> Unit,
 ) {
     val stops = Brand.mascotColor.resolveStops(Brand.Accent.toArgb())
-    val btnShape = if (Brand.experimental) RoundedCornerShape(11.dp) else CircleShape
     Box(
         Modifier
             .size(34.dp)
             .then(
-                if (active) Modifier.clip(btnShape).background(Brand.Accent.copy(alpha = 0.22f))
-                else Modifier.glass(btnShape, 4.dp, strong = true)
+                if (active) Modifier.clip(CircleShape).background(Brand.Accent.copy(alpha = 0.22f))
+                else Modifier.glass(CircleShape, 4.dp, strong = true)
             )
             .clickable(onClick = onClick)
             .semantics { contentDescription = description },
@@ -935,17 +933,14 @@ internal fun BarButton(icon: Int, description: String, enabled: Boolean = true, 
         enabled -> Brand.Ink
         else -> Brand.Ink.copy(alpha = 0.3f)
     }
-    val exp = Brand.experimental
-    val btnShape = if (exp) RoundedCornerShape(11.dp) else CircleShape
     Box(
         Modifier
             .size(34.dp)
             .then(
                 if (active) Modifier
-                    .clip(btnShape)
+                    .clip(CircleShape)
                     .background(Brand.Accent)
-                    .then(if (exp) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.28f), btnShape) else Modifier)
-                else Modifier.glass(btnShape, 4.dp, strong = true),
+                else Modifier.glass(CircleShape, 4.dp, strong = true),
             )
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = description },

@@ -259,7 +259,7 @@ fun TabRowBar(
 ) {
     val density = LocalDensity.current
     var barHeightPx by remember { mutableIntStateOf(0) }
-    val hasBlur = Brand.iosStyle.blur > 0 && contentLayer != null && rootHeightPx > 0 && barHeightPx > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val hasBlur = contentLayer != null && rootHeightPx > 0 && barHeightPx > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val fade = Brush.verticalGradient(
         0.00f to Color.Transparent,
         0.14f to Brand.Paper.copy(alpha = if (hasBlur) 0.28f else 0.38f),
@@ -283,9 +283,8 @@ fun TabRowBar(
                         drawRect(
                             Brush.verticalGradient(
                                 0.00f to Color.Transparent,
-                                0.16f to if (Brand.telegramIos) Color.Transparent else Color.Black.copy(alpha = 0.65f),
-                                0.32f to if (Brand.telegramIos) Color.Transparent else Color.Black,
-                                0.40f to Color.Black,
+                                0.16f to Color.Black.copy(alpha = 0.65f),
+                                0.32f to Color.Black,
                                 1.00f to Color.Black,
                             ),
                             blendMode = BlendMode.DstIn,
@@ -297,7 +296,7 @@ fun TabRowBar(
                         .matchParentSize()
                         .clipToBounds()
                         .graphicsLayer {
-                            val r = with(density) { Brand.iosStyle.blur.dp.toPx() }
+                            val r = with(density) { 42.dp.toPx() }
                             renderEffect = BlurEffect(r, r, TileMode.Mirror)
                         }
                         .drawWithContent {
@@ -310,175 +309,70 @@ fun TabRowBar(
                 )
             }
         }
-        val ios = Brand.telegramIos
-        if (!ios) Box(Modifier.matchParentSize().background(fade))
-        val exp = Brand.experimental
-        val tg = Brand.telegram
+        Box(Modifier.matchParentSize().background(fade))
         val haptic = LocalHapticFeedback.current
-        val selIdx = items.indexOfFirst { it.third }.coerceAtLeast(0)
-        var prevIdx by remember { mutableIntStateOf(selIdx) }
-        var movingForward by remember { mutableStateOf(true) }
-        if (selIdx != prevIdx) {
-            movingForward = selIdx > prevIdx
-            prevIdx = selIdx
-        }
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(top = if (tg) 26.dp else if (showLabels) 58.dp else 52.dp)
+                .padding(top = if (showLabels) 58.dp else 52.dp)
                 .navigationBarsPadding(),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Box(
                 Modifier
-                    .then(
-                        when {
-                            tg -> Modifier
-                                .widthIn(max = 420.dp)
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 10.dp)
-                                .then(
-                                    if (ios) Modifier.shadow(10.dp, CircleShape)
-                                        .background(Brand.Glass.copy(alpha = if (hasBlur) Brand.iosStyle.opacity / 100f else maxOf(0.96f, Brand.iosStyle.opacity / 100f)))
-                                        .border(0.7.dp, Color.White.copy(alpha = if (Brand.dark) 0.24f else 0.95f), CircleShape)
-                                    else Modifier.glass(CircleShape, 16.dp, strong = true),
-                                )
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                            exp -> Modifier
-                                .widthIn(max = 460.dp)
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                                .glass(RoundedCornerShape(22.dp), 12.dp, strong = true)
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                            else -> Modifier.fillMaxWidth()
-                        },
-                    )
-                    .height(if (tg) (if (showLabels) 56.dp else 48.dp) else if (showLabels) 60.dp else 52.dp),
+                    .fillMaxWidth()
+                    .height(if (showLabels) 60.dp else 52.dp),
             ) {
-            if ((exp || tg) && items.isNotEmpty()) {
-                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val slotW = maxWidth / items.size
-                    val fastSpec = remember { spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.78f, stiffness = 600f) }
-                    val tailSpec = remember { spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.74f, stiffness = 340f) }
-                    val targetStart = slotW * selIdx
-                    val targetEnd = slotW * (selIdx + 1)
-                    val animStart by androidx.compose.animation.core.animateDpAsState(
-                        targetValue = targetStart,
-                        animationSpec = if (tg) (if (movingForward) tailSpec else fastSpec) else spring(dampingRatio = 0.80f, stiffness = 520f),
-                        label = "tabPillStart",
-                    )
-                    val animEnd by androidx.compose.animation.core.animateDpAsState(
-                        targetValue = targetEnd,
-                        animationSpec = if (tg) (if (movingForward) fastSpec else tailSpec) else spring(dampingRatio = 0.80f, stiffness = 520f),
-                        label = "tabPillEnd",
-                    )
-                    val pillWidth = (animEnd - animStart).coerceAtLeast(slotW)
-                    Box(
-                        Modifier
-                            .offset { androidx.compose.ui.unit.IntOffset(animStart.roundToPx(), 0) }
-                            .width(pillWidth)
-                            .fillMaxHeight()
-                            .padding(horizontal = if (tg) 2.dp else 4.dp, vertical = if (tg) 2.dp else 5.dp),
-                    ) {
-                        if (ios) {
-                            Box(Modifier.fillMaxSize().background(Brand.Ink.copy(alpha = if (Brand.dark) 0.15f else 0.07f), CircleShape))
-                        } else {
-                            val pillShape = if (tg) CircleShape else RoundedCornerShape(14.dp)
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clip(pillShape)
-                                    .background(
-                                        if (tg) {
-                                            Brush.verticalGradient(
-                                                listOf(
-                                                    Brand.Accent.copy(alpha = if (Brand.dark) 0.28f else 0.16f),
-                                                    Brand.Accent.copy(alpha = if (Brand.dark) 0.16f else 0.09f),
-                                                ),
-                                            )
-                                        } else {
-                                            Brush.verticalGradient(
-                                                listOf(
-                                                    Brand.Accent.copy(alpha = if (Brand.dark) 0.24f else 0.14f),
-                                                    Brand.Accent.copy(alpha = if (Brand.dark) 0.10f else 0.06f),
-                                                ),
-                                            )
-                                        },
-                                    )
-                                    .border(
-                                        0.75.dp,
-                                        if (tg) Brand.Accent.copy(alpha = if (Brand.dark) 0.42f else 0.24f)
-                                        else Brand.Accent.copy(alpha = if (Brand.dark) 0.38f else 0.22f),
-                                        pillShape,
-                                    ),
-                            )
-                        }
-                        if (exp) {
-                            // Светящаяся студийная полоска активной вкладки снизу
-                            Box(
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 2.dp)
-                                    .width(22.dp)
-                                    .height(2.5.dp)
-                                    .clip(CircleShape)
-                                    .background(Brand.Accent),
-                            )
-                        }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxSize()) {
-                items.forEachIndexed { i, (title, icon, sel) ->
-                    val fg by animateColorAsState(
-                        if (sel) Brand.Accent else if (ios) Brand.Ink else Brand.InkSoft.copy(alpha = if (tg) 0.80f else 0.68f),
-                        tween(220, easing = Motion.Emphasized),
-                        label = "tabColor",
-                    )
-                    val iconScale by animateFloatAsState(
-                        if (sel && !ios) (if (tg) 1.12f else if (showLabels) 1.08f else 1.10f) else 1f,
-                        spring(dampingRatio = if (tg) 0.56f else 0.88f, stiffness = 560f),
-                        label = "tabIconScale",
-                    )
-                    val source = remember { MutableInteractionSource() }
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .pressable(source)
-                            .clickable(source, indication = null) {
-                                if (!sel && Brand.iosStyle.vibration) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onClick(i)
-                            }
-                            .then(if (showLabels || exp || tg) Modifier else Modifier.padding(bottom = 11.dp))
-                            .semantics { contentDescription = title; selected = sel },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = if (showLabels || exp || tg) Arrangement.Center else Arrangement.Bottom,
-                    ) {
-                        Icon(
-                            painterResource(icon),
-                            contentDescription = null,
-                            tint = fg,
-                            modifier = Modifier
-                                .size(if (ios) 25.dp else if (showLabels) 23.dp else 27.dp)
-                                .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+                Row(Modifier.fillMaxSize()) {
+                    items.forEachIndexed { i, (title, icon, sel) ->
+                        val fg by animateColorAsState(
+                            if (sel) Brand.Accent else Brand.InkSoft.copy(alpha = 0.68f),
+                            tween(220, easing = Motion.Emphasized),
+                            label = "tabColor",
                         )
-                        if (showLabels) {
-                            Text(
-                                title,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = if (ios) 10.sp else MaterialTheme.typography.labelSmall.fontSize,
-                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
-                                color = fg,
-                                maxLines = 1,
-                                modifier = Modifier.padding(top = 3.dp),
+                        val iconScale by animateFloatAsState(
+                            if (sel) (if (showLabels) 1.08f else 1.10f) else 1f,
+                            spring(dampingRatio = 0.88f, stiffness = 560f),
+                            label = "tabIconScale",
+                        )
+                        val source = remember { MutableInteractionSource() }
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .pressable(source)
+                                .clickable(source, indication = null) {
+                                    if (!sel) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onClick(i)
+                                }
+                                .then(if (showLabels) Modifier else Modifier.padding(bottom = 11.dp))
+                                .semantics { contentDescription = title; selected = sel },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = if (showLabels) Arrangement.Center else Arrangement.Bottom,
+                        ) {
+                            Icon(
+                                painterResource(icon),
+                                contentDescription = null,
+                                tint = fg,
+                                modifier = Modifier
+                                    .size(if (showLabels) 23.dp else 27.dp)
+                                    .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
                             )
+                            if (showLabels) {
+                                Text(
+                                    title,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                    color = fg,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(top = 3.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
         }
     }
 }
@@ -563,7 +457,7 @@ private fun QuickChip(
     onClick: () -> Unit,
 ) {
     val src = remember { MutableInteractionSource() }
-    val chipShape = RoundedCornerShape(if (Brand.experimental) 13.dp else 16.dp)
+    val chipShape = RoundedCornerShape(16.dp)
     Row(
         Modifier
             .pressable(src)
