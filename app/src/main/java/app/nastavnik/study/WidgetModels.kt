@@ -417,5 +417,36 @@ object WidgetModels {
         return NotebooksWidgetState(countLabel = countLabel, items = items)
     }
 
+    /**
+     * Ближайший момент времени, когда содержимое виджетов расписания устареет:
+     * - во время идущей пары — через 15 минут (чтобы обновлялась полоса прогресса) или в момент конца пары;
+     * - до следующей пары сегодня — за 1 минуту после её начала (или в момент начала);
+     * - если пары на сегодня закончились — в 00:01 следующих суток (смена «Завтра» → «Сегодня»).
+     */
+    fun nextRefreshAt(today: List<Lesson>, tomorrow: List<Lesson>, now: LocalDateTime): LocalDateTime? {
+        val day = today.filter { it.startsAt() != null }.sortedBy { it.startsAt() }
+        val tom = tomorrow.filter { it.startsAt() != null }.sortedBy { it.startsAt() }
+        if (day.isEmpty() && tom.isEmpty()) return null
+
+        val snap = ScheduleNow.at(day, now)
+        val current = snap.current
+        if (current != null) {
+            val end = current.endsAt() ?: current.startsAt()!!.plusMinutes(90)
+            val tick = now.plusMinutes(15)
+            return if (tick.isBefore(end)) tick else end.plusSeconds(5)
+        }
+        val next = snap.next
+        if (next != null) {
+            return next.startsAt()!!.plusSeconds(5)
+        }
+        val nextMidnight = now.toLocalDate().plusDays(1).atTime(0, 1)
+        val firstTom = tom.firstOrNull()?.startsAt()?.plusSeconds(5)
+        return when {
+            firstTom != null && firstTom.isBefore(nextMidnight) -> firstTom
+            tom.isNotEmpty() -> nextMidnight
+            else -> null
+        }
+    }
+
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 }

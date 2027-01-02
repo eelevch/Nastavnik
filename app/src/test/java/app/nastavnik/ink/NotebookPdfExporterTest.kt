@@ -123,4 +123,35 @@ class NotebookPdfExporterTest {
             assertEquals("Exact byte offset mismatch for obj #$objId", expectedPrefix, text.substring(off, off + expectedPrefix.length))
         }
     }
+
+    @Test
+    fun streamingJpegPdfWriterWritesCyrillicInfoAndPageOutlines() {
+        val fakeJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x01, 0xFF.toByte(), 0xD9.toByte())
+        val baos = ByteArrayOutputStream()
+        val writer = StreamingJpegPdfWriter(baos, documentTitle = "Матанализ · Лекция 1")
+        writer.addJpegPage(fakeJpeg, 2200, 3111, 595, 841, bookmarkTitle = "Страница 1")
+        writer.addJpegPage(fakeJpeg, 2200, 3111, 595, 841, bookmarkTitle = "Страница 2")
+        writer.finish()
+
+        val text = String(baos.toByteArray(), Charsets.ISO_8859_1)
+        assertTrue(text.contains("/Type /Outlines /First 10 0 R /Last 11 0 R /Count 2"))
+        assertTrue(text.contains("/Outlines 9 0 R /PageMode /UseOutlines"))
+        assertTrue(text.contains("/Dest [5 0 R /Fit]"))
+        assertTrue(text.contains("/Dest [8 0 R /Fit]"))
+        assertTrue(text.contains("/Next 11 0 R"))
+        assertTrue(text.contains("/Prev 10 0 R"))
+        assertTrue(text.contains("/Info 12 0 R"))
+        assertTrue(text.contains("<FEFF"))
+
+        val startXrefMatch = Regex("""startxref\n(\d+)\n%%EOF\n$""").find(text)
+        assertTrue(startXrefMatch != null)
+        val xrefPos = startXrefMatch!!.groupValues[1].toInt()
+        val xrefBlock = text.substring(xrefPos).lines()
+        assertEquals("0 13", xrefBlock[1])
+        for (objId in 1..12) {
+            val off = xrefBlock[2 + objId].substring(0, 10).toInt()
+            val expectedPrefix = "$objId 0 obj\n"
+            assertEquals("Exact byte offset mismatch for obj #$objId", expectedPrefix, text.substring(off, off + expectedPrefix.length))
+        }
+    }
 }

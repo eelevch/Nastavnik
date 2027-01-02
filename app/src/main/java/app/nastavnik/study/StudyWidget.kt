@@ -37,6 +37,19 @@ object AppWidgets {
         SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
     )
 
+    fun hasAnyWidgets(context: Context): Boolean {
+        if (BuildConfig.MASS) return false
+        val mgr = AppWidgetManager.getInstance(context.applicationContext) ?: return false
+        return listOf(
+            StudyWidget::class.java,
+            ScheduleWidget::class.java,
+            NotebooksWidget::class.java,
+            CompactLessonWidget::class.java,
+        ).any { cls ->
+            runCatching { mgr.getAppWidgetIds(ComponentName(context.applicationContext, cls)).isNotEmpty() }.getOrDefault(false)
+        }
+    }
+
     fun refreshAll(context: Context) {
         if (BuildConfig.MASS) return
         val appCtx = context.applicationContext
@@ -46,6 +59,7 @@ object AppWidgets {
             runCatching { updateSchedule(appCtx, manager) }
             runCatching { updateNotebooks(appCtx, manager) }
             runCatching { updateCompactLesson(appCtx, manager) }
+            runCatching { Alarms.scheduleNextWidgetRefresh(appCtx) }
         }
     }
 

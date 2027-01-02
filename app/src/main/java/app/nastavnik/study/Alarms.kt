@@ -23,9 +23,11 @@ import java.time.ZoneId
 object Alarms {
     const val ACTION_PERSONAL = "app.nastavnik.PERSONAL"
     const val ACTION_LESSON = "app.nastavnik.LESSON"
+    const val ACTION_WIDGET_TICK = "app.nastavnik.WIDGET_TICK"
     const val ACTION_DONE = "app.nastavnik.REMINDER_DONE"
     const val EXTRA_UID = "uid"
     private const val LESSON_REQUEST = 7700
+    private const val WIDGET_TICK_REQUEST = 7705
 
     fun rescheduleAll(context: Context, fromBoot: Boolean = false) {
         if (BuildConfig.MASS) return
@@ -38,6 +40,7 @@ object Alarms {
     suspend fun rescheduleAllSuspend(context: Context, fromBoot: Boolean = false) {
         if (BuildConfig.MASS) return
         runCatching { scheduleNextLesson(context) }
+        runCatching { scheduleNextWidgetRefresh(context) }
         runCatching { LiveNotifications.updateLesson(context, allowStartService = !fromBoot) }
         runCatching { LessonQuiet.update(context) }
     }
@@ -105,6 +108,37 @@ object Alarms {
         LiveNotifications.updateLesson(context)
         scheduleNextLesson(context)
     }
+
+    /** Точечное обновление виджетов на границах пар (работает даже при выключенном LiveService). */
+    suspend fun scheduleNextWidgetRefresh(context: Context) {
+        if (BuildConfig.MASS) return
+        val pi = PendingIntent.getBroadcast(
+            context,
+            WIDGET_TICK_REQUEST,
+            Intent(context, AlarmReceiver::class.java).setAction(ACTION_WIDGET_TICK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val manager = am(context) ?: return
+        manager.cancel(pi)
+        if (!AppWidgets.hasAnyWidgets(context)) return
+        val app = context.app
+        if (app.settings.scheduleGroup().isBlank()) return
+        val now = LocalDateTime.now()
+        val today = runCatching { app.schedule.day(now.toLocalDate()) }.getOrDefault(emptyList())
+        val tomorrow = runCatching { app.schedule.day(now.toLocalDate().plusDays(1)) }.getOrDefault(emptyList())
+        val nextAt = WidgetModels.nextRefreshAt(today, tomorrow, now) ?: return
+        val atMs = nextAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        if (atMs <= System.currentTimeMillis() + 5_000L) return
+        runCatching {
+            // Для виджетов достаточно энергосберегающего окна ~60с — без лишних пробуждений.
+            manager.setWindow(AlarmManager.RTC, atMs, 60_000L, pi)
+        }
+    }
+
+    suspend fun onWidgetTick(context: Context) {
+        if (BuildConfig.MASS) return
+        AppWidgets.refreshAll(context)
+    }
 }
 
 /** Обновляет живое уведомление о паре. */
@@ -117,6 +151,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 withTimeoutOrNull(8_000L) {
                     when (intent.action) {
                         Alarms.ACTION_LESSON -> runCatching { Alarms.onLesson(appCtx) }
+                        Alarms.ACTION_WIDGET_TICK -> runCatching { Alarms.onWidgetTick(appCtx) }
                         LiveNotifications.ACTION_LIVE -> runCatching { LiveNotifications.updateLesson(appCtx) }
                         LessonQuiet.ACTION -> runCatching { LessonQuiet.update(appCtx) }
                     }

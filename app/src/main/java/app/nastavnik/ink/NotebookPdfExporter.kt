@@ -120,10 +120,11 @@ object NotebookPdfExporter {
         val tmpFile = File(exportDir, ".export_${meta.id}_${System.nanoTime()}.pdf.tmp")
 
         val drawer = PageDrawer().apply { dark = false }
+        val docTitle = NoteStorage.plainTitle(meta.title).ifBlank { "Конспект" }
         try {
             BufferedOutputStream(FileOutputStream(tmpFile), 64 * 1024).use { bos ->
-                val writer = StreamingJpegPdfWriter(bos)
-                for (page in pages) {
+                val writer = StreamingJpegPdfWriter(bos, documentTitle = docTitle)
+                pages.forEachIndexed { pageIndex, page ->
                     currentCoroutineContext().ensureActive()
                     val cb = if (page.infinite) page.contentBounds() else null
                     val pad = 72f
@@ -167,6 +168,7 @@ object NotebookPdfExporter {
                         imageHeightPx = hPx,
                         pageWidthPt = wPt,
                         pageHeightPt = hPt,
+                        bookmarkTitle = "Страница ${pageIndex + 1}",
                     )
                 }
                 writer.finish()
@@ -237,11 +239,16 @@ object NotebookPdfExporter {
  * Не держит страницы в оперативной памяти: каждую страницу сразу дописывает в поток, фиксируя точные
  * байтовые смещения для таблицы `xref`. Работает в чистой JVM и покрыт юнит-тестами.
  */
-internal class StreamingJpegPdfWriter(private val out: OutputStream) {
+internal class StreamingJpegPdfWriter(
+    private val out: OutputStream,
+    private val documentTitle: String? = null,
+    private val creator: String = "Наставник",
+) {
     private var bytesWritten: Long = 0L
     private var nextObjId: Int = 3 // 1 = Catalog, 2 = Pages
     private val offsets = LinkedHashMap<Int, Long>()
     private val pageObjIds = ArrayList<Int>()
+    private val bookmarks = ArrayList<Pair<Int, String>>()
     private var finished = false
 
     init {
@@ -256,6 +263,7 @@ internal class StreamingJpegPdfWriter(private val out: OutputStream) {
         imageHeightPx: Int,
         pageWidthPt: Int,
         pageHeightPt: Int,
+        bookmarkTitle: String? = null,
     ) {
         check(!finished) { "PDF уже завершён." }
         require(jpegBytes.isNotEmpty()) { "Пустое изображение страницы." }
@@ -297,6 +305,7 @@ internal class StreamingJpegPdfWriter(private val out: OutputStream) {
                 "endobj\n",
         )
         pageObjIds += pageObjId
+        bookmarkTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { bookmarks += pageObjId to it }
     }
 
     fun finish() {
@@ -304,9 +313,51 @@ internal class StreamingJpegPdfWriter(private val out: OutputStream) {
         check(pageObjIds.isNotEmpty()) { "Нельзя завершить PDF без страниц." }
         finished = true
 
+        // Optional Outlines (PDF table of contents / page bookmarks)
+        val outlinesRootId: Int? = if (bookmarks.isNotEmpty()) {
+            val rootId = nextObjId++
+            val itemIds = bookmarks.map { nextObjId++ }
+            offsets[rootId] = bytesWritten
+            writeAscii(
+                "$rootId 0 obj\n" +
+                    "<< /Type /Outlines /First ${itemIds.first()} 0 R /Last ${itemIds.last()} 0 R /Count ${itemIds.size} >>\n" +
+                    "endobj\n",
+            )
+            bookmarks.forEachIndexed { idx, (pageId, title) ->
+                val objId = itemIds[idx]
+                val prevPart = if (idx > 0) " /Prev ${itemIds[idx - 1]} 0 R" else ""
+                val nextPart = if (idx < itemIds.lastIndex) " /Next ${itemIds[idx + 1]} 0 R" else ""
+                offsets[objId] = bytesWritten
+                writeAscii(
+                    "$objId 0 obj\n" +
+                        "<< /Title ${pdfUtf16Hex(title)} /Parent $rootId 0 R$prevPart$nextPart /Dest [$pageId 0 R /Fit] >>\n" +
+                        "endobj\n",
+                )
+            }
+            rootId
+        } else {
+            null
+        }
+
+        // Optional Document Info dictionary (UTF-16BE BOM hex supports Cyrillic cleanly in all PDF readers)
+        val cleanTitle = documentTitle?.trim()?.takeIf { it.isNotEmpty() }
+        val infoObjId: Int? = if (cleanTitle != null) {
+            val id = nextObjId++
+            offsets[id] = bytesWritten
+            writeAscii(
+                "$id 0 obj\n" +
+                    "<< /Title ${pdfUtf16Hex(cleanTitle)} /Creator ${pdfUtf16Hex(creator)} >>\n" +
+                    "endobj\n",
+            )
+            id
+        } else {
+            null
+        }
+
         // Catalog (1 0 obj)
+        val outlinesRef = outlinesRootId?.let { " /Outlines $it 0 R /PageMode /UseOutlines" }.orEmpty()
         offsets[1] = bytesWritten
-        writeAscii("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+        writeAscii("1 0 obj\n<< /Type /Catalog /Pages 2 0 R$outlinesRef >>\nendobj\n")
 
         // Pages tree (2 0 obj)
         val kids = pageObjIds.joinToString(" ") { "$it 0 R" }
@@ -321,14 +372,26 @@ internal class StreamingJpegPdfWriter(private val out: OutputStream) {
             val off = offsets[id] ?: error("Отсутствует смещение для объекта PDF #$id")
             writeAscii(String.format(Locale.US, "%010d 00000 n \n", off))
         }
+        val infoRef = infoObjId?.let { " /Info $it 0 R" }.orEmpty()
         writeAscii(
             "trailer\n" +
-                "<< /Size $totalObjects /Root 1 0 R >>\n" +
+                "<< /Size $totalObjects /Root 1 0 R$infoRef >>\n" +
                 "startxref\n" +
                 "$xrefOffset\n" +
                 "%%EOF\n",
         )
         out.flush()
+    }
+
+    private fun pdfUtf16Hex(value: String): String {
+        val bytes = value.toByteArray(Charsets.UTF_16BE)
+        val sb = StringBuilder(6 + bytes.size * 2)
+        sb.append("<FEFF")
+        for (b in bytes) {
+            sb.append(String.format(Locale.US, "%02X", b.toInt() and 0xFF))
+        }
+        sb.append('>')
+        return sb.toString()
     }
 
     private fun writeAscii(s: String) {
