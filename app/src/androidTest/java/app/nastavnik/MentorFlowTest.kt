@@ -446,8 +446,10 @@ class MentorFlowTest {
             device.wait(Until.findObject(By.text("Синхронизация и резервная копия")), 5000)!!.click()
             SystemClock.sleep(600)
             assertNotNull("нет раздела резервной копии", findScrolling(By.text("Все записи в одном файле"), 25000))
-            device.pressBack()
-            SystemClock.sleep(600)
+            // Закрываем и заново открываем Settings, чтобы точно вернуться в начало SettingsRootHub (без зависимости от прокрутки).
+            sc.close()
+            sc = ActivityScenario.launch<MainActivity>(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_SETTINGS))
+            assertNotNull("нет экрана настроек", device.wait(Until.findObject(By.text("Нейросеть и ключ API")), 8000))
             val aboutRow = findScrolling(By.text("Система и обновления"), 15000)
             assertNotNull("нет пункта «Система и обновления»", aboutRow)
             if (aboutRow!!.visibleBounds.bottom > device.displayHeight * 82 / 100) {
@@ -455,7 +457,7 @@ class MentorFlowTest {
                 device.swipe((w * 0.5).toInt(), (h * 0.7).toInt(), (w * 0.5).toInt(), (h * 0.35).toInt(), 40)
                 SystemClock.sleep(400)
             }
-            device.wait(Until.findObject(By.text("Система и обновления")), 5000)!!.click()
+            clickStable(By.text("Система и обновления"), 5000)
             SystemClock.sleep(600)
             assertNotNull("нет раздела обновлений", findScrolling(By.textContains("Новые сборки выходят на GitHub"), 15000))
             SystemClock.sleep(800)
